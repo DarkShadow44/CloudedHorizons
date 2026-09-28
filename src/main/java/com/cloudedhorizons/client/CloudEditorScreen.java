@@ -64,9 +64,13 @@ public final class CloudEditorScreen extends CustomModularScreen {
     private static final int FIRST_ROW = 22;
 
     private static final int LAYER_BUTTON_SIZE = 16;
+    private static final int PRESET_BUTTON_WIDTH = 40;
+    private static final int TOGGLE_BUTTON_WIDTH = 24;
 
     /** Selected noise layer; kept across openings of the editor. */
     private static int selectedLayer;
+    /** Result of the last import/export, shown in the bottom row; cleared by the next button press. */
+    private static String status;
 
     private int rows;
 
@@ -80,8 +84,15 @@ public final class CloudEditorScreen extends CustomModularScreen {
         List<NoiseLayer> layers = CloudRenderer.getNoiseLayers();
         selectedLayer = Math.max(0, Math.min(selectedLayer, layers.size() - 1));
 
-        ModularPanel panel = ModularPanel.defaultPanel("cloud_editor", 220, FIRST_ROW + 9 * ROW_HEIGHT + 6);
+        ModularPanel panel = ModularPanel.defaultPanel("cloud_editor", 220, FIRST_ROW + 11 * ROW_HEIGHT + 6);
         panel.child(IKey.str("Cloud Editor").asWidget().top(7).left(7));
+
+        // Preset files (see CloudPreset), opened through native file dialogs.
+        panel.child(button("Export", PRESET_BUTTON_WIDTH, () -> status = CloudPreset.exportToFile()).top(4).right(7));
+        panel.child(
+                button("Import", PRESET_BUTTON_WIDTH, () -> status = CloudPreset.importFromFile())
+                        .top(4)
+                        .right(7 + PRESET_BUTTON_WIDTH + 2));
 
         // Global parameters.
         addRow(
@@ -113,6 +124,7 @@ public final class CloudEditorScreen extends CustomModularScreen {
 
         // Parameters of the selected noise layer.
         NoiseLayer layer = layers.get(selectedLayer);
+        addVisibleRow(panel, layer);
         addScaleRow(panel, "Scale X", () -> layer.scaleX, v -> layer.scaleX = v);
         addScaleRow(panel, "Scale Y", () -> layer.scaleY, v -> layer.scaleY = v);
         addScaleRow(panel, "Scale Z", () -> layer.scaleZ, v -> layer.scaleZ = v);
@@ -126,6 +138,10 @@ public final class CloudEditorScreen extends CustomModularScreen {
                 "Offset",
                 doubleField(() -> layer.offset, changed(v -> layer.offset = v), MIN_OFFSET, MAX_OFFSET),
                 slider(SLIDER_MIN_OFFSET, SLIDER_MAX_OFFSET, () -> layer.offset, changed(v -> layer.offset = round2(v))));
+
+        if (status != null) {
+            panel.child(IKey.str(status).asWidget().top(FIRST_ROW + rows * ROW_HEIGHT + 4).left(7));
+        }
         return panel;
     }
 
@@ -140,6 +156,8 @@ public final class CloudEditorScreen extends CustomModularScreen {
         for (int i = 0; i < layerCount; i++) {
             int index = i;
             String label = index == selectedLayer ? "[" + (index + 1) + "]" : String.valueOf(index + 1);
+            // Hidden layers are dimmed (dark gray formatting code).
+            if (!CloudRenderer.getNoiseLayers().get(index).visible) label = "\u00a78" + label;
             panel.child(button(label, () -> selectedLayer = index).top(top).left(left));
             left += LAYER_BUTTON_SIZE + 2;
         }
@@ -155,8 +173,23 @@ public final class CloudEditorScreen extends CustomModularScreen {
         }
     }
 
+    /** Toggle whether the selected layer is added to the sum; hidden layers keep their settings. */
+    private void addVisibleRow(ModularPanel panel, NoiseLayer layer) {
+        int top = FIRST_ROW + rows++ * ROW_HEIGHT;
+        panel.child(IKey.str("Visible").asWidget().top(top + 4).left(7));
+        panel.child(button(layer.visible ? "On" : "Off", TOGGLE_BUTTON_WIDTH, () -> {
+            layer.visible = !layer.visible;
+            CloudRenderer.fieldChanged();
+        }).top(top).left(52));
+    }
+
     private static ButtonWidget<?> button(String label, Runnable action) {
-        return new ButtonWidget<>().size(LAYER_BUTTON_SIZE, 14).overlay(IKey.str(label)).onMousePressed(mouseButton -> {
+        return button(label, LAYER_BUTTON_SIZE, action);
+    }
+
+    private static ButtonWidget<?> button(String label, int width, Runnable action) {
+        return new ButtonWidget<>().size(width, 14).overlay(IKey.str(label)).onMousePressed(mouseButton -> {
+            status = null;
             action.run();
             ClientGUI.open(new CloudEditorScreen());
             return true;

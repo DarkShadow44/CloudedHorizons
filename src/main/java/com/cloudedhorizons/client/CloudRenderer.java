@@ -724,6 +724,8 @@ public final class CloudRenderer {
         GL30.glUniform1ui(GL20.glGetUniformLocation(generateProgram, "uSeed"), SEED);
         List<NoiseLayer> layers = Config.noiseLayers;
         GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uNoiseLayers"), layers.size());
+        // Hidden layers keep their index (and so their noise region) but contribute nothing, which also keeps them
+        // out of the shader's edge fade peak.
         for (int i = 0; i < layers.size(); i++) {
             NoiseLayer layer = layers.get(i);
             GL20.glUniform3f(
@@ -733,8 +735,8 @@ public final class CloudRenderer {
                     (float) layer.scaleZ);
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(generateProgram, "uLayerMulOffset[" + i + "]"),
-                    (float) layer.multiplier,
-                    (float) layer.offset);
+                    layer.visible ? (float) layer.multiplier : 0.0F,
+                    layer.visible ? (float) layer.offset : 0.0F);
         }
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) Config.cutoff);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uEdgeFade"), (float) Config.edgeFade);

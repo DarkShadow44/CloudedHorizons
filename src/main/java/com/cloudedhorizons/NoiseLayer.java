@@ -12,6 +12,8 @@ public final class NoiseLayer {
     public double scaleZ = 32.0D;
     public double multiplier = 1.0D;
     public double offset = 0.0D;
+    /** Hidden layers keep their settings but add nothing to the sum. */
+    public boolean visible = true;
 
     public NoiseLayer copy() {
         NoiseLayer c = new NoiseLayer();
@@ -20,6 +22,7 @@ public final class NoiseLayer {
         c.scaleZ = scaleZ;
         c.multiplier = multiplier;
         c.offset = offset;
+        c.visible = visible;
         return c;
     }
 }

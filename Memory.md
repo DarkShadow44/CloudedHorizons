@@ -129,6 +129,16 @@ Rendering code and mixins must be compatible with that environment.
   `saveIfDue` writes it at most once per second from the render loop. The field is cut off below the base and above base + thickness. `client.KeyBindings` registers "Open Cloud Editor" (default K,
   rebindable in Controls) and opens the screen with `ClientGUI.open`. The MUI2 API usage was written from memory, not
   checked against the jar, and has not been compiled.
+- Presets: `client.CloudPreset` imports/exports all editor settings as a `*.clouds.txt` text file (`key = value`
+  lines for height, cutoff, softness, edgeFade, morphSpeed, baseY, plus one `layer = scaleX, scaleY, scaleZ,
+  multiplier, offset` line per noise layer; `#` comments; invalid files apply nothing). The editor's title row has
+  "Import" and "Export" buttons that open native LWJGL3 TinyFileDialogs in `.minecraft/cloudpresets`; the result
+  message is shown in the editor's bottom row. Demo presets are in `run/client/cloudpresets/test`. The original
+  button code was lost uncommitted on 2026-09-26 (hard reset) and re-added on 2026-09-28; not yet compiled or tested.
+- Layer visibility (2026-09-28): `NoiseLayer.visible` (config key `clouds.layerN.visible`, default true; preset
+  `layer = ..., hidden`). A hidden layer keeps its settings and index (so its noise region), but `CloudRenderer`
+  uploads its multiplier and offset as 0, so it adds nothing to the sum or to the edge fade peak. The editor has a
+  "Visible" On/Off row for the selected layer, after the layer bar; hidden layers are dark gray in the layer bar.
 
 ## Agreed Cloud Direction
 

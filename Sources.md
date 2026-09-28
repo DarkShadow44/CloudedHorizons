@@ -203,3 +203,14 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   empty/single/10/100/5200-layer stacks, neutral/warm/cool tints, and all six permutations of three layers (tolerance
   1e-12). Source checks found no remaining indexed blend/mask calls or lightmap-unit use and confirmed the outer
   state guard and white colour reset. `git diff --check` passed; no build or in-game test was run by the agent.
+
+
+### Cloud preset import/export
+
+- **User request — 2026-09-28:** Bring back the editor's import/export buttons, which were lost uncommitted in a
+  hard reset on 2026-09-26; demo presets are in `run/client/cloudpresets/test`. The surviving untracked
+  `CloudPreset.java` (text format, TinyFileDialogs via LWJGL3) was reused; softness export/import was re-enabled
+  because the renderer and demo presets use it. No external sources were used.
+- **User request — 2026-09-28:** A per-layer visibility toggle that just leaves the layer out of the final sum.
+  **Agent design:** upload multiplier/offset 0 for hidden layers instead of skipping them, so the remaining layers
+  keep their per-index noise shift and look unchanged; no shader change. No external sources were used.

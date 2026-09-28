@@ -96,6 +96,7 @@ public final class Config {
             layer.scaleZ = p[2].getDouble();
             layer.multiplier = p[3].getDouble();
             layer.offset = p[4].getDouble();
+            layer.visible = p[5].getBoolean();
             noiseLayers.add(layer);
         }
     }
@@ -115,6 +116,7 @@ public final class Config {
             p[2].set(layer.scaleZ);
             p[3].set(layer.multiplier);
             p[4].set(layer.offset);
+            p[5].set(layer.visible);
         }
         // Drop categories of removed layers.
         for (int i = noiseLayers.size(); i < MAX_NOISE_LAYERS; i++) {
@@ -125,7 +127,7 @@ public final class Config {
         }
     }
 
-    /** Properties of layer {@code index}: scaleX, scaleY, scaleZ, multiplier, offset. */
+    /** Properties of layer {@code index}: scaleX, scaleY, scaleZ, multiplier, offset, visible. */
     private static Property[] layerProperties(int index, NoiseLayer defaults) {
         String c = layerCategory(index);
         return new Property[] {
@@ -133,7 +135,8 @@ public final class Config {
                 configuration.get(c, "scaleY", defaults.scaleY, "Noise feature size along Y, in voxels."),
                 configuration.get(c, "scaleZ", defaults.scaleZ, "Noise feature size along Z, in voxels."),
                 configuration.get(c, "multiplier", defaults.multiplier, "The layer's noise is multiplied by this."),
-                configuration.get(c, "offset", defaults.offset, "Added to the layer's noise after the multiplier."), };
+                configuration.get(c, "offset", defaults.offset, "Added to the layer's noise after the multiplier."),
+                configuration.get(c, "visible", defaults.visible, "Whether the layer is added to the sum."), };
     }
 
     private static String layerCategory(int index) {
