@@ -5,6 +5,7 @@
 3. Do not compile or build this Minecraft project unless the user explicitly requests it.
 4. Read `Memory.md` before substantial project work and update it when the project state or agreed direction changes.
 5. Record the source of important requirements, ideas, algorithms, and decisions in `Sources.md`.
+6. Check [Todo.md](Todo.md) for the current open question before starting project work.
 
 ## Project Environment
 
