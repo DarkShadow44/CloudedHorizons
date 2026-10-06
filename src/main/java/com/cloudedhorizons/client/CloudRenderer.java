@@ -872,7 +872,7 @@ public final class CloudRenderer {
      * Links a program from one vertex shader and one or more fragment shader objects. Extra fragment shaders hold
      * shared functions (e.g. noise.fsh) that the main one declares as prototypes.
      */
-    private static int createProgram(String vertexName, String... fragmentNames) {
+    static int createProgram(String vertexName, String... fragmentNames) {
         return createDefinedProgram(null, vertexName, fragmentNames);
     }
 

@@ -214,3 +214,21 @@ new external fact, user requirement, algorithm, visual reference, or substantial
 - **User request — 2026-09-28:** A per-layer visibility toggle that just leaves the layer out of the final sum.
   **Agent design:** upload multiplier/offset 0 for hidden layers instead of skipping them, so the remaining layers
   keep their per-index noise shift and look unchanged; no shader change. No external sources were used.
+
+### Temporary torch fog
+
+- **User requirement — 2026-10-06:** Temporary feature: torches give off a nice fog effect.
+- **Agent proposal — 2026-10-06 (rejected by the user):** Large, faint, slow mist particles spawned from the torch's
+  `randomDisplayTick`.
+- **User requirement — 2026-10-06:** The fog should be a fancy shader-based effect instead.
+- **Agent proposal — 2026-10-06 (rejected by the user, "not really doing much"):** A fullscreen pass adding
+  analytically integrated point-light glow halos around torches.
+- **User requirement — 2026-10-06:** Torches should create a big puff of fog, like walking on a very foggy day; it
+  should look like trying to illuminate without much success. The torch is only a spawn point.
+- **Agent proposal — 2026-10-06:** Raymarch a dense fog volume made of one noisy ball per torch, with Beer-Lambert
+  extinction, ambient sky light and torch light that the fog itself attenuates. From the agent's general graphics
+  knowledge; flame offsets from `BlockTorch` in `build/rfg/minecraft-src`.
+- **User requirement — 2026-10-06:** After approving the raymarched fog balls ("very cool"): turn it into low,
+  ground-hugging fog with jagged edges.
+- **Agent proposal — 2026-10-06:** A flat fog disc per torch on the ground found below it, with noise-displaced outline
+  and top and narrow density ramps for crisp edges, raymarched within per-patch bounding boxes.

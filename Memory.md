@@ -164,3 +164,23 @@ cumulus clouds.
   separate fragment shader object and linked into the generate program (`createProgram` takes several fragment
   shaders). `generate.fsh` only declares the `snoise4` prototype and takes the cutoff and noise scale as
   uniforms. The morph phase (`uEvolve`) is used at x1, as in the demo.
+
+## Temporary Features
+
+- Torch fog (2026-10-06, temporary). The user wants a fog effect that torches spawn (the torch is only a spawn point).
+  History the same day: particles (rejected), analytic glow halos (rejected, "not really doing much"), raymarched
+  dense fog balls ("very cool"), now low ground fog with jagged edges (user request). `client.TorchFogRenderer`,
+  registered on the Forge event bus in `ClientProxy.init`, draws a fullscreen pass on `RenderWorldLastEvent` (after
+  the world, before the hand) with `torch_fog.vsh`/`torch_fog.fsh`. Every 10 ticks it scans loaded chunk sections
+  within 48 blocks horizontally and 24 vertically for `Blocks.torch` and keeps the 16 nearest flame positions (offsets
+  from `BlockTorch.randomDisplayTick`), each with a ground height: the top of the first block that blocks movement at
+  or below the torch block, up to 16 blocks down (else the torch's own level), uploaded as `uGround`. It copies the
+  scene depth to its own DEPTH_COMPONENT32F texture. Per torch the fog is a flat disc on the ground: radius 20 with
+  a noisy outline (+-8 blocks), top at 2.5 x (0.3..1.7) blocks with its own noise, 2 blocks below ground, narrow
+  edge ramps (1.2 outline, 0.35 top) for crisp, jagged edges; the edge noise is 3-octave value noise over x/z, with
+  time as the third coordinate so the edges creep. The ray is limited to the union of the patches' bounding boxes and the
+  scene depth and raymarched in 48 jittered steps, extinction 0.25 per block times drifting billow noise. Lighting
+  per step: ambient (desaturated `World.getFogColor`, scaled by daylight and the sky light at the camera, minimum 4%)
+  plus each torch's 1/(d^2 + 0.5) light, flickering, attenuated by exp(-0.25 d). Output is premultiplied
+  (scene * transmittance + light). No occlusion by walls. `CloudRenderer.createProgram` became package-private for it.
+  Not built or tested in game. Remove the class, both shaders and the registration line to drop it.
