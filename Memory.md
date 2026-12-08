@@ -85,6 +85,13 @@ Rendering code and mixins must be compatible with that environment.
   5. Overflow check: `mesh_scan.comp` writes the total face count into `chunks[0].pad`; `CloudRenderer.checkFaceCount`
      reads it back after each meshing (a small sync), warns in the log (at most every 5 s) when it exceeds
      `MAX_FACES`, and `/clouds faces` shows the last count. Large softness overflowed the old 2^24 buffer (23.7M faces).
+     `tools/mesh_harness.py` (2026-12-08) runs the real generate/mesh shaders headless (PyOpenGL + EGL, works on
+     Mesa llvmpipe in the container, ~10 s for the full field) on a preset or the .cfg and prints the face count and
+     an opaque/translucent/direction breakdown. It mirrors CloudRenderer's uniforms by hand, so keep it in sync.
+     First result: current cfg (height 85, softness 0.1) = 106M faces at 2048^2, 87% translucent shell faces;
+     softness 0 = 14.3M.
+     Face-count ideas, measurements and the suggested order are in `performance.md` (shared shell faces, shell near a
+     core, no far shell, LOD; gradient shell and rounded-opacity merging measured and ruled out).
   The shaders are in `assets/cloudedhorizons/shaders`: GLSL 330, and 430 for compute and `mesh.vsh`.
 - The mod compiles against the LWJGL3 API through lwjgl3ify, so use LWJGL3 method names (`glGetFloatv`,
   `glUniformMatrix4fv`).

@@ -214,3 +214,16 @@ new external fact, user requirement, algorithm, visual reference, or substantial
 - **User request — 2026-09-28:** A per-layer visibility toggle that just leaves the layer out of the final sum.
   **Agent design:** upload multiplier/offset 0 for hidden layers instead of skipping them, so the remaining layers
   keep their per-index noise shift and look unchanged; no shader change. No external sources were used.
+
+### Mesh performance (2026-12-08)
+
+- **User requirement — 2026-12-08:** Too many faces; tall clouds are needed; optimisations must be cheap on GPU/CPU
+  and should cut translucent faces without changing the look too much.
+- **Experiment — 2026-12-08:** `tools/mesh_harness.py` runs the real shaders headless; face counts, the distance
+  distribution and the option prototypes in `performance.md` were measured with it.
+- **Agent proposal — 2026-12-08:** Shared shell faces, shell near a core, no far shell, distance LOD, chunk frustum
+  culling, gradient-scaled shell and rounded-opacity merging (the last two ruled out by measurement). Not yet
+  approved for implementation.
+- **User question — 2026-12-08:** How to shrink the cloud memory (the 67.1M-face capacity). **Agent proposal:**
+  4-byte faces with the chunk index from `baseInstance`, face buffer sized to the count, and options for the voxel
+  texture (`performance.md`, "GPU memory"). Not yet approved for implementation. No external sources were used.
