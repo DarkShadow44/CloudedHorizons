@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.cloudedhorizons.Config;
-import com.cloudedhorizons.client.CloudRenderer;
+import com.cloudedhorizons.client.RainCloud;
 
 /** Replaces vanilla cloud rendering with the Clouded Horizons renderer in surface worlds. */
 @Mixin(RenderGlobal.class)
@@ -28,7 +28,7 @@ public abstract class MixinRenderGlobal {
         if (!Config.enabled || theWorld == null || !theWorld.provider.isSurfaceWorld()) {
             return;
         }
-        CloudRenderer.render(mc, theWorld, partialTicks);
+        RainCloud.render(theWorld, partialTicks);
         ci.cancel();
     }
 }

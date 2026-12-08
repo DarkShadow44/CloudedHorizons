@@ -7,8 +7,12 @@
   "compatibilityLevel": "JAVA_8",
   "mixins": [],
   "client": [
+    "MixinAngelicaChunkBuildContext",
+    "MixinDefaultChunkShaderInterface",
     "MixinEntityPlayerSP",
     "MixinEntityRenderer",
+    "MixinGlShader",
+    "MixinRenderBlocks",
     "MixinRenderGlobal"
   ],
   "server": []

@@ -12,8 +12,15 @@ public final class Config {
 
     private static final String CATEGORY_GENERAL = Configuration.CATEGORY_GENERAL;
     private static final String CATEGORY_CLOUDS = "clouds";
+    private static final String CATEGORY_RAIN = "rain";
 
     public static boolean enabled = true;
+    /** Rain amount: 0 = dry, 0.1 = drizzle, 0.5 = steady rain, 1 = heavy storm. */
+    public static double rainIntensity = 1.0D;
+    /** Wind strength: 0 = calm, 1 = storm force (15 blocks/s, with strong gusts). */
+    public static double windSpeed = 0.25D;
+    /** Direction the wind blows towards, in degrees of Minecraft yaw (0 = south/+Z, 90 = west, 270 = east). */
+    public static double windDirection = 290.0D;
     /** World Y of the cloud volume's bottom face. */
     public static double cloudHeight = 160.0D;
     /** Height of the cloud field in voxels; the field is cut off below and above it. */
@@ -44,6 +51,15 @@ public final class Config {
                     CATEGORY_GENERAL,
                     enabled,
                     "Whether Clouded Horizons features are enabled.");
+            double intensity = rainIntensityProperty().getDouble();
+            rainIntensity = Double.isNaN(intensity) || Double.isInfinite(intensity)
+                    ? 1.0D : Math.max(0.0D, Math.min(1.0D, intensity));
+            rainIntensityProperty().set(rainIntensity);
+            double wind = windSpeedProperty().getDouble();
+            windSpeed = Double.isNaN(wind) || Double.isInfinite(wind) ? 0.25D : Math.max(0.0D, Math.min(1.0D, wind));
+            windSpeedProperty().set(windSpeed);
+            double direction = windDirectionProperty().getDouble();
+            windDirection = Double.isNaN(direction) || Double.isInfinite(direction) ? 290.0D : direction;
             cloudHeight = cloudHeightProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
             fieldHeight = fieldHeightProperty().getInt();
@@ -71,6 +87,44 @@ public final class Config {
         softnessProperty().set(softness);
         saveNoiseLayers();
         configuration.save();
+    }
+
+    /** Rain is independent of cloud-shape presets and can be changed live with /clouds rain. */
+    public static void saveRain() {
+        if (configuration == null) {
+            return;
+        }
+        rainIntensityProperty().set(rainIntensity);
+        windSpeedProperty().set(windSpeed);
+        windDirectionProperty().set(windDirection);
+        configuration.save();
+    }
+
+    private static Property rainIntensityProperty() {
+        return configuration.get(
+                CATEGORY_RAIN,
+                "intensity",
+                1.0D,
+                "Rain intensity from 0 to 1: 0 = dry, 0.1 = drizzle, 0.5 = steady rain, 1 = heavy storm. "
+                        + "Controls drop density, streak weight and impact frequency. Change live with /clouds rain <value>.");
+    }
+
+    private static Property windSpeedProperty() {
+        return configuration.get(
+                CATEGORY_RAIN,
+                "windSpeed",
+                0.25D,
+                "Wind from 0 to 1: 0 = calm, 1 = storm force (15 blocks/s). Gusts grow with the wind and the rain "
+                        + "intensity. Change live with /clouds wind <value>.");
+    }
+
+    private static Property windDirectionProperty() {
+        return configuration.get(
+                CATEGORY_RAIN,
+                "windDirection",
+                290.0D,
+                "Direction the wind blows towards, in degrees of Minecraft yaw (0 = south, 90 = west, 180 = north, "
+                        + "270 = east). Change live with /clouds winddir <degrees>.");
     }
 
     /**

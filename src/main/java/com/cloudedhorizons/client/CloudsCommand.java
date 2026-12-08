@@ -14,7 +14,7 @@ import net.minecraft.util.ChatComponentText;
 /** Client-side {@code /clouds} command for tweaking the cloud renderer at runtime. */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <morph [speed] | height [y] | flyspeed [speed] | faces>";
+    private static final String USAGE = "/clouds <morph [speed] | height [y] | flyspeed [speed] | faces | rain [0..1] | wind [0..1] | winddir [degrees]>";
 
     @Override
     public String getCommandName() {
@@ -56,6 +56,30 @@ public final class CloudsCommand extends CommandBase {
             } else {
                 reply(sender, "Cloud height: " + CloudRenderer.getBaseY());
             }
+        } else if ("rain".equalsIgnoreCase(args[0])) {
+            if (args.length == 2) {
+                double intensity = parseDouble(sender, args[1]);
+                if (!(intensity >= 0.0D && intensity <= 1.0D)) {
+                    throw new WrongUsageException("/clouds rain <0..1: 0 dry, 0.1 drizzle, 0.5 rain, 1 heavy storm>");
+                }
+                RainRenderer.setIntensity(intensity);
+            }
+            reply(sender, "Rain intensity: " + RainRenderer.getIntensity() + " (0 dry, 0.1 drizzle, 0.5 rain, 1 heavy storm)");
+        } else if ("wind".equalsIgnoreCase(args[0])) {
+            if (args.length == 2) {
+                double wind = parseDouble(sender, args[1]);
+                if (!(wind >= 0.0D && wind <= 1.0D)) {
+                    throw new WrongUsageException("/clouds wind <0..1: 0 calm, 1 storm force>");
+                }
+                RainRenderer.setWindSpeed(wind);
+            }
+            reply(sender, "Wind: " + RainRenderer.getWindSpeed() + " (0 calm, 1 storm force)");
+        } else if ("winddir".equalsIgnoreCase(args[0])) {
+            if (args.length == 2) {
+                RainRenderer.setWindDirection(parseDouble(sender, args[1]));
+            }
+            reply(sender, "Wind blows towards yaw " + RainRenderer.getWindDirection()
+                    + " (0 south, 90 west, 180 north, 270 east)");
         } else if ("faces".equalsIgnoreCase(args[0])) {
             reply(sender, "Cloud faces: " + CloudRenderer.getFaceCount() + " (capacity " + CloudRenderer.getFaceCapacity() + ")");
         } else if ("flyspeed".equalsIgnoreCase(args[0])) {
@@ -99,6 +123,13 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "morph", "height", "flyspeed", "faces") : null;
+        if (args.length == 1) {
+            return getListOfStringsMatchingLastWord(args, "morph", "height", "flyspeed", "faces", "rain", "wind", "winddir");
+        }
+        if (args.length == 2 && ("rain".equalsIgnoreCase(args[0]) || "wind".equalsIgnoreCase(args[0]))) {
+            return getListOfStringsMatchingLastWord(args, "0", "0.1", "0.5", "1");
+        }
+        return args.length == 2 && "winddir".equalsIgnoreCase(args[0])
+                ? getListOfStringsMatchingLastWord(args, "0", "90", "180", "270") : null;
     }
 }

@@ -1,0 +1,773 @@
+package com.cloudedhorizons.client;
+
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.util.Random;
+
+import net.minecraft.block.Block;
+import net.minecraft.block.material.Material;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.WorldClient;
+import net.minecraft.client.renderer.GLAllocation;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.util.MathHelper;
+import net.minecraft.world.World;
+import net.minecraft.world.biome.BiomeGenBase;
+import net.minecraftforge.client.IRenderHandler;
+import net.minecraftforge.event.world.WorldEvent;
+
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL33;
+
+import com.cloudedhorizons.CloudedHorizons;
+import com.cloudedhorizons.Config;
+
+import com.gtnewhorizons.angelica.api.glstate.GLState;
+
+import cpw.mods.fml.common.eventhandler.SubscribeEvent;
+
+/**
+ * Shader rain below the {@link RainCloud}, installed as the world provider's weather renderer so it replaces vanilla
+ * rain and snow (Angelica hands custom weather renderers back to vanilla, which calls them).
+ * <ul>
+ * <li>Drops: one instanced quad each, no per-drop CPU work. Every drop has a fixed random position in a box around the
+ * camera that wraps in world space, so drops stay put when the camera moves. Each is drawn as a motion-blurred streak,
+ * at least {@code MIN_PIXELS} wide with its opacity scaled down to match, so distant drops do not flicker.</li>
+ * <li>Layers: fine field rain and a denser foreground volume fade into each other. Short, tapered exposures,
+ * shared wind gusts, and occasional softly defocused close drops provide scale and motion.</li>
+ * <li>Distant rain and haze ({@code rain_screen}): one fullscreen pass over a copy of the scene depth, drawn
+ * before the drops. Streak layers on cylinders at 28..104 blocks give the rain its mass beyond the particles, and
+ * haze inside the rain column (extinction {@link #HAZE_MAX} x intensity^1.5) turns into visible curtains from outside.
+ * It also runs when the camera is far from the column.</li>
+ * <li>Splashes: small broken impact crowns with five ballistic beads, each reappearing at a new spot every cycle.</li>
+ * <li>Occlusion: a {@link #MAP_SIZE}^2 texture of precipitation heights around the camera; rain stops at roofs and
+ * splashes land on them. Rain is also clipped to the cloud's footprint and base.</li>
+ * <li>Shading: a drop shows a wide-angle view of its surroundings, so it takes the fog colour and reads bright
+ * against dark ground but fades against the sky. Drops a few pixels wide also refract a mirrored image of the scene
+ * behind them, from a copy of the screen made before the rain is drawn. No constant emission at night.</li>
+ * </ul>
+ */
+public final class RainRenderer extends IRenderHandler {
+
+    public static final RainRenderer INSTANCE = new RainRenderer();
+
+    /** Temporary preview: render only the wind spray while keeping rain intensity as its gust control. */
+    private static final boolean GUSTS_ONLY = true;
+
+    /** Maximum populations at intensity 1; lighter rain submits proportionately fewer instances. */
+    private static final int DROPS = 262144;
+    private static final int NEAR_DROPS = 8192;
+    private static final float NEAR_SIZE = 24.0F;
+    /** Size of the wrapping rain volume around the camera, in blocks. */
+    private static final float RAIN_SIZE_XZ = 80.0F;
+    private static final float RAIN_SIZE_Y = 64.0F;
+    private static final int SPLASHES = 12288;
+    /** Ground crown plus five airborne beads, six vertices each. */
+    private static final int SPLASH_VERTICES = 36;
+    /** Must divide {@link #RAIN_SIZE_XZ}: both wrap against the same camera offset. */
+    private static final float SPLASH_SIZE = 40.0F;
+    /** A common multiple of every tile the wind drift moves through: the drop boxes (24, 80) and haze (1024). */
+    private static final double DRIFT_PERIOD = 15360.0D;
+    private static final float SPLASH_OPACITY = 0.85F;
+
+
+    /** Match the two volumes' opacity per unit volume across their complementary distance fades. */
+    private static final float NEAR_DENSITY_SCALE = (DROPS / (RAIN_SIZE_XZ * RAIN_SIZE_XZ * RAIN_SIZE_Y))
+            / (NEAR_DROPS / (NEAR_SIZE * NEAR_SIZE * NEAR_SIZE));
+
+    /** Haze extinction per block at intensity 1: about 60 blocks of visibility, the most over-the-top storm. */
+    private static final float HAZE_MAX = 0.05F;
+    /** Tile of the haze density field in blocks; must match HAZE_PERIOD in rain_screen.fsh. */
+    private static final double HAZE_PERIOD = 1024.0D;
+    private static final float LAYER_OPACITY = 0.9F;
+
+    /**
+     * Rain tint after Pretty Rain (MIT, explicit inspiration, see Sources.md): the biome's water colour mixed half and
+     * half with the biome's fog colour. 1.7.10 has neither, so the modern defaults stand in, with the water colour
+     * multiplied by the biome's water colour multiplier (e.g. greener in swamps).
+     */
+    private static final int WATER_COLOUR = 0x3F76E4;
+    private static final int BIOME_FOG_COLOUR = 0xC0D8FF;
+    private static final float TINT_MIX = 0.5F;
+    /** Texture unit for the per-column rain tint, which shares the height map's area. */
+    private static final int TINT_UNIT = 4;
+
+    /** The height map is centred on the camera and must cover the rain volume while the camera moves. */
+    private static final int MAP_SIZE = 128;
+    private static final int MAP_REBUILD_DISTANCE = 16;
+    private static final int MAP_REBUILD_TICKS = 20;
+
+    private static boolean failed;
+    private static int dropProgram;
+    private static int splashProgram;
+    private static int screenProgram;
+    private static int sprayProgram;
+    private static int vao;
+    private static int heightTexture;
+    private static int mapOriginX;
+    private static int mapOriginZ;
+    private static long mapTime = Long.MIN_VALUE;
+    private static World mapWorld;
+    private static int tintTexture;
+    /** Fall distance in seconds at the shaders' base speeds; see {@link #advanceMotion}. */
+    private static double fallPhase;
+    /** Horizontal distance the wind has carried the rain, in blocks, wrapped at {@link #DRIFT_PERIOD}. */
+    private static double driftX;
+    private static double driftZ;
+    private static double lastMotionTime = Double.NaN;
+
+    /** Uploaded as bytes: Angelica's redirected glTexSubImage2D has no FloatBuffer overload. */
+    private static final ByteBuffer HEIGHT_BYTES = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
+    private static final FloatBuffer HEIGHTS = HEIGHT_BYTES.asFloatBuffer();
+    private static final ByteBuffer TINTS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
+    private static final FloatBuffer VIEW = GLAllocation.createDirectFloatBuffer(16);
+    private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
+    private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
+    private static final FloatBuffer FOG = GLAllocation.createDirectFloatBuffer(4);
+
+    /** Texture unit for the screen copy; unit 1 is Minecraft's lightmap. */
+    private static final int SCENE_UNIT = 2;
+    private static int sceneTexture;
+    private static int sceneWidth;
+    private static int sceneHeight;
+    /** Texture unit for the depth copy used by the fullscreen pass. */
+    private static final int DEPTH_UNIT = 3;
+    private static int depthTexture;
+    private static int depthWidth;
+    private static int depthHeight;
+
+    private static final Random SOUND_RANDOM = new Random();
+    private static int rainSoundCounter;
+
+    private RainRenderer() {}
+
+    public static double getIntensity() {
+        return Config.rainIntensity;
+    }
+
+    public static double getWindSpeed() {
+        return Config.windSpeed;
+    }
+
+    public static void setWindSpeed(double wind) {
+        if (Double.isNaN(wind) || Double.isInfinite(wind)) {
+            return;
+        }
+        Config.windSpeed = Math.max(0.0D, Math.min(1.0D, wind));
+        Config.saveRain();
+    }
+
+    public static double getWindDirection() {
+        return Config.windDirection;
+    }
+
+    public static void setWindDirection(double degrees) {
+        if (Double.isNaN(degrees) || Double.isInfinite(degrees)) {
+            return;
+        }
+        Config.windDirection = ((degrees % 360.0D) + 360.0D) % 360.0D;
+        Config.saveRain();
+    }
+
+    public static void setIntensity(double intensity) {
+        if (Double.isNaN(intensity) || Double.isInfinite(intensity)) {
+            return;
+        }
+        Config.rainIntensity = Math.max(0.0D, Math.min(1.0D, intensity));
+        Config.saveRain();
+    }
+
+    /**
+     * The sound half of vanilla's {@code EntityRenderer.addRainParticles}, which MixinEntityRenderer cancels (its
+     * particles are replaced by splash.vsh). Called every client tick. Same sampling and volumes as vanilla, but the
+     * world's rain strength is replaced by the rain intensity, and only columns under the cloud count.
+     */
+    public static void playRainSound(Minecraft mc) {
+        float intensity = (float) Config.rainIntensity;
+        if (!Config.enabled || intensity <= 0.0F) {
+            return;
+        }
+        EntityLivingBase view = mc.renderViewEntity;
+        WorldClient world = mc.theWorld;
+        // A gust over the player drives the rain at them: extra, louder, lower rain sound while it passes.
+        float gust = Gusts.atCamera;
+        if (gust > 0.15F && SOUND_RANDOM.nextFloat() < gust) {
+            world.playSound(
+                    view.posX,
+                    view.posY,
+                    view.posZ,
+                    "ambient.weather.rain",
+                    0.25F + 0.5F * gust,
+                    0.7F + 0.2F * SOUND_RANDOM.nextFloat(),
+                    false);
+        }
+        if (GUSTS_ONLY) {
+            return;
+        }
+        int x = MathHelper.floor_double(view.posX);
+        int y = MathHelper.floor_double(view.posY);
+        int z = MathHelper.floor_double(view.posZ);
+        int attempts = (int) (100.0F * intensity * intensity);
+        int hits = 0;
+        double soundX = 0.0D;
+        double soundY = 0.0D;
+        double soundZ = 0.0D;
+        for (int i = 0; i < attempts; i++) {
+            int columnX = x + SOUND_RANDOM.nextInt(10) - SOUND_RANDOM.nextInt(10);
+            int columnZ = z + SOUND_RANDOM.nextInt(10) - SOUND_RANDOM.nextInt(10);
+            int top = world.getPrecipitationHeight(columnX, columnZ);
+            if (top > y + 10 || top < y - 10 || top >= RainCloud.minY()
+                    || columnX < RainCloud.minX() || columnX >= RainCloud.maxX()
+                    || columnZ < RainCloud.minZ() || columnZ >= RainCloud.maxZ()) {
+                continue;
+            }
+            Block block = world.getBlock(columnX, top - 1, columnZ);
+            if (block.getMaterial() == Material.air) {
+                continue;
+            }
+            hits++;
+            if (SOUND_RANDOM.nextInt(hits) == 0) {
+                soundX = columnX + SOUND_RANDOM.nextFloat();
+                soundY = top + 0.1F - block.getBlockBoundsMinY();
+                soundZ = columnZ + SOUND_RANDOM.nextFloat();
+            }
+        }
+        if (hits > 0 && SOUND_RANDOM.nextInt(3) < rainSoundCounter++) {
+            rainSoundCounter = 0;
+            // Quieter and lower when the sound comes from a roof above the player.
+            if (soundY > view.posY + 1.0D && world.getPrecipitationHeight(x, z) > y) {
+                world.playSound(soundX, soundY, soundZ, "ambient.weather.rain", 0.1F, 0.5F, false);
+            } else {
+                world.playSound(soundX, soundY, soundZ, "ambient.weather.rain", 0.2F, 1.0F, false);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onWorldLoad(WorldEvent.Load event) {
+        World world = event.world;
+        if (Config.enabled && world.isRemote && world.provider.isSurfaceWorld()) {
+            world.provider.setWeatherRenderer(this);
+        }
+    }
+
+    @Override
+    public void render(float partialTicks, WorldClient world, Minecraft mc) {
+        float intensity = (float) Config.rainIntensity;
+        if (!Config.enabled) {
+            return;
+        }
+        EntityLivingBase view = mc.renderViewEntity;
+        double camX = view.lastTickPosX + (view.posX - view.lastTickPosX) * partialTicks;
+        double camY = view.lastTickPosY + (view.posY - view.lastTickPosY) * partialTicks;
+        double camZ = view.lastTickPosZ + (view.posZ - view.lastTickPosZ) * partialTicks;
+        // The plants sway in the wind also without rain.
+        Wind.update(world, partialTicks, camX, camZ, intensity);
+        // Gusts move on every frame; new ones only start under the cloud, and not while the camera is under a roof.
+        boolean underCloud = camX >= RainCloud.minX() && camX <= RainCloud.maxX() && camZ >= RainCloud.minZ()
+                && camZ <= RainCloud.maxZ() && camY < RainCloud.minY();
+        boolean sheltered = world.getPrecipitationHeight(MathHelper.floor_double(camX), MathHelper.floor_double(camZ))
+                > camY;
+        Gusts.update(world, partialTicks, camX, camY, camZ, underCloud && !sheltered);
+        if (failed || intensity <= 0.0F) {
+            return;
+        }
+        // 0.1 submits 5.5% of the maximum population, 0.5 (steady rain) 37.5%, 1 (extreme storm) all of it.
+        // Stable instance IDs retain their trajectories as the amount changes. The final partial instance fades in.
+        float population = intensity * (0.5F + 0.5F * intensity);
+        float dropOpacity = 0.7F + 0.3F * intensity;
+        float haze = HAZE_MAX * intensity * (float) Math.sqrt(intensity);
+        // Drops only where their volume reaches below the cloud; haze and distant layers always (curtains).
+        double reach = RAIN_SIZE_XZ / 2.0D;
+        boolean nearRain = camX >= RainCloud.minX() - reach && camX <= RainCloud.maxX() + reach
+                && camZ >= RainCloud.minZ() - reach && camZ <= RainCloud.maxZ() + reach
+                && camY - RAIN_SIZE_Y / 2.0D <= RainCloud.minY();
+        if (dropProgram == 0) {
+            try {
+                initialize();
+            } catch (RuntimeException e) {
+                failed = true;
+                CloudedHorizons.LOG.error("Rain initialisation failed, rain disabled", e);
+                return;
+            }
+        }
+
+        int blockX = MathHelper.floor_double(camX);
+        int blockY = MathHelper.floor_double(camY);
+        int blockZ = MathHelper.floor_double(camZ);
+        GL11.glGetFloatv(GL11.GL_MODELVIEW_MATRIX, VIEW);
+        GL11.glGetFloatv(GL11.GL_PROJECTION_MATRIX, PROJECTION);
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
+        // Wrapped in ticks so the seconds stay precise in float; the rain jumps once an hour.
+        float time = (float) ((world.getTotalWorldTime() % 72000L + partialTicks) / 20.0D);
+        // Heavier rain has bigger drops, which fall faster and splash bigger.
+        float speedScale = 0.45F + 0.75F * intensity;
+        float splashScale = 0.6F + 0.7F * intensity;
+        advanceMotion(world, partialTicks, speedScale, Wind.dirX * Wind.speed, Wind.dirZ * Wind.speed);
+        float fall = (float) fallPhase;
+        // Rain is lit by the sky: darker at night and in bad weather.
+        float light = Math.max(0.15F, Math.min(1.0F, world.getSunBrightness(partialTicks)));
+        int cameraTint = tint(world.getBiomeGenForCoords(blockX, blockZ));
+
+        int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        int previousVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, 0);
+        boolean depth = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean alpha = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + SCENE_UNIT);
+        int previousSceneTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousSceneSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, SCENE_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + DEPTH_UNIT);
+        int previousDepthTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousDepthSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, DEPTH_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
+        int previousTintTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousTintSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, TINT_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        int blendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
+        int blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
+        int blendSrcAlpha = GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA);
+        int blendDstAlpha = GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA);
+        int blendEquationRgb = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_RGB);
+        int blendEquationAlpha = GL11.glGetInteger(GL20.GL_BLEND_EQUATION_ALPHA);
+
+        try {
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + DEPTH_UNIT);
+            GL33.glBindSampler(DEPTH_UNIT, 0);
+            copyDepth(VIEWPORT.get(0), VIEWPORT.get(1), VIEWPORT.get(2), VIEWPORT.get(3));
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL33.glBindSampler(0, 0);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
+            GL33.glBindSampler(TINT_UNIT, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tintTexture);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, heightTexture);
+            updateHeights(world, blockX, blockZ);
+
+            GL11.glDepthMask(false);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL20.glBlendEquationSeparate(GL14.GL_FUNC_ADD, GL14.GL_FUNC_ADD);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            // The fixed-function alpha test would still drop the faint distant drops.
+            GL11.glDisable(GL11.GL_ALPHA_TEST);
+            GL30.glBindVertexArray(vao);
+
+            // A drop refracts and reflects light from all around it, which averages out to about the fog colour.
+            GLState.getFogColor(FOG);
+            float r = FOG.get(0);
+            float g = FOG.get(1);
+            float b = FOG.get(2);
+
+            // Haze and distant streak layers: premultiplied, tested against the depth copy in the shader.
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL14.glBlendFuncSeparate(
+                    GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL20.glUseProgram(screenProgram);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(screenProgram, "uProj"), false, PROJECTION);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(screenProgram, "uView"), false, VIEW);
+            GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uDepth"), DEPTH_UNIT);
+            GL20.glUniform2i(
+                    GL20.glGetUniformLocation(screenProgram, "uViewportOrigin"), VIEWPORT.get(0), VIEWPORT.get(1));
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(screenProgram, "uViewport"), VIEWPORT.get(2), VIEWPORT.get(3));
+            GL20.glUniform3f(GL20.glGetUniformLocation(screenProgram, "uColour"), r, g, b);
+            GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uFall"), fall);
+            GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uSpeedScale"), speedScale);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(screenProgram, "uRainColour"),
+                    light * ((cameraTint >> 16) & 255) / 255.0F,
+                    light * ((cameraTint >> 8) & 255) / 255.0F,
+                    light * (cameraTint & 255) / 255.0F);
+            GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uIntensity"), intensity);
+            GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uHaze"), GUSTS_ONLY ? 0.0F : haze);
+            GL20.glUniform1f(
+                    GL20.glGetUniformLocation(screenProgram, "uLayerOpacity"),
+                    GUSTS_ONLY ? 0.0F : LAYER_OPACITY * intensity);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(screenProgram, "uCloudMin"),
+                    (float) (RainCloud.minX() - camX),
+                    (float) (RainCloud.minY() - camY),
+                    (float) (RainCloud.minZ() - camZ));
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(screenProgram, "uCloudMax"),
+                    (float) (RainCloud.maxX() - camX),
+                    (float) (RainCloud.maxY() - camY),
+                    (float) (RainCloud.maxZ() - camZ));
+            GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uCamY"), (float) camY);
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(screenProgram, "uWorldWrap"),
+                    (float) wrap(camX, HAZE_PERIOD),
+                    (float) wrap(camZ, HAZE_PERIOD));
+            setWindUniforms(screenProgram);
+            GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uHeights"), 0);
+            GL20.glUniform2i(
+                    GL20.glGetUniformLocation(screenProgram, "uMapOffset"), blockX - mapOriginX, blockZ - mapOriginZ);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(screenProgram, "uCamFrac"),
+                    (float) (camX - blockX),
+                    (float) (camY - blockY),
+                    (float) (camZ - blockZ));
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+
+            // Broken gusts: soft world-space patches, using the same depth and precipitation maps.
+            GL20.glUseProgram(sprayProgram);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(sprayProgram, "uProj"), false, PROJECTION);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(sprayProgram, "uView"), false, VIEW);
+            GL20.glUniform2f(GL20.glGetUniformLocation(sprayProgram, "uViewport"), VIEWPORT.get(2), VIEWPORT.get(3));
+            GL20.glUniform2i(
+                    GL20.glGetUniformLocation(sprayProgram, "uViewportOrigin"), VIEWPORT.get(0), VIEWPORT.get(1));
+            GL20.glUniform1i(GL20.glGetUniformLocation(sprayProgram, "uDepth"), DEPTH_UNIT);
+            GL20.glUniform1i(GL20.glGetUniformLocation(sprayProgram, "uHeights"), 0);
+            GL20.glUniform2i(
+                    GL20.glGetUniformLocation(sprayProgram, "uMapOffset"), blockX - mapOriginX, blockZ - mapOriginZ);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(sprayProgram, "uCamFrac"),
+                    (float) (camX - blockX), (float) (camY - blockY), (float) (camZ - blockZ));
+            GL20.glUniform1f(GL20.glGetUniformLocation(sprayProgram, "uCamY"), (float) camY);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(sprayProgram, "uCloudMin"),
+                    (float) (RainCloud.minX() - camX), (float) (RainCloud.minY() - camY),
+                    (float) (RainCloud.minZ() - camZ));
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(sprayProgram, "uCloudMax"),
+                    (float) (RainCloud.maxX() - camX), (float) (RainCloud.maxY() - camY),
+                    (float) (RainCloud.maxZ() - camZ));
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(sprayProgram, "uColour"),
+                    light * 181.0F / 255.0F, light * 190.0F / 255.0F, light * 190.0F / 255.0F);
+            GL20.glUniform1f(GL20.glGetUniformLocation(sprayProgram, "uHaze"), GUSTS_ONLY ? 0.0F : haze);
+            GustSpray.draw(sprayProgram, camX, camY, camZ);
+
+            if (GUSTS_ONLY || !nearRain) {
+                return;
+            }
+
+            // The drops refract the scene including the haze behind them.
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SCENE_UNIT);
+            GL33.glBindSampler(SCENE_UNIT, 0);
+            copyScene(VIEWPORT.get(0), VIEWPORT.get(1), VIEWPORT.get(2), VIEWPORT.get(3));
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL14.glBlendFuncSeparate(
+                    GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+
+            for (int program : new int[] { dropProgram, splashProgram }) {
+                GL20.glUseProgram(program);
+                GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "uProj"), false, PROJECTION);
+                GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "uView"), false, VIEW);
+                GL20.glUniform2f(GL20.glGetUniformLocation(program, "uViewport"), VIEWPORT.get(2), VIEWPORT.get(3));
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uTime"), time);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFall"), fall);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSpeedScale"), speedScale);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSplashScale"), splashScale);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uLight"), light);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program, "uTints"), TINT_UNIT);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uIntensity"), intensity);
+                GL20.glUniform2f(
+                        GL20.glGetUniformLocation(program, "uFieldWrap"),
+                        (float) wrap(camX, RAIN_SIZE_XZ),
+                        (float) wrap(camZ, RAIN_SIZE_XZ));
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(program, "uCamWrap"),
+                        (float) wrap(camX, RAIN_SIZE_XZ),
+                        (float) wrap(camY, RAIN_SIZE_Y),
+                        (float) wrap(camZ, RAIN_SIZE_XZ));
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(program, "uCamFrac"),
+                        (float) (camX - blockX),
+                        (float) (camY - blockY),
+                        (float) (camZ - blockZ));
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCamY"), (float) camY);
+                GL20.glUniform2i(
+                        GL20.glGetUniformLocation(program, "uMapOffset"), blockX - mapOriginX, blockZ - mapOriginZ);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program, "uHeights"), 0);
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(program, "uCloudMin"),
+                        (float) (RainCloud.minX() - camX),
+                        (float) (RainCloud.minY() - camY),
+                        (float) (RainCloud.minZ() - camZ));
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(program, "uCloudMax"),
+                        (float) (RainCloud.maxX() - camX),
+                        (float) (RainCloud.maxY() - camY),
+                        (float) (RainCloud.maxZ() - camZ));
+                setWindUniforms(program);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uBox"), RAIN_SIZE_XZ);
+                GL20.glUniform3f(GL20.glGetUniformLocation(program, "uColour"), r, g, b);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uHaze"), haze);
+                GL20.glUniform1f(
+                        GL20.glGetUniformLocation(program, "uOpacity"),
+                        program == dropProgram ? dropOpacity : SPLASH_OPACITY);
+            }
+
+            GL20.glUseProgram(dropProgram);
+            GL20.glUniform3f(GL20.glGetUniformLocation(dropProgram, "uSize"), RAIN_SIZE_XZ, RAIN_SIZE_Y, RAIN_SIZE_XZ);
+            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uStreak"), 0.035F + 0.04F * intensity);
+            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uWidth"), 0.016F + 0.02F * intensity);
+            // Motion blur is relative to the camera, so streaks lean towards a moving player.
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(dropProgram, "uCamVelocity"),
+                    (float) ((view.posX - view.lastTickPosX) * 20.0D),
+                    (float) ((view.posY - view.lastTickPosY) * 20.0D),
+                    (float) ((view.posZ - view.lastTickPosZ) * 20.0D));
+            GL20.glUniform1i(GL20.glGetUniformLocation(dropProgram, "uScene"), SCENE_UNIT);
+            GL20.glUniform2i(
+                    GL20.glGetUniformLocation(dropProgram, "uViewportOrigin"), VIEWPORT.get(0), VIEWPORT.get(1));
+            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uNearLayer"), 0.0F);
+            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uPopulation"), DROPS * population);
+            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(DROPS * population));
+
+            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uNearLayer"), 1.0F);
+            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uOpacity"), dropOpacity * NEAR_DENSITY_SCALE);
+            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uPopulation"), NEAR_DROPS * population);
+            GL20.glUniform3f(GL20.glGetUniformLocation(dropProgram, "uSize"), NEAR_SIZE, NEAR_SIZE, NEAR_SIZE);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(dropProgram, "uCamWrap"),
+                    (float) wrap(camX, NEAR_SIZE),
+                    (float) wrap(camY, NEAR_SIZE),
+                    (float) wrap(camZ, NEAR_SIZE));
+            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(NEAR_DROPS * population));
+
+            GL20.glUseProgram(splashProgram);
+            GL20.glUniform1f(GL20.glGetUniformLocation(splashProgram, "uSplashSize"), SPLASH_SIZE);
+            GL20.glUniform1f(GL20.glGetUniformLocation(splashProgram, "uPopulation"), SPLASHES * population);
+            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, SPLASH_VERTICES, (int) Math.ceil(SPLASHES * population));
+        } finally {
+            GL30.glBindVertexArray(previousVao);
+            GL20.glUseProgram(previousProgram);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
+            GL33.glBindSampler(0, previousSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SCENE_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousSceneTexture);
+            GL33.glBindSampler(SCENE_UNIT, previousSceneSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + DEPTH_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousDepthTexture);
+            GL33.glBindSampler(DEPTH_UNIT, previousDepthSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTintTexture);
+            GL33.glBindSampler(TINT_UNIT, previousTintSampler);
+            GL13.glActiveTexture(activeTexture);
+            GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+            GL20.glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
+            RainCloud.setEnabled(GL11.GL_DEPTH_TEST, depth);
+            GL11.glDepthMask(depthMask);
+            RainCloud.setEnabled(GL11.GL_BLEND, blend);
+            RainCloud.setEnabled(GL11.GL_CULL_FACE, cull);
+            RainCloud.setEnabled(GL11.GL_ALPHA_TEST, alpha);
+        }
+    }
+
+    private static void setWindUniforms(int program) {
+        GL20.glUniform3f(
+                GL20.glGetUniformLocation(program, "uWind"), Wind.dirX * Wind.speed, 0.0F, Wind.dirZ * Wind.speed);
+        GL20.glUniform2f(GL20.glGetUniformLocation(program, "uWindDir"), Wind.dirX, Wind.dirZ);
+        GL20.glUniform2f(GL20.glGetUniformLocation(program, "uWindDrift"), (float) driftX, (float) driftZ);
+        Gusts.upload(program);
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uVeilAtCamera"), Gusts.veilAtCamera);
+    }
+
+    /**
+     * Accumulates the fall distance (in seconds at the shaders' base fall speeds) and the wind drift, so changing the
+     * intensity or the wind changes the speeds without making every drop jump. Stops while the game is paused;
+     * wrapped for float precision.
+     */
+    private static void advanceMotion(World world, float partialTicks, float speedScale, float windX, float windZ) {
+        double now = world.getTotalWorldTime() + partialTicks;
+        double seconds = (now - lastMotionTime) / 20.0D;
+        if (seconds > 0.0D && seconds <= 5.0D) {
+            fallPhase = (fallPhase + seconds * speedScale) % 3600.0D;
+            driftX = wrap(driftX + seconds * windX, DRIFT_PERIOD);
+            driftZ = wrap(driftZ + seconds * windZ, DRIFT_PERIOD);
+        }
+        lastMotionTime = now;
+    }
+
+    /** The rain tint for a biome as 0xRRGGBB, after Pretty Rain; see {@link #WATER_COLOUR}. */
+    private static int tint(BiomeGenBase biome) {
+        int multiplier = biome.getWaterColorMultiplier();
+        int tint = 0;
+        for (int shift = 16; shift >= 0; shift -= 8) {
+            float water = ((WATER_COLOUR >> shift) & 255) * ((multiplier >> shift) & 255) / 255.0F;
+            float fog = (BIOME_FOG_COLOUR >> shift) & 255;
+            tint |= Math.round(water + (fog - water) * TINT_MIX) << shift;
+        }
+        return tint;
+    }
+
+    /** {@code value} modulo {@code period}, in [0, period), computed in double before it goes to the shader. */
+    private static double wrap(double value, double period) {
+        double m = value % period;
+        return m < 0.0D ? m + period : m;
+    }
+
+    /**
+     * Copies the current framebuffer's colour into the bound scene texture (on {@link #SCENE_UNIT}), reallocating it
+     * when the viewport size changes. Assumes a single-sample framebuffer, like the cloud depth copy.
+     */
+    private static void copyScene(int x, int y, int width, int height) {
+        if (sceneTexture == 0) {
+            sceneTexture = GL11.glGenTextures();
+        }
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, sceneTexture);
+        if (width != sceneWidth || height != sceneHeight) {
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexImage2D(
+                    GL11.GL_TEXTURE_2D,
+                    0,
+                    GL11.GL_RGBA8,
+                    width,
+                    height,
+                    0,
+                    GL11.GL_RGBA,
+                    GL11.GL_UNSIGNED_BYTE,
+                    (ByteBuffer) null);
+            sceneWidth = width;
+            sceneHeight = height;
+        }
+        int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        try {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, x, y, width, height);
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+        }
+    }
+
+    /**
+     * Copies the current framebuffer's depth into the bound depth texture (on {@link #DEPTH_UNIT}), reallocating it
+     * when the viewport size changes. A texture copy allows format conversion, as in the cloud renderer.
+     */
+    private static void copyDepth(int x, int y, int width, int height) {
+        if (depthTexture == 0) {
+            depthTexture = GL11.glGenTextures();
+        }
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, depthTexture);
+        if (width != depthWidth || height != depthHeight) {
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+            GL11.glTexImage2D(
+                    GL11.GL_TEXTURE_2D,
+                    0,
+                    GL30.GL_DEPTH_COMPONENT32F,
+                    width,
+                    height,
+                    0,
+                    GL11.GL_DEPTH_COMPONENT,
+                    GL11.GL_FLOAT,
+                    (ByteBuffer) null);
+            depthWidth = width;
+            depthHeight = height;
+        }
+        int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
+        try {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+            GL11.glCopyTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, x, y, width, height);
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
+        }
+    }
+
+    private static void initialize() {
+        dropProgram = CloudRenderer.createProgram("rain.vsh", "rain.fsh");
+        screenProgram = CloudRenderer.createProgram("rain_screen.vsh", "rain_screen.fsh");
+        splashProgram = CloudRenderer.createProgram("splash.vsh", "splash.fsh");
+        sprayProgram = CloudRenderer.createProgram("gust_spray.vsh", "gust_spray.fsh");
+        vao = GL30.glGenVertexArrays();
+        heightTexture = GL11.glGenTextures();
+        int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, heightTexture);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                GL30.GL_R32F,
+                MAP_SIZE,
+                MAP_SIZE,
+                0,
+                GL11.GL_RED,
+                GL11.GL_FLOAT,
+                (ByteBuffer) null);
+        // Linear filtering blends the tint across biome borders, like vanilla's averaged water colour.
+        tintTexture = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, tintTexture);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                GL11.GL_RGBA8,
+                MAP_SIZE,
+                MAP_SIZE,
+                0,
+                GL11.GL_RGBA,
+                GL11.GL_UNSIGNED_BYTE,
+                (ByteBuffer) null);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+    }
+
+    /**
+     * Refills the bound height texture when the camera moved {@link #MAP_REBUILD_DISTANCE} blocks from its centre, or
+     * every {@link #MAP_REBUILD_TICKS} ticks to pick up block changes. Also refills the tint texture, which the
+     * caller has bound on {@link #TINT_UNIT}; the height texture's unit 0 is active again on return.
+     */
+    private static void updateHeights(World world, int blockX, int blockZ) {
+        long now = world.getTotalWorldTime();
+        int half = MAP_SIZE / 2;
+        if (world == mapWorld
+                && Math.abs(blockX - (mapOriginX + half)) < MAP_REBUILD_DISTANCE
+                && Math.abs(blockZ - (mapOriginZ + half)) < MAP_REBUILD_DISTANCE
+                && now >= mapTime && now - mapTime < MAP_REBUILD_TICKS) {
+            return;
+        }
+        mapWorld = world;
+        mapTime = now;
+        mapOriginX = blockX - half;
+        mapOriginZ = blockZ - half;
+        HEIGHTS.clear();
+        for (int z = 0; z < MAP_SIZE; z++) {
+            for (int x = 0; x < MAP_SIZE; x++) {
+                HEIGHTS.put(world.getPrecipitationHeight(mapOriginX + x, mapOriginZ + z));
+            }
+        }
+        HEIGHT_BYTES.clear();
+        GL11.glTexSubImage2D(
+                GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RED, GL11.GL_FLOAT, HEIGHT_BYTES);
+
+        TINTS.clear();
+        for (int z = 0; z < MAP_SIZE; z++) {
+            for (int x = 0; x < MAP_SIZE; x++) {
+                int tint = tint(world.getBiomeGenForCoords(mapOriginX + x, mapOriginZ + z));
+                TINTS.put((byte) (tint >> 16)).put((byte) (tint >> 8)).put((byte) tint).put((byte) 255);
+            }
+        }
+        TINTS.flip();
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
+        GL11.glTexSubImage2D(
+                GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, TINTS);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+    }
+}

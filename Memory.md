@@ -93,6 +93,254 @@ Rendering code and mixins must be compatible with that environment.
      Face-count ideas, measurements and the suggested order are in `performance.md` (shared shell faces, shell near a
      core, no far shell, LOD; gradient shell and rounded-opacity merging measured and ruled out).
   The shaders are in `assets/cloudedhorizons/shaders`: GLSL 330, and 430 for compute and `mesh.vsh`.
+- Rain (branch `rain`, started 2026-12-08; latest rework has not been compiled or run in game):
+  - `MixinRenderGlobal` draws `client.RainCloud` instead of `CloudRenderer`: one solid storm-coloured box,
+    1000 x 1000 blocks centred on X/Z 0, from `Config.cloudHeight` up 64 blocks (`rain_cloud.vsh/.fsh`). Placeholder
+    for show; `CloudRenderer` is unchanged apart from `createProgram` becoming package-private, and the far-plane
+    mixin still uses its size.
+  - `client.RainRenderer` is an `IRenderHandler` set as the surface world provider's weather renderer on client
+    `WorldEvent.Load` (registered in `ClientProxy`). This replaces vanilla rain/snow; Angelica's instanced weather
+    hands custom handlers back to vanilla, which calls them. Rain falls always, only below the cloud base and inside
+    its footprint, independent of world weather (so no vanilla rain sound, splash particles or sky darkening).
+  - Latest user feedback: the first rework felt slightly worse, specifically too faint/sparse and lacking storm
+    atmosphere. All tested versions felt like very light rain. User explicitly requires one variable spanning slight
+    drizzle through heavy storm. Wet surfaces remain future work; distant curtains and haze are in `rain_screen` (below).
+  - Intensity: `Config.rainIntensity`, persisted as `rain.intensity`, range 0..1, default 1 (heavy storm). Live command
+    `/clouds rain [0..1]` reads/sets/saves it, with tab completion: 0 dry, 0.1 drizzle, 0.5 steady rain, 1 storm.
+    Config loading clamps out-of-range values and replaces non-finite values with 1; commands reject invalid input.
+    Intensity 0 skips the rain renderer before any GL work. Rain is independent of cloud-shape presets.
+  - Drops (`rain.vsh/.fsh`): maximum 524,288 drops in an 80 x 64 x 80 box plus 8192 in a 24-block cube.
+    Population fraction is `I * (0.5 + 0.5 * I)`: at 0.1 submit 5.5% of the maximum, at 0.5 submit 37.5%.
+    Instance count uses ceil, with fractional alpha on the last instance. Existing IDs keep their trajectories;
+    layers reserve separate seed-ID ranges. Field/near rain use complementary spherical fades over 6..10 blocks,
+    with near opacity normalized by the population/volume ratio (1.08) to avoid a thin transition band.
+    The close sphere ends inside its cube and needs no additional box-edge fade. Each layer wraps independently
+    in world space with double-precision camera modulo; a separate camera modulo 80 keeps the shared density/gust
+    field continuous across both layers. Two-octave patches drift with the wind; their density floor rises from
+    0.35 at dry to 0.7 at storm intensity (maximum 1), retaining variation without large gaps during heavy rain.
+    Size is random^3 (mostly small); speed is 22..34 blocks/s with +/-10% variation. Width is
+    `(0.012 + 0.02 * I) * mix(0.65, 1.9, size)` blocks, exposure `(0.035 + 0.04 * I) * random(0.65..1.35)` s,
+    opacity `0.7 + 0.3 * I`. Wind and speed do not change with intensity, avoiding trajectory jumps when adjusting it.
+    Wind (3.2, 1.2), with small coherent gust displacements (0.9, 0.65 blocks);
+    streak velocity includes the derivative of advection through the gust wave, minus camera velocity.
+  - Drop shading: fuller tapered cross-section `(1-d2) * (0.65 + 0.35 * exp(-2.2*d2))`, exposure tail at 55%,
+    one broad highlight and restrained edge glint. Removed the additional derivative edge fade that suppressed
+    narrow streaks. Screen coordinates use noperspective interpolation and a consistent width at both endpoints.
+    Minimum width 1.5 px, with coverage-scaled alpha; close drops widen gently for defocus, also coverage-scaled.
+    Fog tint comes from Angelica `GLState.getFogColor` (dependency 2.2.51). Wide drops subtly refract a bilinearly
+    filtered screen copy (unit 2; unit 1 remains the lightmap). Removed the constant brightness offset and periodic
+    shimmer. No block-light illumination yet. Screen copying still assumes a single-sample framebuffer.
+  - Intensity scale strengthened 2026-12-08 (user: top end "too weak, we want it real intense"; 0.5 is normal
+    rain and was too weak): numbers below are the strengthened values.
+  - Streak coordinates: `rain.fsh` computes across/along per fragment from `gl_FragCoord` and flat values
+    (`vScreenTail`, `vDirection`, `vSide`, `vHalfPixels`, `vLengthRatio`). The previous `noperspective vQuad`
+    interpolant was NaN on some long thin streaks in the Mesa preview (black streaks, more frequent at intensity 1);
+    perspective interpolation had no NaN but distorts the screen-space caps. The alpha discard is NaN-safe.
+  - Distant rain and haze (`rain_screen.vsh/.fsh`, 2026-12-08, user chose haze/curtains + screen-space layers +
+    near drops, drops effect only, no ripples/other effects; one 0..1 intensity scale for everything): one
+    fullscreen pass before the drops, over a DEPTH_COMPONENT32F copy of the scene depth (texture unit 3; copied from
+    the current draw framebuffer like the cloud renderer does). Runs whenever intensity > 0, also far from the rain
+    column (drops only when their volume reaches below the cloud), so curtains show from outside.
+    - Streak layers: 4 vertical cylinders around the camera at 28/44/68/104 blocks; world-oriented columns every 0.25
+      blocks, sheared by the wind so (s + slant*y, y + speed*t) is constant along a drop; per column random centre,
+      speed 26 +/-15%, repeat 3..9 blocks, length 0.8..1.6; min 1.5 px width with coverage-scaled alpha; active
+      column fraction 0.3 + 0.7 I; opacity 1.5 I; brightness 1.4 x fog colour (drops catch light, otherwise they
+      vanish in fog-coloured haze); roof test inside 48 blocks; attenuated by exp(-haze * t).
+    - Haze: ray vs rain column (cloud footprint, below the base, unbounded below) clipped to the scene depth, 12
+      jittered steps of a drifting 2D density (64/21-block value noise tiled over 1024 blocks, camera modulo 1024 in
+      double, range 0.3..1.4). Extinction 0.05 I^1.5 per block (about 60 blocks of visibility at 1, ~170 at 0.5,
+      ~1900 at 0.1). Colour = fog colour x 0.72: the column is in the cloud's shadow, which is what makes the curtains
+      visible against the sky (at fog colour they were invisible from outside in the preview).
+    - Composited front to back, premultiplied (ONE, ONE_MINUS_SRC_ALPHA). Particle drops get exp(-haze * distance)
+      and the screen copy for refraction is now taken after this pass.
+    - Previewed headless (Mesa) at intensities 0.3/0.6/1 inside and 0.5/1 from 900 blocks outside; not in game.
+  - Colour (2026-12-08, after Pretty Rain, explicit MIT inspiration cloned to `/workspace/Pretty-Rain`, see
+    Sources.md): rain tint = lerp(water #3F76E4 x biome `getWaterColorMultiplier()`, biome fog #C0D8FF, 0.5),
+    about (0.50, 0.65, 0.95); swamp (0.49, 0.65, 0.80). Stored per column in a 128^2 RGBA8 tint texture (unit 4,
+    linear filtering for biome borders) rebuilt with the height map. Drops and splashes multiply it by
+    `uLight` = clamp(world.getSunBrightness, 0.15, 1); distant layers use the camera tint (`uRainColour`); haze stays
+    fog colour x 0.72. Extra brightness reduced (drops 0.75 + 0.25 rand, glint 0.1..0.5, layers 1.0, splashes
+    0.85..1.1).
+  - Intensity also scales fall speed x (0.45 + 0.75 I) and splash size x (0.6 + 0.7 I) (crown, droplet size and
+    horizontal throw; throw height via sqrt; splash lifetime 0.45 s). The vertical fall uses `uFall`, a CPU-
+    accumulated fall phase (game time x speed scale, paused with the game, wrapped hourly), so intensity changes
+    do not make drops jump; wind and gusts still use `uTime`. The distant layers use the same phase.
+  - Wind (2026-12-08, user: gusts on heavy rain, wind speed that throws rain at you, sways tall grass, gusts blowing
+    at and past you; chose "both" = own setting plus intensity gustiness, grass "mixin from our mod"):
+    `Config.windSpeed` 0..1 (`rain.windSpeed`, default 0.25, 15 blocks/s at 1) and `Config.windDirection` (yaw the
+    wind blows towards, 0 = south, default 290), commands `/clouds wind [0..1]`, `/clouds winddir [deg]`.
+    `client.Wind` holds the shared state, updated by `RainRenderer.render` every frame (also at rain 0): gust strength
+    = speed (0.4 + 0.8 I) + 4 I^2 blocks/s; gust field = tiled value noise in the wind's frame (20 x 50 block cells,
+    16-cell tiles = 320 x 800 blocks), fronts moving downwind at speed + 0.6 gust + 3, offset wrapped in double.
+    Rain: gusts push drops downwind (0.5 s of gust speed), tilt streaks, add density (+0.3 x g, scaled by gust
+    strength / 10); distant layers slant with local gust; haze density x (1 + 0.6 g); splash droplets get 25 % of the
+    local wind. Wind drift is accumulated on the CPU (`uWindDrift`, wrapped at 15360 = multiple of 24/80/1024) like
+    the fall phase, so wind changes do not make rain jump. The old small sine gusts were removed.
+  - Gust/streak rework (2026-12-08, user: gusts distorting the rain looked weird, wanted noise-textured stuff
+    flying at you; splash droplets flew like crazy in high wind but being blown is right, just too big and too much;
+    too many tiny streaks): gusts no longer push/tilt/thicken the drops or slant the distant layers; instead
+    `rain_screen.fsh` draws spray wisps on cylinders at 3/6/10/16 blocks: 2-octave tiled 3D value noise in the gust
+    frame (4 x 1.5 x 1.25 block cells, along/height/across, tiles 80/640 cells match the gust tile), sinking with
+    2 x the fall phase, gated by the gust field, opacity 0.35 x I x gust strength / 10 (max 0.6 per layer), colour
+    between fog and rain tint, front-to-back before the streak layers. Haze still thickens in gusts. Splash droplets
+    0.02..0.04 blocks, wind as acceleration after launch (0.6 x local wind incl. gust). Drops: max 262,144 (was
+    524,288), size random^1.5 (was ^3), width (0.016 + 0.02 I); distant layers every 0.5 blocks, opacity 0.9 I.
+  - Gust gate and spray look (2026-12-08, user: gusts only above 0.4 rain and 0.4 wind; spray looked too regular,
+    texture visible and repeating): `Wind.gustStrength` x smoothstep(0.4, 0.7, I) x smoothstep(0.4, 0.7, wind)
+    (affects spray, haze thickening, splash droplets and plant gusts). Gust front travel is accumulated on the CPU
+    (no jump when wind/intensity change), wrapped at 64000 (multiple of the 320/800 gust tiles). Spray uses its own
+    offset `uSprayOffset` wrapped at 64000, so its noise is non-tiling: quintic 3D value noise, domain-warped, 3
+    octaves drifting at different speeds with time, per-ring seed and scale (1, 1.31, 0.83, 1.17), ridged filaments
+    smoothstep(0.7, 0.95, 1 - |2n - 1|) masked by coarse patches.
+  - Gust spray as particles (2026-12-08, user: the noise wisps still read as noise textures wobbling over the
+    screen): screen-space noise for gusts was dropped entirely (spray wisps and haze thickening removed from
+    `rain_screen.fsh`; `Wind.sprayAlong/Across` removed). Spray is now `rain.vsh` compiled with `SPRAY`
+    (`CloudRenderer.createDefinedProgram`, now package-private): 32768 droplets in a 32 x 16 x 32 box around the
+    camera, moving with the gust fronts (`uFrontTravel` = `Wind.frontTravel`, `uFrontSpeed`), sinking 1.5 blocks/s
+    and bobbing 0.35 blocks; shown where gust(head) exceeds the droplet's threshold (the gust field moves with them),
+    width 0.012 x (0.5..1.2), exposure 0.05 s, no hand-over to the close drop layer, opacity 0.6 x min(gust / 10, 1);
+    drawn only while `Wind.gustStrength` > 0. Shares rain.fsh shading, haze, roof clipping.
+  - Spray back to the texture approach, disguised (2026-12-08, user: particles were "not it", the texture approach
+    was better but must hide that it is a texture; suggested diagonal and interleaved): particle spray and the SPRAY
+    variant of rain.vsh removed again (`createDefinedProgram` private again). `rain_screen.fsh` spray: 6 rings
+    (2.5/4/6/8.5/12/17 blocks), per ring seed, scale (1..1.43), filament tilt in the wind/height plane
+    (+0.35/-0.5/+0.6/-0.3/+0.45/-0.6 rad), extra speed along the wind (+2/-1.5/+3.5/-3/+1/-2.5 blocks/s) so rings
+    slide through each other, and an independent slow fade (1D noise of time x 0.12); static domain warp, octaves
+    drift slowly (0.15/0.4/0.25 blocks/s); cells 4 along (tilted) x 1.5 x 3 across (wide across so end-on views show
+    bands, not a crack network); halved when looking straight along the wind; max alpha 0.5 per ring. Offset
+    `uSprayOffset` = Wind.sprayAlong/Across wrapped at 64000 (= front travel period). Haze gust thickening stays off.
+  - Gust spray timing/visibility correction (2026-12-08, user: the texture is still obvious, too fast and sudden):
+    broad gust cells are now 40 x 50 blocks, with front speed `1 + 0.3*wind + 0.2*gust` blocks/s; rain and plant
+    spray, splash and plant shaders use the same 0.3..0.8 smooth gust envelope. The visible spray has its own
+    accumulated travel at `0.5 + 0.2*wind + 0.1*gust` blocks/s, so fine details no longer inherit the gust-front
+    speed. The six fixed spray cylinders were replaced by eight slightly jittered 2-block samples through nearby
+    air. The 3D field is world anchored, with diagonal 8 x 3 x 5-block cells, two soft octaves, no temporal fades
+    or octave drift,
+    and sample opacity 0.12 with haze attenuation. This source-only visual correction awaits in-game evaluation.
+  - Gust visibility correction (2026-12-08, user tested the above and saw no gusts, only fog coming closer and
+    retracting): the volume now uses 6 samples 2.5 blocks apart, with sparse anisotropic streamers 18 blocks along
+    the wind, 1.5 high and 3 across, tilted upward 0.22 blocks per downwind block. A soft threshold isolates
+    individual wisps; 30% of their strength persists during windy rain so a passing broad gust increases them
+    rather than making the entire volume appear/disappear. The spray travels more slowly
+    (`0.5 + 0.1*wind + 0.05*gust` blocks/s); sample opacity is 0.38, and spray tint is brighter than the haze.
+    The local game config already has rain and wind both at 1.0, so the user's observation is a rendering issue,
+    not a gust-gate issue; the independent wind setting retains its prior default of 0.25.
+    This is awaiting another in-game look; source checks alone cannot confirm the visual result.
+  - Gust-only preview (2026-12-08, user asked to disable rain temporarily to see the gusts):
+    `RainRenderer.GUSTS_ONLY = true` keeps `Config.rainIntensity` and `Wind.update` driving the spray, but uploads
+    zero haze and distant-streak opacity, skips the drop/splash draws after the screen pass, and suppresses rain
+    sounds. Vanilla rain particles remain cancelled by the existing mixin. The rain config is not changed; switch
+    the constant to false to restore all rain rendering and sound. No compile or game check was performed.
+  - Texture-sheet gusts (2026-12-08, user: gusts are still blobby; wants textures flying at the player): the 3D
+    spray density and 10-step ray march are replaced by two camera-centred near sheets. Their radii are based on
+    `Wind.sprayAlong` modulo 16 blocks, so they approach and pass the camera every ~2 seconds at full storm; each
+    retains an integer identity through the 16-block phase wrap and 64000-block global wrap. Each samples a seeded
+    2D procedural texture of thin, broken, slightly diagonal filaments (8-block horizontal x 0.35-block vertical
+    cells), with soft near/far fades and depth/ground clipping. Spray travel is
+    now `2 + 0.25*wind + 0.1*gust` blocks/s (~8 at full storm), slower than the prior ~23. Gust-only preview stays
+    enabled. A local CPU preview of the 2D mask showed wisps after narrowing an initially broad band pattern;
+    this has not been built or seen in game, so the visual result still needs user evaluation.
+  - Spray "fog falling down" (2026-12-08): the reworked spray found on disk (world-space ray march, 6 steps from 2 to
+    17 blocks, gust tile now 40 x 50 cells = 640 x 800, consistent in Wind/rain_screen/splash/plant_sway) used
+    streamers 18 blocks long and tilted (height - 0.22 x along). The field moves along the wind; on long featureless
+    slanted streamers only motion across them is visible (aperture problem), so they appeared to slide down.
+    Optical flow in the Mesa preview: 86 deg below horizontal. Now level, 4-block cells along the wind
+    (`q = (along / 4, height / 1.5, across / 3)`): measured flow horizontal (slightly upward). 7-block cells showed
+    almost no motion, 2.5 got grainy.
+  - Spray faster, stretched, blurred (2026-12-08, user: faster, more stretchy, less blobby, stretch ~2x and blur
+    massively): `Wind` spray speed 2 + 0.8 wind + 0.4 gust blocks/s (was 0.5 + 0.1 wind + 0.05 gust, ~3 blocks/s in
+    a storm; now ~23), still accumulated. `rain_screen.fsh` spray: cells 8 blocks along the wind (was 4), main noise
+    averaged over SPRAY_BLUR = 6 blocks downwind with 4 taps, contrast restored as 0.5 + 2.5 (avg - 0.5), fine
+    octave 0.15, edges smoothstep(0.4, 0.7), SPRAY_OPACITY 0.65 (was 0.38). Mean spray signal in the preview over 5
+    moments: 38 vs 41 before (blur alone halved it to 19).
+  - Spray less blobby (2026-12-08, user: still obviously blobby, the noise behind it shows): the large `patches`
+    mask and the (0.3 + 0.7 gust) envelope were the visible background noise; spray now uses the gust only as a
+    smooth gate smoothstep(0.2, 0.6, gust). Streamers thinner: cells 8 along x 0.5 high x 1.0 across (was
+    8 x 1.5 x 3), motion blur 3 taps over 6 blocks, contrast 2.5, edges smoothstep(0.4, 0.7). Ray march 10 steps of
+    1.5 blocks (was 6 of 2.5) with the per-pixel jitter kept (without jitter the fixed step distances showed as
+    hard-edged shells); SPRAY_OPACITY 0.3. Very gust-dependent: preview frames ranged from ~1 to ~118 mean signal.
+    A fine dither grain from the jitter is visible in close-ups.
+  - Spray rework after another agent (2026-12-08, user: the other agent made the gusts worse; no weird noise, blur
+    the edges so it is less obvious): the other agent's version had replaced the ray march with 2 flat textured
+    sheets (camera-centred spheres shrinking over time, hard thresholds) and slowed the spray to
+    2 + 0.25 wind + 0.1 gust. Restored the world-space ray march (10 jittered steps of 1.5 from 2 blocks, fade 2..5
+    and 14..18) with level streamers (cells 8 along x 0.5 high x 1.0 across), gust as smooth gate only; edges
+    softened: 3 along-wind taps over 6 blocks x 2 height taps (+-0.5 cells), contrast 1.6 (was 2.5), threshold
+    smoothstep(0.3, 0.85) (was 0.4..0.7). Spray speed 2 + 0.8 wind + 0.4 gust again. Preview mean signal 26 (prev 30).
+  - Gusts as random events (2026-12-08, user: the spray was still a repeating fullscreen effect, too obvious; wants
+    random, unanticipated gusts like Weather2, something that suddenly hits you, not blobs all over the screen):
+    the fullscreen spray is removed from `rain_screen.fsh` (also its gust uniforms) and `Wind` (spray travel/offset).
+    `client.GustPuffs`: up to 48 puffs simulated on the CPU (world-space double positions, paused with the game);
+    gust events as a Poisson process, rate 0.25/s x min(gustStrength / 10, 1), only under the cloud and when not
+    under a roof (precipitation height > camera Y); each event spawns 3..7 puffs 12..22 blocks upwind, lateral
+    +-6, height -0.5..2.5 around the camera, speed wind + gust x (0.6..1), size 1.5..4 blocks, life = travel past the
+    camera and as far again, fade in 0.3 s / out over the last 30 %. Drawn by `gust_puff.vsh/.fsh` (uniform arrays
+    uPuffPos/uPuffVel/uPuffSeed, glUniform4fv/1fv, not redirected by Angelica): camera-facing quads stretched along
+    screen-space motion (1 + 0.08 x speed, max 2.5), faded within 0.4..1.2 x size of the camera and by haze; fragment:
+    gaussian falloff exp(-4 d^2)(1 - d^2), 3-octave value noise streaked along the motion, seeded per puff, churning
+    with time; colour 0.75 x fog colour, PUFF_OPACITY 0.7. Drawn right after the screen pass (also in the GUSTS_ONLY
+    preview mode). The gust field itself still drives plant sway and splash drift.
+  - Gust events tuned (2026-12-08, user: better, but too rare in high wind and too obviously a texture, blur it
+    properly): rate 1.5/s x gust factor x (wind / 15)^2 (full storm 1.5 events/s, was 0.25/s); MAX_PUFFS 96 (must
+    match gust_puff.vsh; 96 x 9 floats stays within GL 3.3's 1024 vertex uniform components). Puff stretch
+    1 + 0.15 x screen speed, max 4. Fragment: noise at 0.8 x 1.6 frequency, 4 taps blurred over 1.2 quad units along
+    the motion (and +-0.12 across), only modulating opacity 45..100 %; falloff exp(-4 d^2)(1 - d^2)^2 (no rim).
+  - Gusts as local events (2026-12-08, agreed experience: a sudden dark veil that hits you, rain/grit in the face,
+    and visible gusts passing by): `client.Gusts` replaces GustPuffs (deleted with gust_puff shaders). Up to 8
+    gusts, Poisson rate 0.6/s x gust factor x wind/15, spawn 40..60 blocks upwind, lateral +-40, dir wind +-15 deg,
+    speed wind + 0.7..1 gust, half depth 2..4, half width 5..15, height 8..16 from ground-2, extinction
+    (0.15..0.5) x gust factor, envelope fade in 15 % / out 25 %. Uniform arrays uGustA/B/C + uGustCount (rain.vsh:
+    density +0.6 g, velocity += gustWind, drops fade by uVeilAtCamera; splash.vsh: more splashes, droplets pushed by
+    gustWind; rain_screen.fsh: veil = exact-profile integration over the clipped gust box, 12 midpoints, colour
+    fog x 0.55; plant_sway.glsl: lean along steady + gust wind; PlantSway uploads them). Rain sound swells with
+    Gusts.atCamera (also in GUSTS_ONLY). Shaders compile on Mesa; previews: inside = world closes in, approaching =
+    dark wall, passing = narrow dark column. Not built/run in game. Open: grass sway reported not working in game
+    (all 4 mixins applied per log, no "Plant sway disabled" warning; shader patch unverified: Celeritas 2.6 jar not
+    available here).
+  - `RainRenderer.GUSTS_ONLY` (added by another agent/user, currently true) is a temporary preview that hides drops,
+    haze, layers and the rain sound, leaving only the gust effect.
+  - Plant sway (`client.PlantSway`, `plant_sway.glsl`): tall grass, ferns and double plants, Angelica Celeritas
+    terrain path only, not with shader packs. `MixinRenderBlocks` (HEAD of renderBlockByRenderType) records the plant
+    per thread; `MixinAngelicaChunkBuildContext` (copyRawBuffer, before each quad `push`) writes sway weight into
+    vertex alpha 255 - 15 w (w = height in block, double plants 0..0.5 / 0.5..1); `MixinGlShader` (ModifyArg of
+    `glShaderSourceSafe` in the constructor) inserts plant_sway.glsl before main() of the `block_layer_opaque` vertex
+    shader and calls it after `_vert_init();` if the Celeritas identifiers are present (else logs once, no sway);
+    `MixinDefaultChunkShaderInterface` (setupState RETURN) sets the uniforms by cached location per program. Motion:
+    lean 0.018 x wind (max 0.5), waves running with the gust fronts (16/40 block wavelengths), flutter; tip offset
+    ~0.17 blocks at default wind, ~0.8 max. All injectors require = 0. Designed against Angelica HEAD source
+    (2.2.49+2, Celeritas 2.6.2) because the mod's 2.2.51 jar and Celeritas 2.6 are not on this machine; the patch was
+    compile-tested on Celeritas 2.5.4's terrain shader only. Shadowed fields (`vertices`, `blockRenderContext`,
+    GlShader `name`) would fail hard if renamed.
+  - Vanilla rain particles (2026-12-08, user: they appeared even at rain 0, "we need to make our own ones"):
+    they come from `EntityRenderer.addRainParticles`, driven by the world's weather (Angelica only replaces it
+    when no custom weather renderer is set). `MixinEntityRenderer` cancels it at HEAD whenever the world's weather
+    renderer is `RainRenderer.INSTANCE`, and calls `RainRenderer.playRainSound`: vanilla's sound sampling and
+    volumes (100 I^2 column samples within 10 blocks, roof sound 0.1/0.5 else 0.2/1.0), with intensity instead of
+    world rain strength and only columns under the cloud. Vanilla's lava smoke while raining is gone too.
+  - Splashes reworked as the visible replacement for vanilla's particles: 12288 instances (was 4096; about
+    7.7 impacts per block^2 per second at 1, 2.9 at 0.5; vanilla ~5), opacity 0.85, lifetime 0.4 s. Five droplets
+    0.03..0.06 blocks thrown 0.6..1.6 out / 1.8..3.2 up blocks/s under gravity 18, drawn as screen-space
+    motion-blurred ellipses (0.03 s, min 1.5 px), 1.3x brighter; crown radius 0.04..0.25, ring 0.45, impact 0.7.
+    Before this the splashes were too small to see (droplets 0.008..0.016 blocks).
+  - Older splash notes (below) describe the previous version:
+  - Splashes (`splash.vsh/.fsh`): up to 4096 impact emitters in a 40-block box, using the same population fraction
+    and density field as drops, so intensity changes impact frequency. Lifetime 0.28 s, independent 0.55..1.4 s
+    cycles; opacity stays 0.65. Each instance draws 36 vertices: one small ground crown and five ballistic spray beads.
+    Beads use gravity, terminate on landing, have coverage-scaled minimum size, and are clipped against adjacent
+    precipitation heights. No separate water/hard-surface material behavior yet.
+  - Occlusion: a 128^2 R32F texture of `World.getPrecipitationHeight` around the camera, rebuilt when the camera is
+    16 blocks from its centre or every 20 ticks; fragments clip to roofs/ground and the cloud bounds. Removed the
+    tail-only ground cull; cloud bounds now conservatively test both streak endpoints. Render state (including
+    sampler bindings and blend equations) restores in finally; screen read-framebuffer binding has its own guard.
+  - Validation: the first rework passed source/math checks but was rejected by the user's in-game test as too faint.
+    Offline integration subsequently estimated only 13.2% of the original far-field alpha contribution (ignoring
+    caps, AA, fog, colour and clipping); reduced width/exposure/count/profile compounded each other.
+    Latest intensity correction: source-only varying/uniform checks; 1001 intensities checked for monotonic bounded
+    populations, fractional-instance coverage, and constant expected density through the near/field transition.
+    Heavy storm submits 1,769,472 vertices; lighter settings reduce draw counts. No GPU timing or visual validation
+    of the correction, and no build/shader compilation by the agent. Original wrap/velocity/roof checks still apply.
+    Next in-game checks: `/clouds rain 0`, `0.1`, `0.5`, `1`; setting persistence; sky/terrain contrast; near/field
+    transition; camera wrapping; roofs/ledges; night; resizing; Angelica state recovery.
 - The mod compiles against the LWJGL3 API through lwjgl3ify, so use LWJGL3 method names (`glGetFloatv`,
   `glUniformMatrix4fv`).
 - The clouds morph in place: `CloudRenderer` advances a noise time phase by game time multiplied by `morphSpeed`
@@ -171,3 +419,84 @@ cumulus clouds.
   separate fragment shader object and linked into the generate program (`createProgram` takes several fragment
   shaders). `generate.fsh` only declares the `snoise4` prototype and takes the cutoff and noise scale as
   uniforms. The morph phase (`uEvolve`) is used at x1, as in the demo.
+
+## Rain gust HTML prototype (2026-12-08)
+
+- User rejected the current in-game gusts as "fat fog walls" and reaffirmed local recording
+  `2026-12-08 22-18-41.mp4` as the visual target, then requested an HTML prototype.
+- `webdemo/gusts.html` is a standalone offline Canvas 2D perspective study: grassy field, soft textured spray
+  patches grouped into intermittent gusts, depth sorting, near-camera fades, and optional rain drops.
+  Controls: opacity, patch size, stretch, softness, speed, event rate, three travel directions, manual gust,
+  pause, and drag to look. No dependencies or network. Mod rendering is unchanged by this prototype.
+- JavaScript syntax and a mocked-canvas runtime smoke check passed (animation, directions, pause, manual gust).
+  No browser installed here, so appearance/performance remain unverified in a real browser. No project build run.
+- HTML follow-up: user wants much faster, very faint, short pulses and questioned streakiness. Speed default
+  45 blocks/s, range 2..150 (was 7, max 18); opacity .06, range .005..25 (upper bound 0.25).
+  Stretch default 1.1, rounded texture lobes, patch aspect reduced. Groups now 12 patches within 2.4 blocks
+  along wind, start delay <=.04 s, speed spread +/-2%. Fade/lifetime use distance traveled (65 blocks),
+  so high-speed gusts remain brief (~1.5 s total at default) and live speed edits remain consistent.
+  Mocked-canvas animation/control check and diff whitespace check passed; no browser visual verification.
+- HTML controls expanded at user request: grouped sliders plus exact numeric inputs for patch dimensions,
+  opacity/stretch/blur, size variation, patch count, pulse depth/width/emission window/altitude/placement,
+  wind angle/speed/variation/drift, travel and fade distances, texture lobes/scatter/density/seed/colour,
+  rain and view. Rate now 0..600/min, default 60 following user's request for more gusts per minute.
+  Arrival timing carries overshoot forward to support high rates. Max active patches 1,000, shown in UI.
+- Save preset downloads versioned JSON; Load preset reads a local JSON file and validates all settings before
+  applying. Includes colour, rain toggle, and view orientation. Texture/packet edits affect new gusts; loading
+  clears old gusts and sends a fresh example. Seeded texture rebuilding preserves simulation RNG state.
+- Mocked-canvas animation checks passed; preset JSON round-trip preserves settings and six malformed/invalid
+  preset cases are rejected without changing current values. File chooser/download and visuals have not been
+  browser-tested (no browser installed). No mod compile/build run.
+- User says current HTML defaults look reasonable and requested ~20 built-in presets to add impact to storms
+  and make rain harsher. Added 20 named presets (including Current defaults), descriptions and Previous/Next
+  comparison buttons. Variants emphasize brief, fast, low-opacity packets: fine spray, headwind/crosswind,
+  low spray, isolated hits, and frequent peak-storm bursts. Selecting one keeps look direction and rain toggle;
+  all remain editable and exportable through the existing JSON preset flow. These are proposed tuning variants,
+  not browser-verified visual results.
+- Built-in preset validation: all 20 apply and serialize successfully in the mocked-canvas runtime; pulse
+  parameters pass range checks, and Previous/Next wraps correctly. Browser visuals remain unverified.
+
+## In-game Broken gusts port (2026-12-08)
+
+- User selected HTML built-in preset **12, Broken gusts**, for the game. `GustSpray.java` and
+  `gust_spray.vsh/.fsh` now render its soft, irregular, camera-facing patches; removed the integrated dark gust
+  veil from `rain_screen.fsh`. Preset: 68 blocks/s, speed +/-6%, opacity .075, ten patches per burst, size .45..1.55,
+  2-block packet depth, 16-block width, emission spread .06 s, altitude .5..3.8 above ground, spawn 30 blocks
+  upwind with +/-5 lateral variation, travel 65 blocks, fade in 4/out 13, 80 events/minute at full wind/gust.
+- Shader uses the same 20 seeded six-lobe patterns as the HTML, with analytic Gaussian broadening approximating
+  Canvas blur (.75, cap 28px). Mild 1.1x stretch, 2.3 x 2.1 block patch size, camera fade .4..2.8 blocks. Colour
+  is HTML #b5bebe scaled by game skylight; scene-depth soft intersection, precipitation-height clipping, cloud
+  bounds and rain haze attenuation integrate it with Minecraft. Pattern/parameters match; blur, perspective and
+  lighting are not pixel-identical to the HTML.
+- Events still follow configured world wind direction and existing rain/wind >.4 gating, with strength/rate
+  modulation. The packet drives the existing plant/rain/splash/sound profile; visual travel speed is separate
+  from extra physical wind so it does not add 68 blocks/s to drops. No veil suppression of nearby drops.
+- Gust state clears on world change or discontinuous game time. Patch update handles frame-spanning emission
+  delay. Max 96 patches, two vec4 arrays (768 vertex uniform components, below GL3.3 minimum with matrices).
+  Same-colour premultiplied spray composes without inter-patch sorting. Draw runs inside existing state guard.
+- Existing `GUSTS_ONLY=true` preview remains enabled. No compile, shader compile, build or game run performed.
+  Source/math checks passed: uniforms/varyings, uniform budget, preset selection and all 20 texture seeds,
+  delayed emission at 10/20/30/60/144/240 fps, scene depth reconstruction, and blend order invariance;
+  `git diff --check` passed. In-game appearance and performance still need user verification.
+- Wind scaling follow-up: user judged the initial port appropriate for wind 0.4 and wants much more at 1.0.
+  Severity clamps (wind-.4)/.6; speed now 68..136 blocks/s, event rate baseline 80..320/min and patch count
+  10..20. Existing gust-strength gating still attenuates rate/opacity near the rain/wind threshold (zero at or
+  below .4); removed the redundant extra wind multiplier on event rate. At full rain/wind the targets are
+  136 blocks/s, 320 events/min, 20 patches/event; low opacity and fixed travel keep hits faint and short.
+  Each newly spawned burst captures speed/count; existing bursts finish within about a second.
+- CPU spray capacity raised to 192, drawn in batches of at most 96 to retain GL3.3 uniform limits. Source/math
+  checks passed for monotonic scaling, threshold gates, full-storm values and all 0..192 batching counts;
+  previous shader-interface/depth/texture checks and diff whitespace check passed. No build or game test.
+- Gust tuning correction: user found max-wind travel too fast, requested more/thicker spray, and reported almost
+  nothing at 0.5. Visual activation now uses one smoothstep(.4,.5,min(rain,wind)) on event frequency only;
+  it no longer multiplies both frequency and opacity by physical gust strength. Physical wind/grass forces keep
+  their existing independent strength. Severity clamps (wind-.5)/.5.
+- New targets at wind .5/.75/1 (rain >=.5): speed 60/66/72 blocks/s; 120/240/360 events/minute; 16/24/32
+  patches/event; opacity .075/.0825/.09; patch size multiplier 1.1/1.25/1.4; packet depth 3/4/5 blocks.
+  This makes medium settings visible and max settings thicker/more frequent with only modest speed growth.
+  Packet emission delay stays .06 s and travel 65 blocks. Values are captured on spawn.
+- Raised physical event capacity 8->16 in Java and all three consuming shaders, CPU patches 192->640 while
+  retaining 96-patch draws. Initial 512-patch proposal exceeded capacity in the math simulation (peak 532),
+  so added headroom. One simulated hour at full wind, seed 12: peak 532 active patches, two events skipped
+  at the 16-event limit. Source/interface, gate/monotonicity, medium-setting targets, and all 0..640 batch
+  counts checked; no compilation, build, GPU timing or in-game verification performed.
