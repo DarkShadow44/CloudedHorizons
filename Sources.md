@@ -483,3 +483,20 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   (comes from the blend), hail or red sand values.
 - **User requirement — 2026-12-09:** First only the enum, no rain in non-rain biomes, and the same for the
   rain-related effects (splashes, streaks, haze, sounds, gusts); the storm look comes later.
+
+### Storm look (2026-12-09)
+
+- **Agent 2 proposal, reviewed:** Beer-Lambert precipitation fog with localized volumes; per-type extinction. Already
+  matched by the existing haze pass; analytic-only volumes rejected (lose curtains and biome borders).
+- **User requirement — 2026-12-09:** Rain only for now, start with a value and tweak, must look good from a distance.
+  Darker, stormy light depending only on rain (target rain 1); clouds darker with heavier rain; fog follows the clouds;
+  a "storm veil" of fog hanging under the clouds from a storm mask (cloud shadow map, currently the rectangle),
+  downscaled, tilted by the wind, ray-marched.
+- **Agent proposal, user approved:** vanilla rain/thunder strength hook for the light (camera-based, eased), storm
+  mask in the far map's alpha with a 3 x 3 blur, veil traced back to the cloud base along the wind slant.
+- **User requirement — 2026-12-09 (rework):** Veil under every cloud, not only where it rains; visible from far away,
+  not from within; blurred more; never past the cloud's rectangle; straight down (no wind lean); cloud-coloured fog.
+  Implemented as an own storm mask texture (two box blurs, inset footprint) instead of the far map's alpha.
+- **User requirement — 2026-12-09:** After the precipitation step, take over only the storm fog that is visible from
+  outside (the veil and its mask), across all biomes; not the stormy light, fog changes or other storm look parts.
+

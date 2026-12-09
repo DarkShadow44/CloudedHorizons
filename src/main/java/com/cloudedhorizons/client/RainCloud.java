@@ -23,6 +23,8 @@ public final class RainCloud {
     /** Half the box's width along X and Z, in blocks. */
     public static final double HALF_SIZE = 500.0D;
     public static final double THICKNESS = 64.0D;
+    /** Shading of the cloud's base in rain_cloud.fsh: 0.7 overall x 0.55 bottom face x 0.85 lowest ramp. */
+    private static final float BASE_SHADE = 0.7F * 0.55F * 0.85F;
 
     private static int program;
     private static int vao;
@@ -120,6 +122,15 @@ public final class RainCloud {
         setEnabled(GL11.GL_ALPHA_TEST, alpha);
         // Keep the old cloud hook's white fixed-function modulation for the hand and GUI.
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    /** The colour of the cloud's base as rain_cloud.fsh draws it; the storm veil hanging from it takes this colour. */
+    static Vec3 baseColour(World world, float partialTicks) {
+        Vec3 colour = world.getCloudColour(partialTicks);
+        return Vec3.createVectorHelper(
+                BASE_SHADE * colour.xCoord,
+                BASE_SHADE * colour.yCoord,
+                BASE_SHADE * colour.zCoord);
     }
 
     static void setEnabled(int capability, boolean enabled) {

@@ -12,6 +12,7 @@ import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.GLAllocation;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.MathHelper;
+import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
 import net.minecraftforge.client.IRenderHandler;
@@ -44,7 +45,8 @@ import cpw.mods.fml.common.eventhandler.SubscribeEvent;
  * shared wind gusts, and occasional softly defocused close drops provide scale and motion.</li>
  * <li>Distant rain and haze ({@code rain_screen}): one fullscreen pass over a copy of the scene depth, drawn
  * before the drops. Streak layers on cylinders at 28..104 blocks give the rain its mass beyond the particles, and
- * haze inside the rain column (extinction {@link #HAZE_MAX} x intensity^1.5) turns into visible curtains from outside.
+ * a thin storm veil under the cloud (extinction {@link #HAZE_MAX} x intensity^1.5) builds up into visible curtains
+ * over the long paths seen from outside.
  * It also runs when the camera is far from the column.</li>
  * <li>Splashes: small broken impact crowns with five ballistic beads, each reappearing at a new spot every cycle.</li>
  * <li>Occlusion: a {@link #MAP_SIZE}^2 texture of precipitation heights around the camera; rain stops at roofs and
@@ -84,7 +86,10 @@ public final class RainRenderer extends IRenderHandler {
     private static final float NEAR_DENSITY_SCALE = (DROPS / (RAIN_SIZE_XZ * RAIN_SIZE_XZ * RAIN_SIZE_Y))
             / (NEAR_DROPS / (NEAR_SIZE * NEAR_SIZE * NEAR_SIZE));
 
-    /** Haze extinction per block at intensity 1: about 60 blocks of visibility, the most over-the-top storm. */
+    /**
+     * Storm veil extinction per block at intensity 1, seen from outside: about 60 blocks of visibility, a dark wall
+     * over the long paths through the storm. Under a cloud rain_screen.fsh scales it down (VEIL_INSIDE).
+     */
     private static final float HAZE_MAX = 0.05F;
     /** Tile of the haze density field in blocks; must match HAZE_PERIOD in rain_screen.fsh. */
     private static final double HAZE_PERIOD = 1024.0D;
@@ -106,16 +111,23 @@ public final class RainRenderer extends IRenderHandler {
      */
     private static final int PRECIPITATION_UNIT = 5;
     /**
-     * Coarse precipitation map for the haze, which reaches far beyond the height map: {@link #FAR_MAP_SIZE}^2 cells
-     * of {@link #FAR_CELL} blocks (1024 blocks, the whole cloud from anywhere under it), one sample per cell, same
-     * channels as {@link #PRECIPITATION_UNIT}. Columns in unloaded chunks count as rain: the client cannot know their
-     * biome in normal worlds, and rain there is the behaviour from before the map.
+     * Storm mask for the storm veil, which reaches far beyond the height map: {@link #STORM_MAP_SIZE}^2 cells of
+     * {@link #STORM_CELL} blocks (4096 blocks, so the veil also shows from far outside the storm) with the cloud
+     * coverage (the placeholder box's footprint, later the cloud shadow) in alpha, box-blurred twice over
+     * {@link #STORM_BLUR} cells each way so the curtains fade out over about 64 blocks. The footprint is first shrunk
+     * by {@link #STORM_INSET}, so the fade ends at the cloud's edge and the veil never reaches past it. The veil hangs
+     * under every cloud, whatever the precipitation below.
      */
-    private static final int FAR_UNIT = 6;
-    private static final int FAR_MAP_SIZE = 128;
-    private static final int FAR_CELL = 8;
-    private static final int FAR_REBUILD_DISTANCE = 64;
-    private static final int FAR_REBUILD_TICKS = 100;
+    private static final int STORM_UNIT = 6;
+    private static final int STORM_MAP_SIZE = 256;
+    private static final int STORM_CELL = 16;
+    private static final int STORM_BLUR = 2;
+    /** Reach of the two blurs plus one cell for the linear filtering, in blocks. */
+    private static final int STORM_INSET = (2 * STORM_BLUR + 1) * STORM_CELL;
+    private static final int STORM_REBUILD_DISTANCE = 512;
+    private static final int STORM_REBUILD_TICKS = 100;
+    private static final float[] STORM_COVERAGE = new float[STORM_MAP_SIZE * STORM_MAP_SIZE];
+    private static final float[] STORM_BLURRED = new float[STORM_MAP_SIZE * STORM_MAP_SIZE];
 
     /** The height map is centred on the camera and must cover the rain volume while the camera moves. */
     private static final int MAP_SIZE = 128;
@@ -135,11 +147,11 @@ public final class RainRenderer extends IRenderHandler {
     private static World mapWorld;
     private static int tintTexture;
     private static int precipitationTexture;
-    private static int farTexture;
-    private static int farOriginX;
-    private static int farOriginZ;
-    private static long farTime = Long.MIN_VALUE;
-    private static World farWorld;
+    private static int stormTexture;
+    private static int stormOriginX;
+    private static int stormOriginZ;
+    private static long stormTime = Long.MIN_VALUE;
+    private static World stormWorld;
     /** Fall distance in seconds at the shaders' base speeds; see {@link #advanceMotion}. */
     private static double fallPhase;
     /** Horizontal distance the wind has carried the rain, in blocks, wrapped at {@link #DRIFT_PERIOD}. */
@@ -152,8 +164,8 @@ public final class RainRenderer extends IRenderHandler {
     private static final FloatBuffer HEIGHTS = HEIGHT_BYTES.asFloatBuffer();
     private static final ByteBuffer TINTS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final ByteBuffer PRECIPITATIONS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
-    private static final ByteBuffer FAR_PRECIPITATIONS = GLAllocation
-            .createDirectByteBuffer(FAR_MAP_SIZE * FAR_MAP_SIZE * 4);
+    private static final ByteBuffer STORM_BYTES = GLAllocation
+            .createDirectByteBuffer(STORM_MAP_SIZE * STORM_MAP_SIZE * 4);
     private static final FloatBuffer VIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
@@ -317,8 +329,6 @@ public final class RainRenderer extends IRenderHandler {
         float population = intensity * (0.5F + 0.5F * intensity);
         float dropOpacity = 0.7F + 0.3F * intensity;
         float haze = HAZE_MAX * intensity * (float) Math.sqrt(intensity);
-        // Particles fade with the haze around the camera, which only exists in rain.
-        float particleHaze = cameraRain ? haze : 0.0F;
         // Drops only where their volume reaches below the cloud; haze and distant layers always (curtains).
         double reach = RAIN_SIZE_XZ / 2.0D;
         boolean nearRain = camX >= RainCloud.minX() - reach && camX <= RainCloud.maxX() + reach
@@ -374,9 +384,9 @@ public final class RainRenderer extends IRenderHandler {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + PRECIPITATION_UNIT);
         int previousPrecipitationTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int previousPrecipitationSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, PRECIPITATION_UNIT);
-        GL13.glActiveTexture(GL13.GL_TEXTURE0 + FAR_UNIT);
-        int previousFarTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        int previousFarSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, FAR_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + STORM_UNIT);
+        int previousStormTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousStormSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, STORM_UNIT);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int blendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
         int blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
@@ -397,10 +407,10 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + PRECIPITATION_UNIT);
             GL33.glBindSampler(PRECIPITATION_UNIT, 0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, precipitationTexture);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0 + FAR_UNIT);
-            GL33.glBindSampler(FAR_UNIT, 0);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, farTexture);
-            updateFarMap(world, blockX, blockZ);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + STORM_UNIT);
+            GL33.glBindSampler(STORM_UNIT, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, stormTexture);
+            updateStormMask(world, blockX, blockZ);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, heightTexture);
             updateHeights(world, blockX, blockZ);
@@ -432,6 +442,12 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(screenProgram, "uViewport"), VIEWPORT.get(2), VIEWPORT.get(3));
             GL20.glUniform3f(GL20.glGetUniformLocation(screenProgram, "uColour"), r, g, b);
+            Vec3 veil = RainCloud.baseColour(world, partialTicks);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(screenProgram, "uVeilColour"),
+                    (float) veil.xCoord,
+                    (float) veil.yCoord,
+                    (float) veil.zCoord);
             GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uFall"), fall);
             GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uSpeedScale"), speedScale);
             GL20.glUniform3f(
@@ -465,11 +481,11 @@ public final class RainRenderer extends IRenderHandler {
             setWindUniforms(screenProgram);
             GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uHeights"), 0);
             GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uPrecipitation"), PRECIPITATION_UNIT);
-            GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uFarPrecipitation"), FAR_UNIT);
+            GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uStormMask"), STORM_UNIT);
             GL20.glUniform2f(
-                    GL20.glGetUniformLocation(screenProgram, "uFarOffset"),
-                    (float) (camX - farOriginX),
-                    (float) (camZ - farOriginZ));
+                    GL20.glGetUniformLocation(screenProgram, "uStormOffset"),
+                    (float) (camX - stormOriginX),
+                    (float) (camZ - stormOriginZ));
             GL20.glUniform2i(
                     GL20.glGetUniformLocation(screenProgram, "uMapOffset"), blockX - mapOriginX, blockZ - mapOriginZ);
             GL20.glUniform3f(
@@ -505,7 +521,8 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform3f(
                     GL20.glGetUniformLocation(sprayProgram, "uColour"),
                     light * 181.0F / 255.0F, light * 190.0F / 255.0F, light * 190.0F / 255.0F);
-            GL20.glUniform1f(GL20.glGetUniformLocation(sprayProgram, "uHaze"), GUSTS_ONLY ? 0.0F : particleHaze);
+            // The veil starts beyond the particles' reach, so they do not fade with it.
+            GL20.glUniform1f(GL20.glGetUniformLocation(sprayProgram, "uHaze"), 0.0F);
             GustSpray.draw(sprayProgram, camX, camY, camZ);
 
             if (GUSTS_ONLY || !nearRain) {
@@ -565,7 +582,7 @@ public final class RainRenderer extends IRenderHandler {
                 setWindUniforms(program);
                 GL20.glUniform1f(GL20.glGetUniformLocation(program, "uBox"), RAIN_SIZE_XZ);
                 GL20.glUniform3f(GL20.glGetUniformLocation(program, "uColour"), r, g, b);
-                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uHaze"), particleHaze);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uHaze"), 0.0F);
                 GL20.glUniform1f(
                         GL20.glGetUniformLocation(program, "uOpacity"),
                         program == dropProgram ? dropOpacity : SPLASH_OPACITY);
@@ -624,9 +641,9 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + PRECIPITATION_UNIT);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousPrecipitationTexture);
             GL33.glBindSampler(PRECIPITATION_UNIT, previousPrecipitationSampler);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0 + FAR_UNIT);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousFarTexture);
-            GL33.glBindSampler(FAR_UNIT, previousFarSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + STORM_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousStormTexture);
+            GL33.glBindSampler(STORM_UNIT, previousStormSampler);
             GL13.glActiveTexture(activeTexture);
             GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
             GL20.glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
@@ -793,7 +810,7 @@ public final class RainRenderer extends IRenderHandler {
                 GL11.GL_RGBA,
                 GL11.GL_UNSIGNED_BYTE,
                 (ByteBuffer) null);
-        farTexture = createPrecipitationTexture(FAR_MAP_SIZE);
+        stormTexture = createPrecipitationTexture(STORM_MAP_SIZE);
         precipitationTexture = createPrecipitationTexture(MAP_SIZE);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
     }
@@ -877,47 +894,68 @@ public final class RainRenderer extends IRenderHandler {
     }
 
     /**
-     * Refills the far precipitation map, bound by the caller on the active unit, when the camera moved
-     * {@link #FAR_REBUILD_DISTANCE} blocks from its centre or every {@link #FAR_REBUILD_TICKS} ticks. The origin is
+     * Refills the storm mask, bound by the caller on the active unit, when the camera moved
+     * {@link #STORM_REBUILD_DISTANCE} blocks from its centre or every {@link #STORM_REBUILD_TICKS} ticks. The origin is
      * aligned to whole cells, so the cells stay put in the world between rebuilds.
      */
-    private static void updateFarMap(World world, int blockX, int blockZ) {
+    private static void updateStormMask(World world, int blockX, int blockZ) {
         long now = world.getTotalWorldTime();
-        int half = FAR_MAP_SIZE * FAR_CELL / 2;
-        if (world == farWorld
-                && Math.abs(blockX - (farOriginX + half)) < FAR_REBUILD_DISTANCE
-                && Math.abs(blockZ - (farOriginZ + half)) < FAR_REBUILD_DISTANCE
-                && now >= farTime && now - farTime < FAR_REBUILD_TICKS) {
+        int half = STORM_MAP_SIZE * STORM_CELL / 2;
+        if (world == stormWorld
+                && Math.abs(blockX - (stormOriginX + half)) < STORM_REBUILD_DISTANCE
+                && Math.abs(blockZ - (stormOriginZ + half)) < STORM_REBUILD_DISTANCE
+                && now >= stormTime && now - stormTime < STORM_REBUILD_TICKS) {
             return;
         }
-        farWorld = world;
-        farTime = now;
-        farOriginX = Math.floorDiv(blockX, FAR_CELL) * FAR_CELL - half;
-        farOriginZ = Math.floorDiv(blockZ, FAR_CELL) * FAR_CELL - half;
-        FAR_PRECIPITATIONS.clear();
-        for (int z = 0; z < FAR_MAP_SIZE; z++) {
-            for (int x = 0; x < FAR_MAP_SIZE; x++) {
-                int columnX = farOriginX + x * FAR_CELL + FAR_CELL / 2;
-                int columnZ = farOriginZ + z * FAR_CELL + FAR_CELL / 2;
-                Precipitation type = world.blockExists(columnX, 0, columnZ)
-                        ? Precipitation.at(world, columnX, columnZ)
-                        : Precipitation.RAIN;
-                FAR_PRECIPITATIONS.put(type == Precipitation.RAIN ? (byte) 255 : 0)
-                        .put(type == Precipitation.SNOW ? (byte) 255 : 0)
-                        .put(type == Precipitation.SAND ? (byte) 255 : 0)
-                        .put((byte) 255);
+        stormWorld = world;
+        stormTime = now;
+        stormOriginX = Math.floorDiv(blockX, STORM_CELL) * STORM_CELL - half;
+        stormOriginZ = Math.floorDiv(blockZ, STORM_CELL) * STORM_CELL - half;
+        // Coverage: the share of each cell under the cloud's footprint, shrunk by the blur's reach.
+        for (int z = 0; z < STORM_MAP_SIZE; z++) {
+            double cellZ = stormOriginZ + (double) z * STORM_CELL;
+            double coverZ = Math.max(0.0D, Math.min(cellZ + STORM_CELL, RainCloud.maxZ() - STORM_INSET)
+                    - Math.max(cellZ, RainCloud.minZ() + STORM_INSET)) / STORM_CELL;
+            for (int x = 0; x < STORM_MAP_SIZE; x++) {
+                double cellX = stormOriginX + (double) x * STORM_CELL;
+                double coverX = Math.max(0.0D, Math.min(cellX + STORM_CELL, RainCloud.maxX() - STORM_INSET)
+                        - Math.max(cellX, RainCloud.minX() + STORM_INSET)) / STORM_CELL;
+                STORM_COVERAGE[z * STORM_MAP_SIZE + x] = (float) (coverX * coverZ);
             }
         }
-        FAR_PRECIPITATIONS.flip();
+        for (int pass = 0; pass < 2; pass++) {
+            boxBlur(STORM_COVERAGE, STORM_BLURRED, 1, 0);
+            boxBlur(STORM_BLURRED, STORM_COVERAGE, 0, 1);
+        }
+        STORM_BYTES.clear();
+        for (int i = 0; i < STORM_MAP_SIZE * STORM_MAP_SIZE; i++) {
+            STORM_BYTES.put((byte) 0).put((byte) 0).put((byte) 0).put((byte) Math.round(255.0F * STORM_COVERAGE[i]));
+        }
+        STORM_BYTES.flip();
         GL11.glTexSubImage2D(
                 GL11.GL_TEXTURE_2D,
                 0,
                 0,
                 0,
-                FAR_MAP_SIZE,
-                FAR_MAP_SIZE,
+                STORM_MAP_SIZE,
+                STORM_MAP_SIZE,
                 GL11.GL_RGBA,
                 GL11.GL_UNSIGNED_BYTE,
-                FAR_PRECIPITATIONS);
+                STORM_BYTES);
+    }
+
+    /** One box blur pass of {@link #STORM_BLUR} cells along (stepX, stepZ), clamped at the map's edges. */
+    private static void boxBlur(float[] from, float[] to, int stepX, int stepZ) {
+        for (int z = 0; z < STORM_MAP_SIZE; z++) {
+            for (int x = 0; x < STORM_MAP_SIZE; x++) {
+                float sum = 0.0F;
+                for (int d = -STORM_BLUR; d <= STORM_BLUR; d++) {
+                    int sx = Math.max(0, Math.min(STORM_MAP_SIZE - 1, x + d * stepX));
+                    int sz = Math.max(0, Math.min(STORM_MAP_SIZE - 1, z + d * stepZ));
+                    sum += from[sz * STORM_MAP_SIZE + sx];
+                }
+                to[z * STORM_MAP_SIZE + x] = sum / (2 * STORM_BLUR + 1);
+            }
+        }
     }
 }

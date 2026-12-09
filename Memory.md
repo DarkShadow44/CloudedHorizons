@@ -354,13 +354,24 @@ Rendering code and mixins must be compatible with that environment.
   B sand, 0/255, linear filtered), filled with the height and tint maps (128^2 around the camera). Drops and splashes
   are hidden where a per-instance hash >= the rain weight (thinning over the border blend); near streaks and the
   layers inside MAP_REACH are scaled by it; rain and gust sounds only from RAIN columns.
-  Far map (user: desert haze looked weird): 128^2 RGBA8 on unit 6 (`FAR_UNIT`), 8-block cells (1024 blocks), one
-  `Precipitation.at` per cell at its centre, origin aligned to cells, rebuilt after 64 blocks or 100 ticks. Unloaded
-  chunks count as rain (agreed: the client cannot know their biome in normal worlds; same as before the map).
-  `rain_screen.fsh` multiplies the haze density per step and the camera haze by its rain weight (uniforms
-  `uFarPrecipitation`, `uFarOffset`). Particle and gust-spray haze attenuation uses the haze only when the camera
-  column is RAIN. Gusts only spawn while the camera column is RAIN (user: no gusts unless it rains, for now).
-  Far streak layers beyond MAP_REACH still ignore the type (off anyway while SANDBOX_STREAKS).
+  The coarse far map that limited the haze to rain columns was replaced by the storm mask (storm veil below): the
+  veil hangs under every cloud, whatever the precipitation. Gusts only spawn while the camera column is RAIN (user: no
+  gusts unless it rains, for now). Far streak layers beyond MAP_REACH still ignore the type (off anyway while
+  SANDBOX_STREAKS).
+- Storm veil (2026-12-09, taken over from the stash after the precipitation step; user: only the storm fog that is
+  visible from outside, across all biomes; the stash's stormy light (`Storm`, `MixinWorld`, fog events), darker and
+  smaller cloud, test-world resize and gust spray colour were left out; not built/run, rain_screen.fsh passes
+  glslangValidator):
+  - Storm mask: own texture on unit 6 (`STORM_UNIT`, replaces the far precipitation map, which had no other user),
+    256^2 cells of 16 blocks (4096 blocks), alpha = exact cloud footprint coverage per cell, box-blurred twice over
+    +-2 cells (fade ~64 blocks), rebuilt after 512 blocks or 100 ticks. The footprint is shrunk by STORM_INSET (80
+    blocks) before blurring, so the fade ends at the cloud's edge; the veil box is the plain footprint. Under every
+    cloud, whatever the precipitation below. Later filled from the cloud shadow.
+  - Veil in `rain_screen.fsh`: density = mask x rainDensity (64/21-block 2D noise) at p.xz (straight down) x mix(0.75,
+    1, exp(-depth below base / 64)); shafts and falling sheets removed; 16 steps. Extinction HAZE_MAX 0.05 x I^1.5
+    from outside; under a cloud x VEIL_INSIDE 0.1, by the storm mask at the camera (must work with multiple clouds).
+    Colour = `RainCloud.baseColour` (getCloudColour x rain_cloud.fsh base shading 0.7 x 0.55 x 0.85, uniform
+    `uVeilColour`; no storm darkening). Drops, splashes and gust spray no longer fade with the haze (uHaze 0).
 - Weather test world (2026-12-09, not built/run): world type "CH Weather Test" (`world.WeatherTestWorldType`, name
   `chweather`, registered in `CommonProxy.preInit`) with `world.WeatherTestBiomes`, a `WorldChunkManager` that
   returns a fixed 3 x 3 grid of 256-block cells around X/Z 0 (borders at -128/128, outer cells extend outward):

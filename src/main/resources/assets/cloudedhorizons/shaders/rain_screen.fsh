@@ -5,10 +5,11 @@
 //   feeling of heavy rain right in front of the camera.
 // - Streak layers: LAYERS vertical cylinders around the camera, each covered with procedural falling streaks in
 //   world-fixed columns. They give distant rain its mass, independent of the particle count.
-// - Haze: extinction inside the rain column (the cloud's footprint below its base), integrated along the view ray up
-//   to the scene depth. A drifting 2D density makes it uneven, so from outside the column it shows as curtains.
-//   Only rain columns have haze (far precipitation map).
-//   Inside, falling 3D sheets (after the sandbox) make the veil visibly move down with the rain.
+// - Storm veil: thin volumetric fog under the cloud, integrated along the view ray up to the scene depth. Its
+//   density follows the storm mask (blurred cloud coverage, under every cloud) straight down from the cloud, with a
+//   smooth drifting 2D density. Seen from
+//   outside it builds up into a dark wall. Under a cloud (the storm mask at the camera, so it works for any number
+//   of clouds) it is scaled down to VEIL_INSIDE, so over short distances it hardly shows.
 // Composited front to back and written premultiplied (blend ONE, ONE_MINUS_SRC_ALPHA).
 
 uniform mat4 uProj;
@@ -16,6 +17,7 @@ uniform sampler2D uDepth;     // copy of the scene depth
 uniform ivec2 uViewportOrigin;
 uniform vec2 uViewport;
 uniform vec3 uColour;         // fog colour: rain and haze scatter the surrounding light
+uniform vec3 uVeilColour;     // the storm veil takes the colour of the cloud base it hangs from
 uniform float uFall;          // fall distance in seconds at the base speed (see RainRenderer.advanceFall)
 uniform float uSpeedScale;    // current fall speed relative to FALL_SPEED
 uniform vec3 uRainColour;     // rain tint at the camera times the sky brightness
@@ -34,8 +36,8 @@ uniform sampler2D uHeights;
 uniform ivec2 uMapOffset;
 uniform vec3 uCamFrac;
 uniform sampler2D uPrecipitation; // per-column precipitation weights, same area as uHeights
-uniform sampler2D uFarPrecipitation; // the same weights in FAR_CELL-block cells, beyond the height map
-uniform vec2 uFarOffset;      // camera X/Z relative to the far map's origin, in blocks
+uniform sampler2D uStormMask;  // blurred cloud coverage in alpha, STORM_CELL-block cells
+uniform vec2 uStormOffset;    // camera X/Z relative to the storm mask's origin, in blocks
 
 noperspective in vec3 vFar;
 flat in vec3 vOrigin;
@@ -44,7 +46,7 @@ layout(location = 0) out vec4 outColor;
 
 /** Tile of the haze density field in blocks; must match RainRenderer.HAZE_PERIOD. */
 const float HAZE_PERIOD = 1024.0;
-const int HAZE_STEPS = 12;
+const int HAZE_STEPS = 16;
 const float FALL_SPEED = 26.0;
 const int LAYERS = 4;
 const float LAYER_RADIUS[LAYERS] = float[LAYERS](28.0, 44.0, 68.0, 104.0);
@@ -53,23 +55,23 @@ const float MAP_REACH = 48.0;
 const float COLUMN_SPACING = 0.5;
 const float DROP_WIDTH = 0.02;
 const float MIN_PIXELS = 1.5;
-/** The rain column lies in the cloud's shadow, so its haze is darker than the open sky; this shows the curtains. */
-const float HAZE_SHADE = 0.72;
+/** The veil thins towards the ground: density below the base is mix(VEIL_GROUND, 1, exp(-depth / VEIL_FALLOFF)). */
+const float VEIL_GROUND = 0.75;
+const float VEIL_FALLOFF = 64.0;
+/** Veil density while the camera is under a cloud, relative to seeing it from outside. */
+const float VEIL_INSIDE = 0.1;
 /** Share of the biome rain tint; the rest is brightened fog colour. Same in rain.fsh/splash.fsh/rain_screen.fsh. */
 const float BIOME_TINT = 0.25;
 const int NEAR_SHELLS = 11;
 /** The innermost shells (0.35 and 0.5 blocks, the widened out-of-focus drops) are skipped; was 0 in the sandbox. */
 const int FIRST_NEAR_SHELL = 2;
 /**
- * uSpeedScale at intensity 1. The near streaks and sheets always use their storm wind slant: at lower intensities
+ * uSpeedScale at intensity 1. The near streaks always use their storm wind slant: at lower intensities
  * the slower base fall gave a steep slant whose perspective made the streaks converge behind the camera.
  */
 const float SANDBOX_SPEED_SCALE = 1.2;
-/** Falling haze sheets: cells per HAZE_PERIOD across (about 0.9 per block), fall speed in blocks per second. */
-const int SHEET_CELLS = 896;
-const float SHEET_FALL = 8.0;
-/** Cell size of the far precipitation map in blocks; must match RainRenderer.FAR_CELL. */
-const float FAR_CELL = 8.0;
+/** Cell size of the storm mask in blocks; must match RainRenderer.STORM_CELL. */
+const float STORM_CELL = 16.0;
 
 uint hash(uint x) {
     x ^= x >> 16;
@@ -107,31 +109,6 @@ float rainDensity(vec2 relXZ) {
     return mix(0.3, 1.4, smoothstep(0.2, 0.8, n));
 }
 
-float lattice3(ivec3 c) {
-    c.xz = (c.xz % SHEET_CELLS + SHEET_CELLS) % SHEET_CELLS;
-    return float(hash(uint(c.x) * 0x8da6b343u ^ uint(c.y) * 0xcb1ab31fu ^ uint(c.z) * 0xd8163841u) >> 8)
-            * (1.0 / 16777216.0);
-}
-
-// Value noise tiled over SHEET_CELLS in x and z.
-float sheetNoise(vec3 p) {
-    vec3 cell = floor(p);
-    vec3 f = p - cell;
-    f = f * f * (3.0 - 2.0 * f);
-    ivec3 c = ivec3(cell);
-    return mix(mix(mix(lattice3(c), lattice3(c + ivec3(1, 0, 0)), f.x),
-                    mix(lattice3(c + ivec3(0, 1, 0)), lattice3(c + ivec3(1, 1, 0)), f.x), f.y),
-            mix(mix(lattice3(c + ivec3(0, 0, 1)), lattice3(c + ivec3(1, 0, 1)), f.x),
-                    mix(lattice3(c + ivec3(0, 1, 1)), lattice3(c + ivec3(1, 1, 1)), f.x), f.y), f.z);
-}
-
-// Haze density factor 0.55..1.45 (mean 1): sheets falling at SHEET_FALL, sheared and carried by the wind.
-float rainSheets(vec3 p, vec2 slant) {
-    vec2 xz = (p.xz + uWorldWrap + slant * p.y - mod(uWindDrift, HAZE_PERIOD)) * (float(SHEET_CELLS) / HAZE_PERIOD);
-    float y = (uCamY + p.y + uTime * SHEET_FALL) * 0.12;
-    return 0.55 + 0.9 * sheetNoise(vec3(xz.x, y, xz.y));
-}
-
 float surfaceHeight(vec2 relXZ) {
     ivec2 texel = ivec2(floor(relXZ + uCamFrac.xz)) + uMapOffset;
     return texelFetch(uHeights, clamp(texel, ivec2(0), textureSize(uHeights, 0) - 1), 0).r;
@@ -143,10 +120,10 @@ float rainWeight(vec2 relXZ) {
     return texture(uPrecipitation, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).r;
 }
 
-/** Rain share from the coarse far map, for the haze, which reaches beyond the height map. */
-float farRainWeight(vec2 relXZ) {
-    vec2 size = vec2(textureSize(uFarPrecipitation, 0)) * FAR_CELL;
-    return texture(uFarPrecipitation, (relXZ + uFarOffset) / size).r;
+/** Storm mask at a camera-relative X/Z. */
+float stormMask(vec2 relXZ) {
+    vec2 size = vec2(textureSize(uStormMask, 0)) * STORM_CELL;
+    return texture(uStormMask, (relXZ + uStormOffset) / size).a;
 }
 
 bool inRain(vec3 p) {
@@ -244,11 +221,10 @@ void main() {
     // Rain is mostly brightened fog colour (after the sandbox), with a hint of the biome tint.
     vec3 rainColour = mix(min(1.5 * uColour + 0.05, vec3(1.0)), uRainColour, BIOME_TINT);
     float transmittance = 1.0;
-    float hazeAtCamera = uHaze * rainDensity(vOrigin.xz) * farRainWeight(vOrigin.xz);
-
     float horizontal = length(dir.xz);
-    // Horizontal drift per block of fall of the near streaks and sheets, the same at every intensity.
+    // Horizontal drift per block of fall of the near streaks, the same at every intensity.
     vec2 slant = uWind.xz / (FALL_SPEED * SANDBOX_SPEED_SCALE);
+    float hazeAtCamera = uHaze * rainDensity(vOrigin.xz) * stormMask(vOrigin.xz);
 
     // Near streaks, nearest of all, composited first.
     if (uNearStreaks > 0.0) {
@@ -290,7 +266,7 @@ void main() {
             }
             float a = uLayerOpacity * layerStreaks(p, LAYER_RADIUS[i], t, i) * min(rainDensity(p.xz), 1.0)
                     * smoothstep(0.05, 0.25, horizontal) * exp(-hazeAtCamera * t);
-            // Beyond the map the precipitation type is unknown; the far layers still ignore it.
+            // Beyond the map the precipitation type is unknown; the far layers wait for the coarse far map.
             if (LAYER_RADIUS[i] < MAP_REACH) {
                 a *= rainWeight(p.xz);
             }
@@ -300,7 +276,8 @@ void main() {
         }
     }
 
-    // Haze: intersect the ray with the rain column (unbounded below) and integrate the density up to the scene.
+    // Storm veil: intersect the ray with the space under the cloud (unbounded below) and integrate the density up to
+    // the scene. The veil hangs straight down and never reaches past the cloud's footprint.
     vec3 boxMin = vec3(uCloudMin.x, -1.0e6, uCloudMin.z);
     vec3 boxMax = vec3(uCloudMax.x, uCloudMin.y, uCloudMax.z);
     vec3 safeDir = mix(dir, vec3(1.0e-6), lessThan(abs(dir), vec3(1.0e-6)));
@@ -315,10 +292,12 @@ void main() {
         float opticalDepth = 0.0;
         for (int i = 0; i < HAZE_STEPS; i++) {
             vec3 p = vOrigin + dir * (enter + (float(i) + jitter) * stepLength);
-            opticalDepth += rainDensity(p.xz) * rainSheets(p, slant) * farRainWeight(p.xz);
+            float below = uCloudMin.y - p.y;
+            opticalDepth += stormMask(p.xz) * rainDensity(p.xz) * mix(VEIL_GROUND, 1.0, exp(-below / VEIL_FALLOFF));
         }
-        float a = 1.0 - exp(-uHaze * opticalDepth * stepLength);
-        colour += transmittance * a * uColour * HAZE_SHADE;
+        float inside = mix(1.0, VEIL_INSIDE, stormMask(vOrigin.xz));
+        float a = 1.0 - exp(-uHaze * inside * opticalDepth * stepLength);
+        colour += transmittance * a * uVeilColour;
         transmittance *= 1.0 - a;
     }
 
