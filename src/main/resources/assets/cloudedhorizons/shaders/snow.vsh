@@ -25,6 +25,7 @@ uniform vec3 uCloudMax;
 uniform sampler2D uPrecipitation; // per-column precipitation weights around the camera, same area as uHeights
 uniform ivec2 uMapOffset;
 uniform vec3 uCamFrac;
+uniform sampler2D uSnowShadow; // per-column lowest height snow reaches from upwind (RainRenderer.updateSnowShadow)
 
 out vec3 vRel;      // position relative to the camera
 out vec2 vQuad;     // -1..1 over the flake
@@ -112,6 +113,18 @@ float snowWeight(vec2 relXZ) {
     return texture(uPrecipitation, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).g;
 }
 
+/**
+ * Flakes cannot pass through blocks: below the wind shadow (the lowest height snow reaches from upwind, linear
+ * filtered between columns) they are hidden, fading over SHADOW_FADE blocks. Checked at the final position, flutter
+ * and eddies included, so it also leaves wind shadows behind walls and no snow under roofs.
+ */
+const float SHADOW_FADE = 0.5;
+
+float shadowHeight(vec2 relXZ) {
+    vec2 size = vec2(textureSize(uSnowShadow, 0));
+    return texture(uSnowShadow, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).r - uCamY;
+}
+
 void hide() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vRel = vec3(0.0);
@@ -162,6 +175,13 @@ void main() {
         return;
     }
 
+    float shadow = shadowHeight(centre.xz);
+    float exposed = smoothstep(shadow, shadow + SHADOW_FADE, centre.y);
+    if (exposed <= 0.0) {
+        hide();
+        return;
+    }
+
     vec4 clip = uProj * uView * vec4(centre, 1.0);
     if (clip.w < 0.05) {
         hide();
@@ -185,6 +205,7 @@ void main() {
     vShape = shape;
     vPixels = drawn;
     float populationFade = clamp(uPopulation - float(gl_InstanceID), 0.0, 1.0);
-    vAlpha = uOpacity * brightness * visible * edge * near * (pixels / drawn) * (pixels / drawn) * populationFade;
+    vAlpha = uOpacity * brightness * visible * edge * near * (pixels / drawn) * (pixels / drawn) * populationFade
+            * exposed;
     gl_Position = clip;
 }

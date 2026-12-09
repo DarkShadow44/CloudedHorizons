@@ -165,6 +165,15 @@ public final class RainRenderer extends IRenderHandler {
      */
     private static final int SOLID_UNIT = 7;
     private static final int SOLID_SCAN = 16;
+    /**
+     * Snow wind shadow (snow.vsh), on the height map's area: per column the lowest height falling snow reaches,
+     * coming from upwind along its slanted path (average fall {@link #SNOW_FALL} blocks/s, the current snow wind).
+     * Like a sun shadow map: the most of H(p - d x dir) - d x fall / wind over the columns d blocks upwind, at most
+     * {@link #SHADOW_REACH}. Flakes below it are hidden, so none pass through blocks or show in the lee of walls.
+     */
+    private static final int SNOW_SHADOW_UNIT = 9;
+    private static final float SNOW_FALL = 1.5F;
+    private static final int SHADOW_REACH = 64;
     private static final int STORM_MAP_SIZE = 256;
     private static final int STORM_CELL = 16;
     private static final int STORM_BLUR = 2;
@@ -189,6 +198,10 @@ public final class RainRenderer extends IRenderHandler {
     private static int vao;
     private static int heightTexture;
     private static int solidTexture;
+    private static int snowShadowTexture;
+    private static long snowShadowTime = Long.MIN_VALUE;
+    private static float snowShadowWindX = Float.NaN;
+    private static float snowShadowWindZ = Float.NaN;
     private static int mapOriginX;
     private static int mapOriginZ;
     private static long mapTime = Long.MIN_VALUE;
@@ -218,6 +231,8 @@ public final class RainRenderer extends IRenderHandler {
     private static final FloatBuffer HEIGHTS = HEIGHT_BYTES.asFloatBuffer();
     private static final ByteBuffer SOLID_BYTES = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final FloatBuffer SOLIDS = SOLID_BYTES.asFloatBuffer();
+    private static final ByteBuffer SNOW_SHADOW_BYTES = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
+    private static final FloatBuffer SNOW_SHADOW = SNOW_SHADOW_BYTES.asFloatBuffer();
     private static final ByteBuffer TINTS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final ByteBuffer PRECIPITATIONS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final ByteBuffer STORM_BYTES = GLAllocation
@@ -625,6 +640,9 @@ public final class RainRenderer extends IRenderHandler {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + SOLID_UNIT);
         int previousSolidTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int previousSolidSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, SOLID_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_SHADOW_UNIT);
+        int previousShadowTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousShadowSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, SNOW_SHADOW_UNIT);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int blendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
         int blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
@@ -655,6 +673,12 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, heightTexture);
             updateHeights(world, blockX, blockZ);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_SHADOW_UNIT);
+            GL33.glBindSampler(SNOW_SHADOW_UNIT, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, snowShadowTexture);
+            float snowWind = Wind.speed * SNOW_WIND * blizzard(intensity);
+            updateSnowShadow(Wind.dirX * snowWind, Wind.dirZ * snowWind);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
 
             GL11.glDepthMask(false);
             GL11.glEnable(GL11.GL_BLEND);
@@ -881,6 +905,7 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform1f(GL20.glGetUniformLocation(snowProgram, "uPopulation"), FLAKES * population);
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(snowProgram, "uSnowDrift"), (float) snowDriftX, (float) snowDriftZ);
+            GL20.glUniform1i(GL20.glGetUniformLocation(snowProgram, "uSnowShadow"), SNOW_SHADOW_UNIT);
             GL20.glUniform1f(
                     GL20.glGetUniformLocation(snowProgram, "uEddyStrength"),
                     (float) Config.windSpeed * blizzard(intensity));
@@ -909,6 +934,9 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + SOLID_UNIT);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousSolidTexture);
             GL33.glBindSampler(SOLID_UNIT, previousSolidSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_SHADOW_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousShadowTexture);
+            GL33.glBindSampler(SNOW_SHADOW_UNIT, previousShadowSampler);
             GL13.glActiveTexture(activeTexture);
             GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
             GL20.glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
@@ -1048,6 +1076,10 @@ public final class RainRenderer extends IRenderHandler {
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         heightTexture = createHeightTexture();
         solidTexture = createHeightTexture();
+        // Linear, so the flakes fade smoothly across the shadow's edges.
+        snowShadowTexture = createHeightTexture();
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         // Linear filtering blends the tint across biome borders, like vanilla's averaged water colour.
         tintTexture = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, tintTexture);
@@ -1150,6 +1182,49 @@ public final class RainRenderer extends IRenderHandler {
         Material material = block.getMaterial();
         return material.blocksMovement() && material != Material.leaves
                 && (block.renderAsNormalBlock() || block instanceof BlockBreakable);
+    }
+
+    /**
+     * Refills the snow wind shadow, bound by the caller on the active unit, when the height map was rebuilt or the
+     * snow's wind (blocks/s) changed by more than 0.25 blocks/s.
+     */
+    private static void updateSnowShadow(float windX, float windZ) {
+        float change = Math.abs(windX - snowShadowWindX) + Math.abs(windZ - snowShadowWindZ);
+        if (snowShadowTime == mapTime && change < 0.25F) {
+            return;
+        }
+        snowShadowTime = mapTime;
+        snowShadowWindX = windX;
+        snowShadowWindZ = windZ;
+        float wind = (float) Math.sqrt(windX * windX + windZ * windZ);
+        float highest = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < MAP_SIZE * MAP_SIZE; i++) {
+            highest = Math.max(highest, HEIGHTS.get(i));
+        }
+        SNOW_SHADOW.clear();
+        for (int z = 0; z < MAP_SIZE; z++) {
+            for (int x = 0; x < MAP_SIZE; x++) {
+                float shadow = HEIGHTS.get(z * MAP_SIZE + x);
+                if (wind > 0.05F) {
+                    // Going one block upwind, the snow was this much higher.
+                    float climb = SNOW_FALL / wind;
+                    float dirX = windX / wind;
+                    float dirZ = windZ / wind;
+                    for (int d = 1; d <= SHADOW_REACH && highest - d * climb > shadow; d++) {
+                        int sx = Math.round(x - dirX * d);
+                        int sz = Math.round(z - dirZ * d);
+                        if (sx < 0 || sz < 0 || sx >= MAP_SIZE || sz >= MAP_SIZE) {
+                            break;
+                        }
+                        shadow = Math.max(shadow, HEIGHTS.get(sz * MAP_SIZE + sx) - d * climb);
+                    }
+                }
+                SNOW_SHADOW.put(shadow);
+            }
+        }
+        SNOW_SHADOW_BYTES.clear();
+        GL11.glTexSubImage2D(
+                GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RED, GL11.GL_FLOAT, SNOW_SHADOW_BYTES);
     }
 
     private static int createHeightTexture() {
