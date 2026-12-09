@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voxel plains sandbox</title>
+<meta name="claude:search" content="A full-screen 3D voxel world in a blocky Minecraft-like style: rolling grass plains with a few oak-style trees under a blue gradient sky with a sun. The viewer stands still and drags to look around and scrolls to zoom. It is a test scene for prototyping weather effects such as rain and snow, with a button that fades in Minecraft-style or shader rain with wet ground, puddles, splashes, dripping trees, rain sound and wind-blown tall grass.">
+<style>
+/* VOICE: quiet dev tool, the scene is everything.
+   IDEA: a debug viewport for a weather mod.
+   PICTURE: full-screen voxel plains, trees, sky with sun.
+   COLOUR and TYPE: sky blue and grass green; system UI in a small dark overlay.
+   LAYOUT: canvas fills the screen, one small label top left. */
+:root{color-scheme:light dark}
+html,body{margin:0;height:100%;overflow:hidden;background:#9cc8ee;font:14px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#c.drag{cursor:grabbing}
+.hud{position:fixed;left:12px;top:12px;padding:8px 12px;border-radius:8px;background:rgba(10,20,35,.55);color:#fff;pointer-events:none;max-width:calc(100% - 24px)}
+.hud b{display:block;font-size:15px}
+.ctl{position:fixed;left:12px;bottom:12px;max-width:calc(100% - 24px);flex-wrap:wrap;display:flex;gap:10px;align-items:center;padding:6px 12px 6px 6px;border-radius:10px;background:rgba(10,20,35,.55);color:#dfe8f5}
+.ctl button{min-height:44px;padding:0 16px;border:0;border-radius:7px;background:#2b4a6f;color:#fff;font:600 15px system-ui,sans-serif;cursor:pointer}
+.ctl button[aria-pressed=true]{background:#5b7fa8}
+.ctl label{display:flex;align-items:center;gap:8px;min-height:44px;padding-left:4px}
+.ctl input{width:120px;accent-color:#8fb3db}
+.ctl button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<canvas id="c"></canvas>
+<div class="hud"><b>Voxel plains</b><span id="hint">Loading…</span></div>
+<div class="ctl"><button id="rainBtn" aria-pressed="false">Rain: off</button><button id="styleBtn">Style: shader</button><button id="sndBtn" aria-pressed="true">Sound: on</button><label>Wind <input id="wind" type="range" min="0" max="1" step="0.01" value="0.3"></label></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const hint=document.getElementById('hint');
+if(!window.THREE){hint.textContent='Could not load three.js';throw new Error('no THREE')}
+
+// ---------- world data ----------
+const W=128,H=32;
+const AIR=0,GRASS=1,DIRT=2,STONE=3,LOG=4,LEAF=5;
+const vox=new Uint8Array(W*H*W);
+const hgt=new Int16Array(W*W);
+const idx=(x,y,z)=>(y*W+z)*W+x;
+const get=(x,y,z)=>(x<0||z<0||x>=W||z>=W||y<0||y>=H)?AIR:vox[idx(x,y,z)];
+const set=(x,y,z,b)=>{if(x>=0&&z>=0&&x<W&&z<W&&y>=0&&y<H)vox[idx(x,y,z)]=b};
+
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const R=rng(1337);
+function hash(x,z){let h=(Math.imul(x,374761393)+Math.imul(z,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);return((h^(h>>>16))>>>0)/4294967296}
+function vn(x,z){
+  const xi=Math.floor(x),zi=Math.floor(z),fx=x-xi,fz=z-zi;
+  const sx=fx*fx*(3-2*fx),sz=fz*fz*(3-2*fz);
+  const a=hash(xi,zi),b=hash(xi+1,zi),c=hash(xi,zi+1),d=hash(xi+1,zi+1);
+  return (a+(b-a)*sx)+((c+(d-c)*sx)-(a+(b-a)*sx))*sz;
+}
+
+for(let z=0;z<W;z++)for(let x=0;x<W;x++){
+  const n=vn(x/22,z/22)*0.7+vn(x/9+50,z/9+20)*0.3;
+  const h=5+Math.floor(n*5);
+  hgt[z*W+x]=h;
+  for(let y=0;y<=h;y++)set(x,y,z,y===h?GRASS:y>h-3?DIRT:STONE);
+}
+
+const cx=W>>1,cz=W>>1;
+const trees=[];
+for(let i=0;i<600&&trees.length<38;i++){
+  const x=3+Math.floor(R()*(W-6)),z=3+Math.floor(R()*(W-6));
+  if(Math.hypot(x-cx,z-cz)<6)continue;
+  if(trees.some(t=>Math.hypot(t[0]-x,t[1]-z)<6))continue;
+  // cluster bias: fewer trees far from a couple of groves
+  const grove=Math.min(Math.hypot(x-cx-14,z-cz+10),Math.hypot(x-cx+22,z-cz-18),Math.hypot(x-cx+5,z-cz+30));
+  if(grove>16&&R()<0.75)continue;
+  trees.push([x,z]);
+  const h=hgt[z*W+x],t=4+Math.floor(R()*3),top=h+t;
+  for(let y=h+1;y<=top;y++)set(x,y,z,LOG);
+  for(let dy=-2;dy<=1;dy++){
+    const r=dy<0?2:1;
+    for(let dx=-r;dx<=r;dx++)for(let dz=-r;dz<=r;dz++){
+      if(Math.abs(dx)===r&&Math.abs(dz)===r&&(dy>=0||R()<0.5))continue;
+      if(get(x+dx,top+dy,z+dz)===AIR)set(x+dx,top+dy,z+dz,LEAF);
+    }
+  }
+}
+
+// ---------- texture atlas: tile0 = grey noise (tinted), tile1 = grass side ----------
+const cv=document.createElement('canvas');cv.width=32;cv.height=16;
+const g=cv.getContext('2d'),img=g.createImageData(32,16);
+const px=(x,y,r,gg,b)=>{const i=(y*32+x)*4;img.data[i]=r;img.data[i+1]=gg;img.data[i+2]=b;img.data[i+3]=255};
+for(let y=0;y<16;y++)for(let x=0;x<16;x++){const v=205+R()*50;px(x,y,v,v,v)}
+for(let x=0;x<16;x++){
+  const d=3+(R()<0.45?1:0)+(R()<0.15?1:0);
+  for(let y=0;y<16;y++){
+    const k=0.85+R()*0.15;
+    if(y<d)px(16+x,y,112*k,176*k,70*k);else px(16+x,y,134*k,92*k,62*k);
+  }
+}
+g.putImageData(img,0,0);
+const tex=new THREE.CanvasTexture(cv);
+tex.magFilter=THREE.NearestFilter;tex.minFilter=THREE.NearestFilter;tex.generateMipmaps=false;
+
+// ---------- mesh ----------
+const FACES=[
+  {n:[1,0,0],c:[[1,0,0],[1,1,0],[1,1,1],[1,0,1]]},
+  {n:[-1,0,0],c:[[0,0,1],[0,1,1],[0,1,0],[0,0,0]]},
+  {n:[0,1,0],c:[[0,1,1],[1,1,1],[1,1,0],[0,1,0]]},
+  {n:[0,-1,0],c:[[0,0,0],[1,0,0],[1,0,1],[0,0,1]]},
+  {n:[0,0,1],c:[[1,0,1],[1,1,1],[0,1,1],[0,0,1]]},
+  {n:[0,0,-1],c:[[0,0,0],[0,1,0],[1,1,0],[1,0,0]]},
+];
+for(const f of FACES){ // make every face counter-clockwise seen from outside
+  const [a,b,c]=f.c,e1=b.map((v,i)=>v-a[i]),e2=c.map((v,i)=>v-a[i]);
+  const cr=[e1[1]*e2[2]-e1[2]*e2[1],e1[2]*e2[0]-e1[0]*e2[2],e1[0]*e2[1]-e1[1]*e2[0]];
+  if(cr[0]*f.n[0]+cr[1]*f.n[1]+cr[2]*f.n[2]<0)f.c=[f.c[0],f.c[3],f.c[2],f.c[1]];
+  f.ax=[0,1,2].filter(i=>f.n[i]===0);
+  f.shade=f.n[1]===1?1:f.n[1]===-1?0.6:f.n[0]!==0?0.86:0.78;
+}
+const TINT={
+  [GRASS]:[0.55,0.86,0.36],[DIRT]:[0.62,0.42,0.29],[STONE]:[0.56,0.56,0.58],
+  [LOG]:[0.47,0.34,0.21],[LEAF]:[0.30,0.58,0.20]
+};
+const AO=[0.42,0.62,0.8,1];
+const pos=[],nor=[],col=[],uv=[],ind=[],LF=[];
+const solid=(x,y,z)=>get(x,y,z)!==AIR;
+for(let y=0;y<H;y++)for(let z=0;z<W;z++)for(let x=0;x<W;x++){
+  const b=vox[idx(x,y,z)];if(!b)continue;
+  const j=0.94+hash(x*7+y*31,z*13-y*17)*0.1;
+  for(const f of FACES){
+    const n=f.n;
+    if(solid(x+n[0],y+n[1],z+n[2]))continue;
+    let tint=TINT[b],tile=0;
+    if(b===GRASS&&n[1]===0){tint=[1,1,1];tile=1}
+    else if(b===GRASS&&n[1]===-1)tint=TINT[DIRT];
+    else if(b===LOG&&n[1]!==0)tint=[0.66,0.53,0.33];
+    const base=pos.length/3,aos=[];
+    const [A,B]=f.ax;
+    for(const c of f.c){
+      const p=[x+n[0],y+n[1],z+n[2]];
+      const sa=c[A]?1:-1,sb=c[B]?1:-1;
+      const q1=p.slice();q1[A]+=sa;const q2=p.slice();q2[B]+=sb;const q3=q1.slice();q3[B]+=sb;
+      const s1=solid(...q1),s2=solid(...q2),s3=solid(...q3);
+      const ao=(s1&&s2)?0:3-(s1+s2+s3);aos.push(ao);
+      const k=AO[ao]*f.shade*j;
+      pos.push(x+c[0],y+c[1],z+c[2]);nor.push(n[0],n[1],n[2]);LF.push(b===LEAF?1:0);
+      col.push(tint[0]*k,tint[1]*k,tint[2]*k);
+      let u,v;
+      if(n[1]!==0){u=c[0];v=c[2]}else if(n[0]!==0){u=c[2];v=c[1]}else{u=c[0];v=c[1]}
+      uv.push(tile*0.5+0.002+u*0.496,v);
+    }
+    if(aos[0]+aos[2]<aos[1]+aos[3])ind.push(base+1,base+2,base+3,base+1,base+3,base);
+    else ind.push(base,base+1,base+2,base,base+2,base+3);
+  }
+}
+const geo=new THREE.BufferGeometry();
+geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+geo.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
+geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+geo.setAttribute('lf',new THREE.Float32BufferAttribute(LF,1));
+geo.setIndex(ind);
+
+// ---------- scene ----------
+const canvas=document.getElementById('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();
+const HORIZON=new THREE.Color(0.72,0.85,0.97),ZENITH=new THREE.Color(0.22,0.5,0.9);
+scene.fog=new THREE.Fog(HORIZON,38,64);
+const sunDir=new THREE.Vector3(0.5,0.62,0.35).normalize();
+
+// ---------- shared weather uniforms ----------
+const topY=(x,z)=>{for(let y=H-1;y>=0;y--)if(get(x,y,z))return y;return -1};
+const hdata=new Uint8Array(W*W*4);
+const hmap=new THREE.DataTexture(hdata,W,W,THREE.RGBAFormat);
+hmap.magFilter=hmap.minFilter=THREE.NearestFilter;
+function updateHmap(){for(let z=0;z<W;z++)for(let x=0;x<W;x++){const i=(z*W+x)*4;hdata[i]=topY(x,z)+1;hdata[i+1]=hgt[z*W+x]+1}hmap.needsUpdate=true}
+updateHmap();
+// puddle map: smooth noise, biased toward low ground; bilinear so puddle edges are round
+const pdata=new Uint8Array(W*W*4);
+const pudAt=(x,z)=>Math.max(0,Math.min(1,vn(x/7+300,z/7+100)*1.05-(hgt[z*W+x]-6)*0.07));
+for(let z=0;z<W;z++)for(let x=0;x<W;x++)pdata[(z*W+x)*4]=Math.round(pudAt(x,z)*255);
+const pmap=new THREE.DataTexture(pdata,W,W,THREE.RGBAFormat);
+pmap.magFilter=pmap.minFilter=THREE.LinearFilter;pmap.needsUpdate=true;
+const U={wT:{value:0},wS:{value:0.3},wD:{value:new THREE.Vector2(1,0)},wet:{value:0},rainV:{value:0},rainS:{value:0},
+  slope:{value:0},hz:{value:HORIZON.clone()},zn:{value:ZENITH.clone()},hmap:{value:hmap},pmap:{value:pmap}};
+const GLSL_H=`uniform sampler2D hmap;
+float pH(vec2 xz){vec2 u=(floor(xz)+0.5)/${W}.;if(u.x<0.||u.y<0.||u.x>1.||u.y>1.)return 0.;return texture2D(hmap,u).r*255.;}
+float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}`;
+
+// ---------- terrain: wet darkening, puddles reflecting the sky, ripples, splashes, leaf sway ----------
+const terrainMat=new THREE.MeshPhongMaterial({map:tex,vertexColors:true,specular:0x6c757e,shininess:60});
+terrainMat.onBeforeCompile=sh=>{
+  Object.assign(sh.uniforms,{wT:U.wT,wS:U.wS,wD:U.wD,wet:U.wet,rainV:U.rainV,hzC:U.hz,znC:U.zn,hmap:U.hmap,pmap:U.pmap});
+  sh.vertexShader=sh.vertexShader.replace('#include <common>',`#include <common>
+attribute float lf;uniform float wT,wS;uniform vec2 wD;varying vec3 vWP;varying vec3 vNW;`).replace('#include <begin_vertex>',`#include <begin_vertex>
+vWP=position;vNW=normal;
+if(lf>0.5){vec3 p=position;float g=0.5+0.5*sin(dot(p.xz,wD)*0.35-wT*(1.2+2.5*wS));
+  float s=0.02+0.05*wS;
+  transformed+=vec3(sin(wT*1.7+p.y*0.9+p.x*0.6),0.4*sin(wT*2.3+p.x+p.z),sin(wT*1.9+p.z*0.8+p.y*0.5))*s;
+  transformed.xz+=wD*wS*0.12*g*g;}`);
+  sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
+uniform float wT,wet,rainV;uniform vec3 hzC,znC;uniform sampler2D pmap;varying vec3 vWP;varying vec3 vNW;
+${GLSL_H}
+float vnz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1.,0.)),f.x),mix(hs(i+vec2(0.,1.)),hs(i+vec2(1.,1.)),f.x),f.y);}
+float rings(vec2 p,float t){vec2 c=floor(p);float s=0.;
+  for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){vec2 id=c+vec2(float(i),float(j));
+    vec2 o=id+vec2(hs(id+3.1),hs(id+7.7));float ph=fract(t*0.8+hs(id));
+    s+=(1.-ph)*(1.-ph)*(1.-smoothstep(0.,0.06,abs(length(p-o)-ph*0.45)))*step(0.35,hs(id+11.));}
+  return s;}
+float specks(vec2 p,float t){vec2 id=floor(p);vec2 o=id+0.2+0.6*vec2(hs(id+1.3),hs(id+5.9));
+  float ph=fract(t*1.3+hs(id));return step(ph,0.12)*(1.-smoothstep(0.02,0.06+ph*0.4,length(p-o)));}
+float wetK=0.,pud=0.,topK=0.;`)
+  .replace('#include <color_fragment>',`#include <color_fragment>
+{topK=step(0.7,vNW.y);
+ float ex=step(pH(vWP.xz+vNW.xz*0.5)-0.02,vWP.y)*step(-0.5,vNW.y);
+ wetK=wet*ex*(0.55+0.45*topK);
+ vec2 hu=(floor(vWP.xz)+0.5)/128.;
+ float ground=step(abs(vWP.y-texture2D(hmap,hu).g*255.),0.01);  // natural ground surface, not leaves
+ float pm=texture2D(pmap,vWP.xz/128.).r+(vnz(vWP.xz*1.3)-0.5)*0.08;
+ pud=topK*ex*ground*smoothstep(0.6-0.12*wet,0.64-0.12*wet,pm)*smoothstep(0.15,0.5,wet);
+ diffuseColor.rgb*=1.-0.38*wetK-0.25*pud;}`)
+  .replace('#include <aomap_fragment>',`reflectedLight.directSpecular*=wetK;
+#include <aomap_fragment>`)
+  .replace('#include <envmap_fragment>',`#include <envmap_fragment>
+{vec3 rd=normalize(vWP-cameraPosition),nW=normalize(vNW),rf=reflect(rd,nW);
+ vec3 sky=mix(hzC,znC,pow(max(rf.y,0.),0.55));
+ float fr=0.02+0.98*pow(1.-max(dot(-rd,nW),0.),5.);
+ float gl=0.5+0.5*vnz(vWP.xz*2.3+vWP.y*1.7);
+ float tu=dot(vWP.xz,vec2(-nW.z,nW.x));
+ float riv=(1.-topK)*smoothstep(0.7,0.92,vnz(vec2(tu*7.,vWP.y*1.3+wT*1.8)))*wetK;
+ float rg=rings(vWP.xz*4.,wT*1.3)*rainV;
+ outgoingLight=mix(outgoingLight,sky*0.9,min(fr*pud+pud*0.3,0.92))+sky*rg*pud*0.25;
+ outgoingLight+=sky*specks(vWP.xz*5.,wT)*topK*wetK*rainV*0.6*(1.-pud);
+ outgoingLight+=sky*(fr*0.7*gl+0.03)*wetK*(1.-pud)+sky*riv*0.3;}`);
+};
+const terrain=new THREE.Mesh(geo,terrainMat);
+terrain.castShadow=terrain.receiveShadow=true;
+scene.add(terrain);
+
+// ---------- tall grass + flowers (crossed quads, wind-bent in the vertex shader) ----------
+const R2=rng(4242);
+const gcv=document.createElement('canvas');gcv.width=48;gcv.height=16;
+const gctx=gcv.getContext('2d'),gim=gctx.createImageData(48,16);
+const gp=(x,y,r,g,b)=>{if(x<0||x>47||y<0||y>15)return;gim.data.set([r,g,b,255],(y*48+x)*4)};
+for(let i=0;i<10;i++){
+  const x=1+Math.floor(R2()*14),h=7+Math.floor(R2()*9),lean=R2()<0.5?-1:1;
+  for(let k=0;k<h;k++){const f=0.65+0.35*k/h;gp(x+(k>h*0.6?lean:0),15-k,95*f,160*f,62*f)}
+}
+for(const [tx,c] of [[16,[205,45,40]],[32,[240,205,60]]]){
+  for(let k=0;k<10;k++)gp(tx+7,15-k,70,130,50);
+  gp(tx+6,11,74,136,52);gp(tx+8,13,80,142,55);
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)if(dx*dy===0||R2()<0.4)gp(tx+7+dx,5+dy,...c);
+  gp(tx+7,5,c[0]*0.55,c[1]*0.45,25);
+}
+gctx.putImageData(gim,0,0);
+const gtex=new THREE.CanvasTexture(gcv);gtex.magFilter=gtex.minFilter=THREE.NearestFilter;gtex.generateMipmaps=false;
+const GP=[],GU=[],GC=[],GN=[],GI=[];
+for(let z=0;z<W;z++)for(let x=0;x<W;x++){
+  const h=hgt[z*W+x];if(get(x,h,z)!==GRASS||get(x,h+1,z)!==AIR)continue;
+  const r=hash(x*91+3,z*57+11);if(r>0.45||pudAt(x,z)>0.44)continue;
+  const tile=r<0.012?1:r<0.024?2:0;
+  const sc=tile?0.85:0.6+0.45*hash(x*5+1,z*3+2);
+  const ox=x+0.5+(hash(x+9,z)-0.5)*0.3,oz=z+0.5+(hash(x,z+9)-0.5)*0.3,y=h+1;
+  const k=0.85+0.25*hash(x*2+7,z*7+1),cc=tile?[1,1,1]:[k*0.95,k,k*0.9];
+  const u0=tile/3+0.003,u1=(tile+1)/3-0.003;
+  for(const [ax,az] of [[0.45,0.45],[0.45,-0.45]]){
+    const b=GP.length/3;
+    GP.push(ox-ax,y,oz-az, ox+ax,y,oz+az, ox+ax,y+sc,oz+az, ox-ax,y+sc,oz-az);
+    GU.push(u0,0,u1,0,u1,1,u0,1);
+    for(let i=0;i<4;i++){const f=i<2?0.72:1;GC.push(cc[0]*f,cc[1]*f,cc[2]*f);GN.push(0,1,0)}
+    GI.push(b,b+1,b+2,b,b+2,b+3, b,b+2,b+1,b,b+3,b+2); // both windings, normal up: lit the same from either side
+  }
+}
+const ggeo=new THREE.BufferGeometry();
+ggeo.setAttribute('position',new THREE.Float32BufferAttribute(GP,3));
+ggeo.setAttribute('normal',new THREE.Float32BufferAttribute(GN,3));
+ggeo.setAttribute('color',new THREE.Float32BufferAttribute(GC,3));
+ggeo.setAttribute('uv',new THREE.Float32BufferAttribute(GU,2));
+ggeo.setIndex(GI);
+const grassMat=new THREE.MeshLambertMaterial({map:gtex,vertexColors:true,alphaTest:0.5});
+grassMat.onBeforeCompile=sh=>{
+  Object.assign(sh.uniforms,{wT:U.wT,wS:U.wS,wD:U.wD,wet:U.wet});
+  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nuniform float wT,wS;uniform vec2 wD;')
+  .replace('#include <begin_vertex>',`#include <begin_vertex>
+{float tp=uv.y;vec2 wp=position.xz;
+ float g=0.5+0.5*sin(dot(wp,wD)*0.35-wT*(1.2+2.5*wS));g*=g;
+ float fl=sin(wT*(5.+5.*wS)+wp.x*1.7+wp.y*2.3);
+ float bend=(0.04+wS*(0.1+0.32*g)+fl*(0.02+0.045*wS))*tp*tp;
+ transformed.xz+=wD*bend;transformed.y-=bend*bend*0.6*tp;}`);
+  sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nuniform float wet;')
+  .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=1.-0.25*wet;');
+};
+const grass=new THREE.Mesh(ggeo,grassMat);grass.receiveShadow=true;scene.add(grass);
+
+const hemi=new THREE.HemisphereLight(0xd6ecff,0x6b5a40,0.62);scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xfff2dc,0.72);
+sun.position.set(cx,0,cz).addScaledVector(sunDir,150);
+sun.target.position.set(cx,6,cz);scene.add(sun.target);
+sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-70,right:70,top:70,bottom:-70,near:1,far:320});sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-0.0006;sun.shadow.normalBias=0.04;
+scene.add(sun);
+
+const sky=new THREE.Mesh(new THREE.SphereGeometry(500,48,24),new THREE.ShaderMaterial({
+  side:THREE.BackSide,depthWrite:false,fog:false,
+  uniforms:{hz:U.hz,zn:U.zn,sd:{value:sunDir},rn:{value:0},cov:{value:0.42},wT:U.wT,wD:U.wD},
+  vertexShader:`varying vec3 d;void main(){d=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform vec3 hz,zn,sd;uniform float rn,cov,wT;uniform vec2 wD;varying vec3 d;
+  float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+  float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1.,0.)),f.x),mix(hs(i+vec2(0.,1.)),hs(i+vec2(1.,1.)),f.x),f.y);}
+  float fbm(vec2 p){float a=0.5,s=0.;for(int i=0;i<5;i++){s+=a*n2(p);p=p*2.03+vec2(1.7,9.2);a*=0.5;}return s;}
+  void main(){
+    vec3 v=normalize(d);float h=max(v.y,0.);
+    vec3 c=mix(hz,zn,pow(h,0.55));
+    if(v.y<0.)c=mix(hz,hz*0.85,min(-v.y*4.,1.));
+    float s=dot(v,sd),dn=0.;
+    if(v.y>0.){
+      vec2 cp=v.xz/(v.y+0.15)*0.9-wD*wT*0.025;
+      float f=fbm(cp),fl=fbm(cp+sd.xz*0.12);
+      dn=smoothstep(1.-cov-0.02,1.-cov+0.3,f)*smoothstep(0.,0.22,v.y);
+      vec3 lit=mix(vec3(1.,0.99,0.97),vec3(0.6,0.64,0.7),clamp((f-fl)*4.+0.45,0.,1.));
+      vec3 dark=vec3(0.3,0.32,0.36)*(0.75+0.6*(1.-f));
+      vec3 cl=mix(lit,dark,rn);
+      c=mix(c,mix(cl,hz,0.35*(1.-smoothstep(0.,0.35,v.y))),dn);
+    }
+    float k=(1.-rn)*(1.-dn);
+    c+=vec3(1.,0.95,0.8)*pow(max(s,0.),180.)*0.35*(1.-rn);
+    c=mix(c,vec3(1.,0.98,0.9),smoothstep(0.9993,0.9996,s)*k);
+    gl_FragColor=vec4(c,1.);}`
+}));
+sky.renderOrder=-1;scene.add(sky);
+
+// ---------- camera + look ----------
+const camera=new THREE.PerspectiveCamera(70,1,0.1,1000);
+camera.rotation.order='YXZ';
+camera.position.set(cx+0.5,hgt[cz*W+cx]+1+1.62,cz+0.5);
+let yaw=0,pitch=-0.06;
+if(trees.length){
+  let best=trees[0];for(const t of trees)if(Math.hypot(t[0]-cx,t[1]-cz)<Math.hypot(best[0]-cx,best[1]-cz))best=t;
+  yaw=Math.atan2(-(best[0]-cx),-(best[1]-cz))+0.35;
+}
+let drag=null;
+canvas.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);canvas.classList.add('drag')});
+canvas.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  const s=0.0045*camera.fov/70;
+  yaw+=(e.clientX-drag.x)*s;pitch+=(e.clientY-drag.y)*s;
+  pitch=Math.max(-1.55,Math.min(1.55,pitch));drag={x:e.clientX,y:e.clientY};
+});
+const end=()=>{drag=null;canvas.classList.remove('drag')};
+canvas.addEventListener('pointerup',end);canvas.addEventListener('pointercancel',end);
+canvas.addEventListener('wheel',e=>{e.preventDefault();camera.fov=Math.max(25,Math.min(95,camera.fov+e.deltaY*0.04));camera.updateProjectionMatrix();if(world.onResize)world.onResize()},{passive:false});
+const keys=new Set();
+addEventListener('keydown',e=>keys.add(e.key));addEventListener('keyup',e=>keys.delete(e.key));
+
+function resize(){
+  const w=innerWidth,h=innerHeight;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  if(window.world&&world.onResize)world.onResize();
+}
+addEventListener('resize',resize);resize();
+
+// hooks for weather prototypes: world.onTick.push((dt,t)=>{...})
+const world=window.world={W,H,get,set,terrain,top:(x,z)=>{for(let y=H-1;y>=0;y--)if(get(x,y,z))return y;return -1},scene,camera,renderer,sunDir,onTick:[]};
+
+// ---------- MC-style rain (after vanilla renderRainSnow, fancy radius 10) ----------
+const rcv=document.createElement('canvas');rcv.width=64;rcv.height=256;
+const rg=rcv.getContext('2d'),rimg=rg.createImageData(64,256);
+for(let i=0;i<70;i++){
+  const x=Math.floor(R()*64),y0=Math.floor(R()*256),len=8+Math.floor(R()*14);
+  for(let k=0;k<len;k++){ // faint tail on top, bright head at the bottom
+    const p=(((y0+k)%256)*64+x)*4,a=(k+1)/len;
+    rimg.data[p]=190;rimg.data[p+1]=210;rimg.data[p+2]=255;rimg.data[p+3]=Math.round(40+180*a);
+  }
+}
+rg.putImageData(rimg,0,0);
+const rtex=new THREE.CanvasTexture(rcv);
+rtex.wrapS=rtex.wrapT=THREE.RepeatWrapping;rtex.magFilter=rtex.minFilter=THREE.NearestFilter;rtex.generateMipmaps=false;
+const RAIN_R=10;
+const rainMat=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  uniforms:{map:{value:rtex},t:{value:0},str:{value:0},lit:{value:1}},
+  vertexShader:`attribute float a;attribute vec2 ph;varying vec2 vu;varying float va;uniform float t;
+    void main(){vu=vec2(uv.x,position.y*0.25+fract(ph.x+t*ph.y));va=a;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`uniform sampler2D map;uniform float str,lit;varying vec2 vu;varying float va;
+    void main(){vec4 c=texture2D(map,vu);float a=c.a*va*str;if(c.a<0.1||a<0.01)discard;
+    gl_FragColor=vec4(c.rgb*lit,a);}`
+});
+const rain=new THREE.Mesh(new THREE.BufferGeometry(),rainMat);
+rain.frustumCulled=false;rain.renderOrder=2;scene.add(rain);
+function buildRain(){ // call again whenever the camera block or the terrain changes
+  const ex=camera.position.x,ez=camera.position.z,by=Math.floor(camera.position.y);
+  const bx=Math.floor(ex),bz=Math.floor(ez),cols=[];
+  for(let z=bz-RAIN_R;z<=bz+RAIN_R;z++)for(let x=bx-RAIN_R;x<=bx+RAIN_R;x++){
+    const dx=x+0.5-ex,dz=z+0.5-ez,d=Math.hypot(dx,dz);
+    if(d>RAIN_R)continue;
+    const ph=world.top(x,z)+1,y0=Math.max(by-RAIN_R,ph),y1=Math.max(by+RAIN_R,ph);
+    if(y0<y1)cols.push({x,z,dx,dz,d,y0,y1});
+  }
+  cols.sort((a,b)=>b.d-a.d); // back to front for blending
+  const P=[],U=[],A=[],PH=[],I=[];
+  for(const c of cols){
+    const l=c.d||1,ox=-c.dz/l*0.5,oz=c.dx/l*0.5,mx=c.x+0.5,mz=c.z+0.5;
+    const a=(1-c.d*c.d/(RAIN_R*RAIN_R))*0.5+0.5;
+    const phase=hash(c.x*31+7,c.z*17+3)*4,speed=(3+hash(c.z*13+1,c.x*29+5))*20/32;
+    const b=P.length/3;
+    P.push(mx-ox,c.y0,mz-oz, mx+ox,c.y0,mz+oz, mx+ox,c.y1,mz+oz, mx-ox,c.y1,mz-oz);
+    U.push(0,0,1,0,1,0,0,0);
+    for(let i=0;i<4;i++){A.push(a);PH.push(phase,speed)}
+    I.push(b,b+1,b+2,b,b+2,b+3);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));
+  g.setAttribute('a',new THREE.Float32BufferAttribute(A,1));
+  g.setAttribute('ph',new THREE.Float32BufferAttribute(PH,2));
+  g.setIndex(I);rain.geometry.dispose();rain.geometry=g;
+}
+buildRain();
+world.buildRain=buildRain;
+
+
+// ---------- shader rain: one full-screen pass over the rendered scene ----------
+// 1) 11 ray-traced streak shells around the eye: short motion-blurred drops (no background warping)
+// 2) ray-marched rain veil: falling, wind-driven density sheets, occluded by blocks overhead (heightmap)
+const layers=[];
+const rt=new THREE.WebGLRenderTarget(2,2);
+rt.texture.minFilter=rt.texture.magFilter=THREE.LinearFilter;rt.texture.generateMipmaps=false;
+rt.depthTexture=new THREE.DepthTexture(2,2);rt.depthTexture.type=THREE.UnsignedIntType;
+const pcam=new THREE.OrthographicCamera(-1,1,1,-1,0,1),pscene=new THREE.Scene();
+const postMat=new THREE.ShaderMaterial({
+  depthTest:false,depthWrite:false,
+  uniforms:{tCol:{value:rt.texture},tDep:{value:rt.depthTexture},invProj:{value:camera.projectionMatrixInverse},camW:{value:camera.matrixWorld},
+    cam:{value:camera.position},amb:U.hz,sd:{value:sunDir},t:U.wT,str:U.rainS,slopeK:U.slope,wD:U.wD,hmap:U.hmap,
+    cnear:{value:camera.near},cfar:{value:camera.far},pixA:{value:0.002}},
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+  fragmentShader:`uniform sampler2D tCol,tDep;uniform mat4 invProj,camW;uniform vec3 cam,amb,sd;
+  uniform float t,str,slopeK,cnear,cfar,pixA;uniform vec2 wD;varying vec2 vUv;
+  ${GLSL_H}
+  float h1(float n){return fract(sin(n)*43758.5453123);}
+  float h3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+  float n3(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
+               mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+  float streak(vec3 p,float rad,float seed,float nearK,float pix,out float sx){
+    sx=0.;
+    float cell=0.07+0.022*rad;
+    vec2 d=p.xz+wD*slopeK*(p.y-cam.y)-cam.xz;float th=atan(d.y,d.x);
+    float N=floor(6.2831853*rad/cell);
+    float q=(th/6.2831853+0.5)*N,id=floor(q),fx=fract(q);
+    float c1=h1(id*12.9898+seed),c2=h1(id*78.233+seed*1.37),c3=h1(id*39.425+seed*2.71);
+    float big=step(0.9,c3);
+    float sp=mix(7.,9.5,c1)+big*1.5,per=mix(0.7,1.8,c2);
+    float yy=p.y+t*sp+c1*91.7,k=floor(yy/per),v=yy-k*per;
+    float r1=h1(k*1.731+id*3.17+seed),r2=h1(k*5.113+id*1.91+seed*2.1),r3=h1(k*2.77+id*7.37+seed*3.3),r4=h1(k*9.21+id*.71+seed);
+    if(r1>str)return 0.;
+    float len=(0.14+0.3*r2)*(1.+big*0.6)*(1.+slopeK*0.5);   // ~ one frame of motion blur
+    float s=(v-r3*max(per-len,0.))/len;
+    if(s<=0.||s>=1.)return 0.;
+    float body=smoothstep(0.,0.12,s)*pow(1.-s,1.2);
+    float w=(0.0025+0.0012*rad)*(0.6+0.8*r2)*(1.+big)*mix(1.,8.,nearK);
+    float we=max(w,pix*0.6);
+    float dxs=(fx-(0.15+0.7*r4))*cell/we;
+    sx=clamp(dxs,-1.5,1.5);
+    return exp(-dxs*dxs*2.)*(w/we)*body*(0.5+0.5*r2+big*0.4);
+  }
+  void main(){
+    float dep=texture2D(tDep,vUv).x;
+    vec4 vr=invProj*vec4(vUv*2.-1.,1.,1.);vec3 rdv=normalize(vr.xyz/vr.w);
+    float vz=(cnear*cfar)/((cfar-cnear)*dep-cfar);
+    float dist=dep>0.99999?1e4:vz/rdv.z;
+    vec3 rd=normalize((camW*vec4(rdv,0.)).xyz);
+    float hl=max(length(rd.xz),1e-3);
+    float glow=0.;
+    for(int i=0;i<11;i++){
+      float fi=float(i),rad=0.35*pow(1.42,fi),tr=rad/hl;
+      if(tr>dist)break;
+      vec3 p=cam+rd*tr;
+      if(p.y<pH(p.xz))continue;
+      float nearK=fi<1.?1.:fi<2.?0.5:0.;
+      float fade=1.-smoothstep(rad*1.5+1.,rad*3.+3.,abs(p.y-cam.y));
+      float sx;
+      float m=streak(p,rad,fi*17.13+3.7,nearK,tr*pixA,sx)*fade;
+      glow+=m*(1.-0.045*fi)*mix(1.,0.3,nearK);
+    }
+    float maxD=min(dist,70.),stepL=maxD/16.;
+    float j=h3(vec3(gl_FragCoord.xy,fract(t*7.)));
+    float T=1.;vec2 wv=wD*t*(1.5+9.*slopeK);
+    for(int i=0;i<16;i++){
+      vec3 p=cam+rd*((float(i)+j)*stepL);
+      if(p.y<pH(p.xz))continue;
+      vec2 ps=p.xz+wD*slopeK*p.y-wv;
+      float nL=n3(vec3(ps.x*0.07,t*0.05,ps.y*0.07));
+      float nF=n3(vec3(ps.x*0.9,(p.y+t*8.)*0.12,ps.y*0.9));
+      float dns=str*(0.25+1.1*smoothstep(0.35,0.8,nL))*(0.55+0.9*nF)*(1.-smoothstep(28.,45.,p.y));
+      T*=exp(-dns*0.022*stepL);
+    }
+    vec3 bg=texture2D(tCol,vUv).rgb;
+    float back=pow(max(dot(rd,sd),0.),4.);
+    vec3 c=mix(amb*1.08+back*0.06,bg,T);
+    c=mix(c,amb*1.5+0.05+back*0.2,clamp(glow*0.55,0.,0.85));
+    gl_FragColor=vec4(c,1.);
+  }`
+});
+pscene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),postMat));
+const dbs=new THREE.Vector2();
+world.onResize=()=>{renderer.getDrawingBufferSize(dbs);rt.setSize(dbs.x,dbs.y);
+  postMat.uniforms.pixA.value=2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)/dbs.y};
+world.onResize();
+
+// ---------- splash crowns + drips: instanced quads, all motion computed in the shader ----------
+const H1='float h1(float n){return fract(sin(n)*43758.5453123);}';
+function instGeo(n,attrs){
+  const g=new THREE.InstancedBufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute([-0.5,0,0,0.5,0,0,0.5,1,0,-0.5,1,0],3));
+  g.setIndex([0,1,2,0,2,3]);
+  for(const [k,a,sz] of attrs)g.setAttribute(k,new THREE.InstancedBufferAttribute(new Float32Array(a),sz));
+  g.instanceCount=n;return g;
+}
+const SPLASH_N=1300,sseed=[];for(let i=0;i<SPLASH_N;i++)sseed.push(i+0.5);
+const splash=new THREE.Mesh(instGeo(SPLASH_N,[['seed',sseed,1]]),new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  uniforms:{t:U.wT,str:U.rainS,hmap:U.hmap,amb:U.hz,cam:{value:camera.position}},
+  vertexShader:`attribute float seed;uniform float t,str;uniform vec3 cam;varying vec2 vq;varying float vl,va;
+  ${GLSL_H}
+  ${H1}
+  void main(){
+    float rate=2.+1.5*h1(seed*3.1),ph=t*rate+h1(seed*7.7),cyc=floor(ph),life=fract(ph)/0.32;
+    float r1=h1(seed*12.9+cyc*1.37),r2=h1(seed*4.1+cyc*7.13),r3=h1(seed*9.7+cyc*3.9);
+    float ang=r1*6.2831853,dist=0.6+sqrt(r2)*11.;
+    vec2 xz=cam.xz+vec2(cos(ang),sin(ang))*dist;
+    vec3 b=vec3(xz.x,pH(xz)+0.01,xz.y);
+    vec3 toC=cam-b;vec2 rt=normalize(vec2(-toC.z,toC.x)+1e-4);
+    float sz=0.16+0.12*h1(seed+cyc*5.1);
+    va=step(r3,str)*step(life,1.)*(1.-smoothstep(8.,11.5,dist));
+    vq=position.xy;vl=life;
+    vec3 p=b+vec3(rt.x,0.,rt.y)*position.x*sz+vec3(0.,position.y*sz*0.8,0.);
+    gl_Position=va>0.?projectionMatrix*viewMatrix*vec4(p,1.):vec4(2.,2.,2.,1.);
+  }`,
+  fragmentShader:`uniform vec3 amb;varying vec2 vq;varying float vl,va;
+  void main(){
+    float a=0.;
+    for(int i=0;i<5;i++){float fi=float(i),dir=(fi-2.)*0.4,sp=0.75+0.25*fract(fi*0.618+0.3);
+      vec2 c=vec2(dir*vl*0.45*sp,(vl*1.7-vl*vl*1.7)*sp*0.85);
+      a+=smoothstep(0.065,0.02,length((vq-c)*vec2(1.,0.8)));}
+    a+=smoothstep(0.05,0.,abs(length(vec2(vq.x,(vq.y-0.02)*4.))-vl*0.45))*(1.-vl)*0.6;
+    a*=(1.-vl*vl)*0.6*va;
+    if(a<0.01)discard;
+    gl_FragColor=vec4(amb*1.4+0.1,min(a,1.));}`
+}));
+splash.frustumCulled=false;splash.renderOrder=20;splash.visible=false;scene.add(splash);
+
+// drips from the underside of leaves, falling with gravity; they keep going while things are still wet
+const dsrc=[],dgy=[],dseed=[];
+{const cand=[];
+ for(let y=1;y<H;y++)for(let z=0;z<W;z++)for(let x=0;x<W;x++)
+   if(vox[idx(x,y,z)]===LEAF&&get(x,y-1,z)===AIR&&Math.hypot(x+0.5-camera.position.x,z+0.5-camera.position.z)<28)cand.push([x,y,z]);
+ for(let i=0;i<Math.min(900,cand.length*2);i++){
+   const [x,y,z]=cand[Math.floor(R2()*cand.length)];
+   let g=y-1;while(g>0&&get(x,g,z)===AIR)g--;
+   dsrc.push(x+0.15+0.7*R2(),y,z+0.15+0.7*R2());dgy.push(g+1);dseed.push(i+0.5);
+ }}
+const drips=new THREE.Mesh(instGeo(dseed.length,[['src',dsrc,3],['gy',dgy,1],['seed',dseed,1]]),new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  uniforms:{t:U.wT,wet:U.wet,amb:U.hz,cam:{value:camera.position}},
+  vertexShader:`attribute vec3 src;attribute float gy,seed;uniform float t,wet;uniform vec3 cam;varying float vy,va;
+  ${H1}
+  void main(){
+    float per=0.9+2.6*h1(seed*5.3),ph=t/per+h1(seed*2.9),lt=fract(ph)*per,cyc=floor(ph);
+    float g=22.,T=sqrt(2.*max(src.y-gy,0.01)/g);
+    float y=src.y-0.5*g*lt*lt,len=clamp(g*lt*0.028,0.05,0.4);
+    va=step(h1(seed*7.1+cyc*3.3),wet*0.85)*step(lt,T);
+    vec3 b=vec3(src.x,y,src.z);vec3 toC=cam-b;vec2 rt=normalize(vec2(-toC.z,toC.x)+1e-4);
+    vec3 p=b+vec3(rt.x,0.,rt.y)*position.x*0.028+vec3(0.,position.y*len,0.);
+    vy=position.y;
+    gl_Position=va>0.?projectionMatrix*viewMatrix*vec4(p,1.):vec4(2.,2.,2.,1.);
+  }`,
+  fragmentShader:`uniform vec3 amb;varying float vy,va;
+  void main(){float a=(1.-vy)*0.6*va;if(a<0.01)discard;gl_FragColor=vec4(amb*1.5+0.15,a);}`
+}));
+drips.frustumCulled=false;drips.renderOrder=21;drips.visible=false;scene.add(drips);
+
+// ---------- sound: pink-noise hiss + low body + wind + random drop ticks (WebAudio, starts on first tap) ----------
+let actx=null,sndOn=true;const A={acc:0};
+function initAudio(){
+  if(actx){if(actx.state==='suspended')actx.resume();return}
+  try{actx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){actx=null;return}
+  const sr=actx.sampleRate,len=sr*4,buf=actx.createBuffer(1,len,sr),d=buf.getChannelData(0);
+  let b0=0,b1=0,b2=0;
+  for(let i=0;i<len;i++){const w=Math.random()*2-1;b0=0.99765*b0+w*0.099046;b1=0.963*b1+w*0.2965164;b2=0.57*b2+w*1.0526913;d[i]=(b0+b1+b2+w*0.1848)*0.11}
+  const n=Math.floor(sr*0.2);for(let i=0;i<n;i++){const k=i/n;d[i]=d[i]*k+d[len-n+i]*(1-k)} // smooth the loop seam
+  const mk=(type,f,q)=>{const b=actx.createBiquadFilter();b.type=type;b.frequency.value=f;if(q)b.Q.value=q;return b};
+  const master=actx.createGain();master.gain.value=0.9;master.connect(actx.destination);
+  const src=actx.createBufferSource();src.buffer=buf;src.loop=true;src.loopEnd=(len-n)/sr;
+  const hp=mk('highpass',500),lp=mk('lowpass',7000),rg=actx.createGain();rg.gain.value=0;
+  src.connect(hp);hp.connect(lp);lp.connect(rg);rg.connect(master);
+  const low=mk('lowpass',320),lg=actx.createGain();lg.gain.value=0;src.connect(low);low.connect(lg);lg.connect(master);
+  const s2=actx.createBufferSource();s2.buffer=buf;s2.loop=true;s2.loopEnd=(len-n)/sr;s2.playbackRate.value=0.5;
+  const wf=mk('bandpass',400,0.8),wg=actx.createGain();wg.gain.value=0;s2.connect(wf);wf.connect(wg);wg.connect(master);
+  src.start();s2.start(0,1.3);
+  const tl=Math.floor(sr*0.025),tb=actx.createBuffer(1,tl,sr),td=tb.getChannelData(0);
+  for(let i=0;i<tl;i++)td[i]=(Math.random()*2-1)*Math.pow(1-i/tl,6);
+  Object.assign(A,{master,rg,lg,wf,wg,tb,mk});
+}
+function tickAudio(dt){
+  if(!actx||!A.rg)return;
+  const now=actx.currentTime,on=sndOn?1:0,r=rainLevel,w=U.wS.value;
+  A.rg.gain.setTargetAtTime(on*r*0.5,now,0.3);
+  A.lg.gain.setTargetAtTime(on*r*0.4,now,0.3);
+  A.wg.gain.setTargetAtTime(on*(0.04+w*w*0.45),now,0.3);
+  A.wf.frequency.setTargetAtTime(220+520*w,now,0.6);
+  if(!on)return;
+  A.acc+=dt*(r*40+U.wet.value*3);
+  for(let k=0;A.acc>=1&&k<8;k++){
+    A.acc-=1;
+    const s=actx.createBufferSource();s.buffer=A.tb;s.playbackRate.value=0.6+Math.random()*1.2;
+    const f=A.mk('bandpass',1200+Math.random()*4500,3),g=actx.createGain();g.gain.value=0.04+Math.random()*0.1;
+    s.connect(f);f.connect(g);
+    if(actx.createStereoPanner){const p=actx.createStereoPanner();p.pan.value=Math.random()*1.8-0.9;g.connect(p);p.connect(A.master)}else g.connect(A.master);
+    s.start(now+Math.random()*0.05);
+  }
+  if(A.acc>8)A.acc=0;
+}
+canvas.addEventListener('pointerdown',initAudio);
+const sndBtn=document.getElementById('sndBtn');
+sndBtn.addEventListener('click',()=>{sndOn=!sndOn;sndBtn.textContent=sndOn?'Sound: on':'Sound: off';sndBtn.setAttribute('aria-pressed',sndOn);initAudio()});
+
+// weather state: rainLevel eases toward rainTarget at vanilla speed (0.01/tick = 0.2/s)
+let rainTarget=0,rainLevel=0;
+const tmp=new THREE.Color();
+function desat(src,r,out){const g=(src.r*.3+src.g*.59+src.b*.11)*.6,f=1-r*.75;return out.setRGB(src.r*f+g*(1-f),src.g*f+g*(1-f),src.b*f+g*(1-f))}
+let style='shader',wet=0,windSet=0.3,wind=0.3;
+function applyWeather(dt,t){
+  const r=rainLevel,u=sky.material.uniforms;
+  const mcV=style==='mc'?r:0,shV=style==='shader'?r:0;
+  desat(ZENITH,r,U.zn.value);desat(HORIZON,r,U.hz.value).multiplyScalar(1-r*0.3);
+  scene.fog.color.copy(U.hz.value);u.rn.value=r;
+  scene.fog.near=38-18*shV;scene.fog.far=64-6*shV;
+  sun.intensity=0.72*(1-0.93*r);hemi.intensity=0.62+0.08*r;
+  hemi.color.setRGB(0.84-0.02*r,0.93-0.08*r,1-0.1*r);hemi.groundColor.setRGB(0.42-0.12*r,0.35-0.05*r,0.25+0.03*r);
+  u.cov.value=0.42+0.58*r;
+  rainMat.uniforms.str.value=mcV;rainMat.uniforms.lit.value=1-0.25*r;rain.visible=mcV>0.001;
+  U.rainS.value=shV*0.9;U.rainV.value=shV;
+  for(const l of layers){l.visible=shV>0.001;l.position.copy(camera.position)}
+  splash.visible=shV>0.001;drips.visible=wet>0.01&&style==='shader';
+  tickAudio(dt);
+  wet+=shV>wet?Math.min(0.045*dt,shV-wet):-Math.min(0.015*dt,wet-shV);U.wet.value=wet;
+  const wt=Math.min(1,windSet+0.3*r);wind+=(wt-wind)*Math.min(1,dt*0.8);
+  const gust=0.5+0.5*Math.sin(t*0.7)*Math.sin(t*0.23+1.3);
+  U.wS.value=wind*(0.8+0.4*gust);U.slope.value=wind*0.7*(0.75+0.5*gust);U.wT.value=t;
+  const ang=0.7+0.35*Math.sin(t*0.05);U.wD.value.set(Math.cos(ang),Math.sin(ang));
+}
+const btn=document.getElementById('rainBtn');
+function setRain(on){rainTarget=on?1:0;btn.setAttribute('aria-pressed',on);btn.textContent=on?'Rain: on':'Rain: off'}
+btn.addEventListener('click',()=>{initAudio();setRain(!rainTarget)});
+addEventListener('keydown',e=>{if(e.key==='r'||e.key==='R')setRain(!rainTarget);if(e.key==='s'||e.key==='S')setStyle(style==='mc'?'shader':'mc')});
+const sbtn=document.getElementById('styleBtn');
+function setStyle(v){style=v;sbtn.textContent=v==='mc'?'Style: MC':'Style: shader'}
+sbtn.addEventListener('click',()=>setStyle(style==='mc'?'shader':'mc'));
+const wsl=document.getElementById('wind');
+wsl.addEventListener('input',()=>{windSet=+wsl.value});
+world.setStyle=setStyle;world.U=U;world.updateHmap=updateHmap;
+world.setRain=setRain;
+
+const clock=new THREE.Clock();
+function frame(){
+  const dt=Math.min(clock.getDelta(),0.1),t=clock.elapsedTime;
+  const k=1.6*dt;
+  if(keys.has('ArrowLeft'))yaw+=k;if(keys.has('ArrowRight'))yaw-=k;
+  if(keys.has('ArrowUp'))pitch=Math.min(1.55,pitch+k);if(keys.has('ArrowDown'))pitch=Math.max(-1.55,pitch-k);
+  camera.rotation.set(pitch,yaw,0);
+  sky.position.copy(camera.position);
+  rainLevel+=Math.max(-0.2*dt,Math.min(0.2*dt,rainTarget-rainLevel));
+  applyWeather(dt,t);rainMat.uniforms.t.value=t;
+  for(const fn of world.onTick)fn(dt,t);
+  if(style==='shader'&&rainLevel>0.001){
+    camera.updateMatrixWorld();
+    renderer.setRenderTarget(rt);renderer.render(scene,camera);
+    renderer.setRenderTarget(null);renderer.render(pscene,pcam);
+  }else renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+hint.textContent='Drag or arrow keys to look · scroll to zoom · R rain · S style';
+frame();
+}
+</script>
+</body></html>

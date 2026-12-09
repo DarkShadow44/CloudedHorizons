@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tornado study</title>
+<style>
+:root{--bg:#161d20;--panel:#1f292d;--text:#e5e9e9;--muted:#aebcc0;--accent:#d7a86e;--line:#44545a;--field:#33444a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}
+main{display:grid;grid-template-columns:1fr 360px;height:100vh}#view{position:relative;min-width:0}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+aside{padding:20px;background:var(--panel);overflow:auto}h1{font-size:19px;font-weight:500;margin:0 0 8px}
+p{color:var(--muted);line-height:1.45;margin:0 0 14px}
+details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:500}
+.row{display:grid;grid-template-columns:1fr 78px;gap:4px 10px;align-items:center;margin:9px 0 0}.row label{grid-column:1/3;color:var(--muted);font-size:13px}
+input[type=range]{width:100%;accent-color:var(--accent)}input[type=number]{width:100%;padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid #53656c;border-radius:4px}
+.check{display:flex;gap:8px;align-items:center;margin:10px 0 0;color:var(--muted)}
+button,select{font:inherit;color:inherit;background:var(--field);border:1px solid #53656c;border-radius:5px;padding:7px 11px}button{cursor:pointer}button:hover{background:#465b63}
+select{width:100%}.buttons{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.hint{position:absolute;left:16px;bottom:14px;color:#e0e6e5;text-shadow:0 1px 3px #000;pointer-events:none;font-size:12px}
+#hud{position:absolute;left:16px;top:12px;color:#e0e6e5;text-shadow:0 1px 3px #000;pointer-events:none;font:12px ui-monospace,monospace;white-space:pre}
+#status{font-size:12px;color:#bac9cb;min-height:1.4em}
+@media(max-width:760px){main{grid-template-columns:1fr;height:auto}#view{height:62vh;min-height:300px}}
+</style>
+</head>
+<body><main><section id="view"><canvas id="scene" aria-label="A tornado's ground winds, dust and debris passing a grassy field in the rain. Drag to look around."></canvas><div id="hud"></div><div class="hint">Drag to look · Space pause · R restart pass · V reset view</div></section><aside>
+<h1>Tornado study</h1>
+<p>No funnel yet: the tornado shows only through its ground winds, a churning dust ring, flying debris, rain swirling around it and grass flattened in circles. Visual only, harmless. Rain, haze and the scene are the gust study's port of the game.</p>
+<label for="preset">Presets</label><select id="preset"></select><p id="presetText" style="margin-top:8px"></p>
+<div class="buttons"><button id="restart">Restart pass</button><button id="pause" aria-pressed="false">Pause</button><button id="sound" aria-pressed="false">Sound: off</button><button id="copy">Copy settings</button><button id="reset">Defaults</button></div>
+<div id="status" role="status"></div>
+<div id="controls"></div>
+</aside></main>
+<script>
+'use strict';
+const SCHEMA=[
+ ['Tornado',[
+  ['strength','Strength',0,1.5,.01,1],
+  ['core','Core radius (blocks)',3,60,.5,12],
+  ['maxWind','Peak wind at the core edge (blocks/s)',5,150,1,60],
+  ['inflow','Inflow near the ground',0,1,.01,.35],
+  ['windHeight','Height of the strong winds (blocks)',5,120,1,40],
+ ]],
+ ['Track',[
+  ['closest','Closest pass (blocks)',0,200,1,35],
+  ['trackSpeed','Travel speed (blocks/s)',0,40,.5,9],
+  ['wander','Wander',0,1,.01,.3],
+  ['hold','Hold position',null,null,null,false],
+ ]],
+ ['Debris',[
+  ['debris','Show debris',null,null,null,true],
+  ['debrisCount','Pieces',0,30000,100,6000],
+  ['debrisLift','Highest lift (blocks)',2,150,1,45],
+  ['debrisSpread','Spread (× core)',.4,8,.05,2.5],
+  ['debrisSize','Piece size',.2,4,.05,1],
+  ['debrisOrbit','Orbit speed (× wind)',.05,1.5,.01,.55],
+  ['debrisGravity','Fall-back gravity',.2,3,.05,1],
+ ]],
+ ['Dust ring',[
+  ['dust','Show dust ring',null,null,null,true],
+  ['dustCount','Patches',0,2000,10,600],
+  ['dustOpacity','Opacity',0,.6,.005,.14],
+  ['dustBrightness','Brightness',0,1.5,.01,.55],
+  ['dustHeight','Height (blocks)',1,60,.5,12],
+  ['dustSpread','Spread (× core)',.3,6,.05,2],
+  ['dustSize','Patch size (blocks)',.5,12,.1,4],
+  ['dustStretch','Motion stretch',1,10,.1,3],
+  ['dustOrbit','Orbit speed (× wind)',.05,1.5,.01,.7],
+ ]],
+ ['Ground & grass',[
+  ['grass','Show swaying grass',null,null,null,true],
+  ['grassCount','Grass blades',0,150000,1000,60000],
+  ['grassBend','Bend (× game)',0,3,.05,1],
+  ['darken','Darkening near the tornado',0,1,.01,.35],
+ ]],
+ ['Weather & view',[
+  ['intensity','Rain intensity',0,1,.01,.9],
+  ['wind','Steady wind (config 0..1)',0,1,.01,.6],
+  ['windDir','Steady wind angle (°)',-180,180,1,30],
+  ['light','Sky light',.15,1,.01,.45],
+  ['rain','Show rain drops',null,null,null,true],
+  ['rainScale','Rain drop count scale',0,1,.01,.6],
+  ['fov','Field of view (°)',30,110,1,70],
+ ]],
+];
+const DEF={};for(const [,items] of SCHEMA)for(const [k,,,,,v] of items)DEF[k]=v;
+const P={...DEF};
+const PRESETS=[
+ ['Close pass','The defaults: a mid-size tornado passing 35 blocks away.',{}],
+ ['Direct hit','It runs straight over you.',{closest:0}],
+ ['Distant menace','Big and slow, far across the field; debris and dust visible from afar.',{closest:120,core:22,maxWind:80,trackSpeed:5,debrisCount:12000,dustCount:1200,dustSize:6,debrisLift:80}],
+ ['Rope','A skinny, fast-spinning vortex.',{core:5,maxWind:70,debrisSpread:3.5,dustSpread:2.5,dustSize:2.5,dustCount:400,closest:20}],
+ ['Wedge','Wide and violent: a wall of dust and debris.',{core:40,maxWind:110,debrisCount:20000,dustCount:2000,dustSize:9,dustHeight:30,dustOpacity:.2,debrisLift:90,closest:70,trackSpeed:6}],
+ ['Parked','Holds still 40 blocks away so you can study it.',{hold:true,closest:40}],
+];
+
+// ---------------------------------------------------------------------------------------------------------------
+// UI
+const controls=document.getElementById('controls');
+const inputs={};
+for(const [group,items] of SCHEMA){
+ const det=document.createElement('details');det.open=group==='Tornado'||group==='Track';
+ det.innerHTML=`<summary>${group}</summary>`;
+ for(const [k,label,min,max,step] of items){
+  if(min===null){const l=document.createElement('label');l.className='check';l.innerHTML=`<input type="checkbox" id="${k}"> ${label}`;det.appendChild(l);const c=l.firstChild;c.onchange=()=>{P[k]=c.checked;save()};inputs[k]=[c];continue}
+  const row=document.createElement('div');row.className='row';
+  row.innerHTML=`<label for="${k}">${label}</label><input type="range" id="${k}" min="${min}" max="${max}" step="${step}" aria-label="${label}"><input type="number" min="${min}" max="${max}" step="${step}" aria-label="${label} exact value">`;
+  const [,r,n]=row.children;
+  const set=e=>{const v=e.target.valueAsNumber;if(!Number.isFinite(v))return;P[k]=Math.min(max,Math.max(min,v));(e.target===r?n:r).value=P[k];save()};
+  r.oninput=set;n.oninput=set;inputs[k]=[r,n];det.appendChild(row);
+ }
+ controls.appendChild(det);
+}
+function sync(){for(const [k,els] of Object.entries(inputs)){if(els.length===1)els[0].checked=P[k];else{els[0].value=P[k];els[1].value=P[k]}}}
+function save(){try{localStorage.setItem('tornadoStudy',JSON.stringify(P))}catch(e){}}
+try{const s=JSON.parse(localStorage.getItem('tornadoStudy'));if(s)for(const k in DEF)if(typeof s[k]===typeof DEF[k])P[k]=s[k]}catch(e){}
+const presetSel=document.getElementById('preset');
+PRESETS.forEach(([n],i)=>presetSel.add(new Option(n,i)));presetSel.selectedIndex=-1;
+presetSel.onchange=()=>{const [,t,v]=PRESETS[presetSel.value];Object.assign(P,DEF,v);sync();save();document.getElementById('presetText').textContent=t;restartPass()};
+document.getElementById('reset').onclick=()=>{Object.assign(P,DEF);sync();save();presetSel.selectedIndex=0;document.getElementById('presetText').textContent=PRESETS[0][1]};
+document.getElementById('copy').onclick=async()=>{const changed=Object.fromEntries(Object.entries(P).filter(([k,v])=>v!==DEF[k]));const text=JSON.stringify({changedFromDefaults:changed,all:P},null,1);try{await navigator.clipboard.writeText(text);status('Settings copied to the clipboard.')}catch(e){prompt('Copy the settings:',JSON.stringify(changed))}};
+function status(t){document.getElementById('status').textContent=t}
+sync();
+
+// ---------------------------------------------------------------------------------------------------------------
+// WebGL
+const canvas=document.getElementById('scene');
+const gl=canvas.getContext('webgl2',{antialias:true,premultipliedAlpha:false,alpha:false});
+if(!gl){status('WebGL2 is not available in this browser.');throw Error('no webgl2')}
+
+const SCENE_VS=`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;layout(location=1) in vec3 aNormal;layout(location=2) in vec3 aColour;
+uniform mat4 uProj;uniform mat4 uView;uniform vec3 uCam;
+out vec3 vRel;out vec3 vNormal;out vec3 vColour;out vec3 vWorld;
+void main(){vWorld=aPos;vRel=aPos-uCam;vNormal=aNormal;vColour=aColour;gl_Position=uProj*uView*vec4(vRel,1.0);}`;
+const SCENE_FS=`#version 300 es
+precision highp float;
+in vec3 vRel;in vec3 vNormal;in vec3 vColour;in vec3 vWorld;
+uniform vec3 uFog;uniform float uHaze;uniform float uLight;uniform int uGround;
+out vec4 outColor;
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void main(){
+ vec3 c=vColour;
+ if(uGround==1){vec2 b=floor(vWorld.xz);float n=h(b);c=mix(vec3(.29,.43,.21),vec3(.38,.52,.27),n);if(h(b+17.0)>.93)c=vec3(.42,.3,.2);}
+ float lambert=max(dot(normalize(vNormal),normalize(vec3(.3,.85,.4))),0.0);
+ c*=uLight*(.55+.45*lambert);
+ float d=length(vRel);
+ outColor=vec4(mix(c,uFog,1.0-exp(-(uHaze+.006)*d)),1.0);
+}`;
+
+// The tornado's wind, shared by the rain and the grass. Camera-relative. Tangential wind peaks at the core edge and
+// falls off as about 2 core / r outside; near the ground some of it turns inward. Counterclockwise seen from above
+// (+z is south), like a northern hemisphere tornado. Must match vortexWind() in JS.
+const VORTEX_GLSL=`
+uniform vec4 uVortexA; // centre x, z, core radius, peak wind (blocks/s, already times strength)
+uniform vec4 uVortexB; // inflow, height of the strong winds, ground y, 0
+vec2 vortexWind(vec3 p){
+ vec2 d=p.xz-uVortexA.xy;float r=max(length(d),.01);float x=r/uVortexA.z;
+ float vt=uVortexA.w*2.0*x/(1.0+x*x);
+ float h=max(p.y-uVortexB.z,0.0);float low=1.0-smoothstep(.5*uVortexB.y,uVortexB.y,h);
+ return (vec2(d.y,-d.x)/r-d/r*uVortexB.x*exp(-h/8.0))*vt*low;
+}
+float vortexAmount(vec3 p){vec2 d=p.xz-uVortexA.xy;return uVortexA.w>0.0?exp(-dot(d,d)/(9.0*uVortexA.z*uVortexA.z)):0.0;}`;
+
+// rain.vsh with the gust events replaced by the tornado's wind.
+const RAIN_VS=`#version 300 es
+precision highp float;precision highp int;
+uniform mat4 uProj;uniform mat4 uView;uniform vec2 uViewport;
+uniform float uFall;uniform float uSpeedScale;uniform vec3 uCamWrap;uniform vec2 uFieldWrap;uniform float uNearLayer;
+uniform float uIntensity;uniform float uPopulation;uniform vec3 uSize;uniform vec3 uWind;uniform vec2 uWindDrift;
+uniform float uBox;uniform float uStreak;uniform float uWidth;uniform vec3 uCamVelocity;uniform float uOpacity;
+uniform float uHaze;
+out vec3 vRel;flat out vec2 vScreenTail;flat out vec2 vDirection;out float vAlpha;flat out vec2 vSide;
+flat out float vHalfPixels;flat out float vLengthRatio;flat out vec3 vDrop;
+const float MIN_PIXELS=1.5;
+const vec2 CORNERS[6]=vec2[6](vec2(-1,0),vec2(1,0),vec2(1,1),vec2(-1,0),vec2(1,1),vec2(-1,1));
+uint hash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
+float random(inout uint state){state=hash(state);return float(state>>8)*(1.0/16777216.0);}
+float lattice(ivec2 c,int period){c=ivec2(mod(vec2(c),float(period)));
+ return float(hash(uint(c.x)*0x8da6b343u^uint(c.y)*0xd8163841u^uint(period))>>8)*(1.0/16777216.0);}
+float tiledNoise(vec2 p,int period){vec2 cell=floor(p);vec2 f=p-cell;f=f*f*(3.0-2.0*f);ivec2 c=ivec2(cell);
+ return mix(mix(lattice(c,period),lattice(c+ivec2(1,0),period),f.x),mix(lattice(c+ivec2(0,1),period),lattice(c+ivec2(1,1),period),f.x),f.y);}
+float density(vec2 wrappedXZ){vec2 p=(wrappedXZ-mod(uWindDrift,uBox))/uBox;
+ float n=.65*tiledNoise(p*4.0,4)+.35*tiledNoise(p*8.0+.37,8);float floorDensity=mix(.35,.7,uIntensity);
+ return mix(floorDensity,1.0,smoothstep(.25,.75,n));}
+${VORTEX_GLSL}
+uniform float uGroundRel;
+void hide(){gl_Position=vec4(2,2,2,1);vRel=vec3(0);vScreenTail=vec2(0);vDirection=vec2(0);vAlpha=0.0;vSide=vec2(0);vHalfPixels=0.0;vLengthRatio=0.0;vDrop=vec3(0);}
+void main(){
+ uint particle=uint(gl_InstanceID)|(uint(uNearLayer)<<28u);
+ uint state=particle*0x9e3779b9u+0x632be5abu;
+ vec3 seed=vec3(random(state),random(state),random(state));
+ float size=random(state);size*=sqrt(size);
+ float speed=mix(22.0,34.0,sqrt(size))*mix(.9,1.1,random(state));
+ float width=uWidth*mix(.65,1.9,size);
+ float brightness=mix(.65,1.1,sqrt(size))*mix(.85,1.15,random(state));
+ float exposure=uStreak*mix(.65,1.35,random(state));
+ float threshold=random(state);
+ vec3 drop=vec3(random(state),random(state),random(state)<.5?-1.0:1.0);
+ vec3 velocity=vec3(uWind.x,-speed*uSpeedScale,uWind.z);
+ vec3 travel=vec3(uWindDrift.x,-speed*uFall,uWindDrift.y);
+ vec3 head=mod(seed*uSize-uCamWrap+travel,uSize)-.5*uSize;
+ vec2 wrapped=head.xz+uFieldWrap;
+ float visible=smoothstep(threshold-.1,threshold+.1,density(wrapped)+.6*vortexAmount(head));
+ if(visible<=0.0){hide();return;}
+ velocity.xz+=vortexWind(head);
+ vec3 tail=head-(velocity-uCamVelocity)*exposure;
+ vec4 clipHead=uProj*uView*vec4(head,1.0);vec4 clipTail=uProj*uView*vec4(tail,1.0);
+ if(clipHead.w<.05||clipTail.w<.05){hide();return;}
+ vec2 corner=CORNERS[gl_VertexID];vec4 clip=corner.y>.5?clipHead:clipTail;
+ vec2 screenHead=clipHead.xy/clipHead.w*.5*uViewport;vec2 screenTail=clipTail.xy/clipTail.w*.5*uViewport;
+ vec2 direction=screenHead-screenTail;float streakPixels=max(sqrt(dot(direction,direction)),.01);
+ direction=streakPixels>.01?direction/streakPixels:vec2(0,1);vec2 side=vec2(-direction.y,direction.x);
+ float pixels=width*uProj[1][1]*.5*uViewport.y/max(.5*(clipHead.w+clipTail.w),.05);
+ float distance=length(head);
+ float defocus=uNearLayer*2.5*(1.0-smoothstep(.7,3.0,distance));
+ float drawn=sqrt(max(pixels,MIN_PIXELS)*max(pixels,MIN_PIXELS)+defocus*defocus);
+ float halfWidth=.5*drawn;float end=corner.y>.5?1.0:-1.0;
+ clip.xy+=(side*corner.x+direction*end)*halfWidth*2.0/uViewport*clip.w;
+ float edge=(1.0-smoothstep(.3*uSize.x,.5*uSize.x-1.5,length(head.xz)))*(1.0-smoothstep(.35*uSize.y,.5*uSize.y,abs(head.y)));
+ float fieldBlend=smoothstep(6.0,10.0,distance);
+ float near=mix(fieldBlend,1.0-fieldBlend,uNearLayer)*smoothstep(.5,1.5,distance);
+ edge=mix(edge,1.0,uNearLayer);
+ vRel=corner.y>.5?head:tail;vScreenTail=screenTail;vDirection=direction;vSide=side;vHalfPixels=halfWidth;
+ vLengthRatio=streakPixels/halfWidth;vDrop=drop;
+ float populationFade=clamp(uPopulation-float(gl_InstanceID),0.0,1.0);
+ vAlpha=uOpacity*brightness*visible*edge*near*(pixels/drawn)*populationFade*exp(-uHaze*distance);
+ gl_Position=clip;
+}`;
+const RAIN_FS=`#version 300 es
+precision highp float;
+uniform vec3 uTint;uniform float uLight;uniform float uGroundRel;uniform vec2 uViewport;
+in vec3 vRel;flat in vec2 vScreenTail;flat in vec2 vDirection;in float vAlpha;flat in vec2 vSide;
+flat in float vHalfPixels;flat in float vLengthRatio;flat in vec3 vDrop;
+out vec4 outColor;
+float gaussian(float x){return exp(-x*x);}
+void main(){
+ vec2 pixel=gl_FragCoord.xy-.5*uViewport-vScreenTail;
+ vec2 quad=vec2(dot(pixel,vSide)/vHalfPixels,dot(pixel,vDirection)/(vLengthRatio*vHalfPixels));
+ float t=quad.y;float beyond=max(max(-t,t-1.0),0.0)*vLengthRatio;float along=clamp(t,0.0,1.0);
+ float taper=mix(.75,1.0,smoothstep(0.0,.8,along));float across=quad.x/taper;float d2=across*across+beyond*beyond;
+ if(d2>=1.0||vRel.y<uGroundRel)discard;
+ float body=(1.0-d2)*(.65+.35*exp(-2.2*d2));float shutter=mix(.55,1.0,smoothstep(0.0,.65,along));
+ float highlight=gaussian((along-mix(.45,.85,vDrop.x))/.24);float alpha=vAlpha*body*shutter;
+ if(!(alpha>=.002))discard;
+ vec3 tint=uLight*uTint;vec3 colour=tint;
+ float glint=gaussian((across-.35*vDrop.z)/.28);colour*=.75+.25*vDrop.y;colour+=tint*glint*highlight*mix(.1,.5,vDrop.y);
+ outColor=vec4(colour,min(alpha,.85));
+}`;
+// gust_spray shaders (as in gusts.html), used for the dust ring.
+const SPRAY_VS=`#version 300 es
+precision highp float;
+uniform mat4 uProj;uniform mat4 uView;uniform vec2 uViewport;
+const int MAX_PATCHES=96;uniform vec4 uPatchPosition[MAX_PATCHES];uniform vec4 uPatchDetail[MAX_PATCHES];
+uniform vec2 uPatchSize;uniform float uStretch;uniform float uRadial;uniform float uBlurStrength;uniform float uBlurCap;uniform float uAlongBlur;
+out vec2 vUV;out vec3 vRel;flat out float vOpacity;flat out float vSeed;flat out vec2 vBlur;
+const vec2 CORNERS[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+void main(){
+ vec4 item=uPatchPosition[gl_InstanceID];vec4 detail=uPatchDetail[gl_InstanceID];
+ vec3 centre=(uView*vec4(item.xyz,1.0)).xyz;vec3 velocity=mat3(uView)*vec3(detail.x,0.0,detail.y);
+ vec2 motion=velocity.xy*max(-centre.z,.01)+centre.xy*velocity.z;
+ vec2 along=length(motion)>1e-5?normalize(motion):vec2(1,0);vec2 across=vec2(-along.y,along.x);
+ float sideways=mix(abs(velocity.x),min(1.0,length(motion)/max(-centre.z,.01)),uRadial);
+ float stretch=1.0+(uStretch-1.0)*(.35+.65*sideways);
+ vec2 halfSize=.5*item.w*uPatchSize*vec2(stretch,1.0);
+ vec2 corner=CORNERS[gl_VertexID];vec2 offset=along*corner.x*halfSize.x+across*corner.y*halfSize.y;
+ vec3 viewPoint=centre+vec3(offset,0.0);
+ vUV=corner;vRel=item.xyz+transpose(mat3(uView))*vec3(offset,0.0);
+ vOpacity=detail.z*smoothstep(.4,2.8,-centre.z);vSeed=detail.w;
+ float pixelsPerBlock=.5*uViewport.y*uProj[1][1]/max(-centre.z,.1);
+ float blurWorld=min(.14*uBlurStrength,uBlurCap/max(pixelsPerBlock,.001));
+ vBlur=blurWorld*vec2(mix(1.0,uAlongBlur,sideways),1.0)/halfSize;
+ gl_Position=centre.z<-.18?uProj*vec4(viewPoint,1.0):vec4(2,2,2,1);
+}`;
+const SPRAY_FS=`#version 300 es
+precision highp float;precision highp int;
+uniform vec3 uColour;uniform float uHaze;uniform float uGroundRel;
+uniform int uLobes;uniform float uLobeSize;uniform float uLobeVar;uniform float uDensity;uniform float uEdge;
+in vec2 vUV;in vec3 vRel;flat in float vOpacity;flat in float vSeed;flat in vec2 vBlur;
+out vec4 outColor;
+const uint TEXTURE_SEEDS[20]=uint[20](24128u,2758759166u,2940592524u,3072996714u,1573948952u,1690115862u,112390116u,3255286786u,
+ 2236928752u,1933375534u,54477628u,1959722906u,656968904u,3281731142u,289422228u,274096178u,1891310496u,3929559390u,1050622188u,216546762u);
+float random(inout uint state){state=state*1664525u+1013904223u;return float(state)*(1.0/4294967296.0);}
+void main(){
+ if(vOpacity<=0.0||vRel.y<uGroundRel)discard;
+ uint state=TEXTURE_SEEDS[int(vSeed)];float density=0.0;
+ for(int i=0;i<uLobes;i++){
+  float cx=mix(-.55,.55,random(state));float cy=mix(-.4,.4,random(state));
+  float rx=uLobeSize*mix(1.0-uLobeVar,1.0+uLobeVar,random(state));float ry=uLobeSize*mix(1.0-uLobeVar,1.0+uLobeVar,random(state));
+  float amplitude=mix(.3,.8,random(state));vec2 radius=vec2(rx,ry);vec2 blurred=sqrt(radius*radius+4.0*vBlur*vBlur);
+  vec2 d=(vUV-vec2(cx,cy))/blurred;density+=amplitude*(rx*ry/(blurred.x*blurred.y))*exp(-2.0*dot(d,d));
+ }
+ vec2 edge=1.0-smoothstep(vec2(uEdge),vec2(1.0),abs(vUV));
+ float a=min(.95,density*uDensity)*edge.x*edge.y*vOpacity*exp(-uHaze*length(vRel));
+ outColor=vec4(uColour*a,a);
+}`;
+
+// Debris: leaves, dirt clods, stone chips and planks. Each piece repeats a cycle: lifted off the ground in a rising
+// orbit, flung out on a tangent at the top, falling back. All motion is analytic, so there is no CPU state.
+const DEBRIS_VS=`#version 300 es
+precision highp float;precision highp int;
+uniform mat4 uProj;uniform mat4 uView;uniform float uTime;
+uniform vec4 uVortexA;uniform vec4 uVortexB;
+uniform float uLift;uniform float uSpread;uniform float uSize;uniform float uOrbit;uniform float uGravity;uniform float uPopulation;
+out vec2 vUV;flat out int vKind;flat out vec3 vColour;out float vDist;
+const vec2 CORNERS[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+uint hash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
+float random(inout uint s){s=hash(s);return float(s>>8)*(1.0/16777216.0);}
+void hide(){gl_Position=vec4(2,2,2,1);vUV=vec2(0);vKind=0;vColour=vec3(0);vDist=0.0;}
+void main(){
+ if(float(gl_InstanceID)>=uPopulation||uVortexA.w<=0.0){hide();return;}
+ uint state=uint(gl_InstanceID)*0x9e3779b9u+0x2545f491u;
+ float period=mix(4.0,11.0,random(state));
+ float cycles=uTime/period+random(state);
+ float age=fract(cycles);
+ state=hash(state^hash(uint(int(floor(cycles)))));
+ float t=random(state);int kind=t<.45?0:t<.75?1:t<.9?2:3;
+ float core=uVortexA.z;
+ float r0=core*mix(.35,uSpread,pow(random(state),1.5));
+ float theta0=random(state)*6.2831853;
+ float lift=mix(2.0,uLift,pow(random(state),2.0))*(kind==0?1.0:kind==3?.6:.8);
+ float tr=mix(.55,.8,random(state))*period;
+ float tau=age*period;
+ float x=r0/core;float vt=uVortexA.w*2.0*x/(1.0+x*x)*uOrbit;float omega=vt/r0;
+ float ground=uVortexB.z;
+ vec3 pos;
+ if(tau<tr){
+  float u=tau/tr;float r=r0*(1.0+.35*u);float th=theta0-omega*tau;
+  pos=vec3(uVortexA.x+r*cos(th),ground+lift*pow(u,1.4),uVortexA.y+r*sin(th));
+ }else{
+  float th=theta0-omega*tr;vec2 radial=vec2(cos(th),sin(th));vec2 tang=vec2(radial.y,-radial.x);
+  float te=tau-tr;float drag=kind==0?1.2:.4;float k=(1.0-exp(-drag*te))/drag;
+  vec2 xz=uVortexA.xy+radial*r0*1.35+(tang+.35*radial)*vt*k;
+  float g=(kind==0?3.5:11.0)*uGravity;
+  pos=vec3(xz.x,ground+lift-.5*g*te*te,xz.y);
+ }
+ if(pos.y<ground){hide();return;}
+ vec2 size=kind==0?vec2(mix(.12,.28,random(state))):kind==1?vec2(mix(.1,.32,random(state))):
+  kind==2?vec2(mix(.08,.22,random(state))):vec2(.1,mix(.4,.9,random(state)));
+ size*=uSize*smoothstep(0.0,.04,age)*(1.0-smoothstep(.93,1.0,age));
+ float spin=random(state)*6.2831853+mix(-9.0,9.0,random(state))*tau;
+ float tumble=.25+.75*abs(cos(mix(2.0,8.0,random(state))*tau));
+ vec3 c=(uView*vec4(pos,1.0)).xyz;
+ vec2 corner=CORNERS[gl_VertexID];
+ vec2 o=corner*size*vec2(tumble,1.0);
+ float cs=cos(spin),sn=sin(spin);o=vec2(cs*o.x-sn*o.y,sn*o.x+cs*o.y);
+ vUV=corner;vKind=kind;vDist=length(c);
+ float shade=random(state);
+ vColour=kind==0?mix(vec3(.2,.36,.12),vec3(.42,.5,.2),shade):kind==1?mix(vec3(.24,.17,.11),vec3(.38,.28,.18),shade):
+  kind==2?mix(vec3(.33),vec3(.5),shade):mix(vec3(.45,.33,.18),vec3(.62,.48,.28),shade);
+ gl_Position=c.z<-.1?uProj*vec4(c+vec3(o,0.0),1.0):vec4(2,2,2,1);
+}`;
+const DEBRIS_FS=`#version 300 es
+precision highp float;
+uniform vec3 uFog;uniform float uHaze;uniform float uLight;
+in vec2 vUV;flat in int vKind;flat in vec3 vColour;in float vDist;
+out vec4 outColor;
+void main(){
+ vec2 p=vUV;bool inside;
+ if(vKind==0)inside=abs(p.y)<.55*(1.0-p.x*p.x);
+ else if(vKind==1)inside=length(p)<.75+.2*sin(5.0*atan(p.y,p.x)+1.7);
+ else inside=true;
+ if(!inside)discard;
+ vec3 c=vColour*(.7+.3*(p.y*.5+.5));
+ if(vKind==3)c*=.85+.15*step(.5,fract(p.x*2.0+.25));
+ c*=uLight;
+ outColor=vec4(mix(c,uFog,1.0-exp(-(uHaze+.006)*vDist)),1.0);
+}`;
+
+// Grass blades around the camera, bent by the steady wind plus the tornado.
+const GRASS_VS=`#version 300 es
+precision highp float;precision highp int;
+uniform mat4 uProj;uniform mat4 uView;uniform float uTime;uniform vec2 uSteady;uniform float uBend;uniform float uRadius;
+${VORTEX_GLSL}
+out vec3 vColour;out float vDist;
+uint hash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
+float random(inout uint s){s=hash(s);return float(s>>8)*(1.0/16777216.0);}
+const vec2 CORNERS[6]=vec2[6](vec2(-1,0),vec2(1,0),vec2(.25,1),vec2(-1,0),vec2(.25,1),vec2(-.25,1));
+void main(){
+ uint state=uint(gl_InstanceID)*0x9e3779b9u+0x7f4a7c15u;
+ float a=random(state)*6.2831853;float r=uRadius*sqrt(random(state));
+ vec3 base=vec3(r*cos(a),uVortexB.z,r*sin(a));
+ float yaw=random(state)*3.14159;float h=mix(.35,1.0,random(state));float w=.05;
+ vec2 corner=CORNERS[gl_VertexID];
+ vec3 p=base+vec3(cos(yaw),0.0,sin(yaw))*corner.x*w+vec3(0.0,corner.y*h,0.0);
+ vec2 wind=uSteady+vortexWind(base+vec3(0.0,.5,0.0));float s=length(wind);vec2 dir=s>.01?wind/s:vec2(1,0);
+ float bend=corner.y*corner.y*h*uBend;
+ float lean=min(.022*s,.85);float flutter=min(.004*s,.18)*sin(uTime*9.0+base.x*.7+base.z*.9);
+ vec2 off=dir*(lean+flutter)*bend;
+ p+=vec3(off.x,-.35*length(off),off.y);
+ float tone=random(state);
+ vColour=mix(vec3(.16,.27,.12),mix(vec3(.33,.48,.22),vec3(.42,.52,.26),tone),corner.y);
+ vec4 v=uView*vec4(p,1.0);vDist=length(v.xyz);
+ gl_Position=uProj*v;
+}`;
+const GRASS_FS=`#version 300 es
+precision highp float;
+uniform vec3 uFog;uniform float uHaze;uniform float uLight;
+in vec3 vColour;in float vDist;out vec4 outColor;
+void main(){outColor=vec4(mix(vColour*uLight,uFog,1.0-exp(-(uHaze+.006)*vDist)),1.0);}`;
+
+function compile(vs,fs){const p=gl.createProgram();for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){status('Shader error, see console');throw Error(gl.getShaderInfoLog(s))}gl.attachShader(p,s)}gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const name=gl.getActiveUniform(p,i).name.replace(/\[0\]$/,'');u[name]=gl.getUniformLocation(p,name)}return{p,u}}
+const sceneProg=compile(SCENE_VS,SCENE_FS),rainProg=compile(RAIN_VS,RAIN_FS),sprayProg=compile(SPRAY_VS,SPRAY_FS),
+ debrisProg=compile(DEBRIS_VS,DEBRIS_FS),grassProg=compile(GRASS_VS,GRASS_FS);
+const emptyVao=gl.createVertexArray();
+
+// Scene: a flat grass field with blocky trees, world y = 0 at the ground, eye at 1.62.
+let seedState=24128;function rnd(){seedState=(Math.imul(seedState,1664525)+1013904223)|0;return(seedState>>>0)/4294967296}
+const verts=[];
+function box(x0,y0,z0,x1,y1,z1,c){const f=[[[1,0,0],[[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]]],[[-1,0,0],[[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0]]],[[0,1,0],[[x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0]]],[[0,-1,0],[[x0,y0,z1],[x0,y0,z0],[x1,y0,z0],[x1,y0,z1]]],[[0,0,1],[[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[x0,y0,z1]]],[[0,0,-1],[[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[x1,y0,z0]]]];for(const [n,q] of f)for(const i of [0,1,2,0,2,3])verts.push(...q[i],...n,...c)}
+const G=400;verts.push(-G,0,-G,0,1,0,0,0,0, -G,0,G,0,1,0,0,0,0, G,0,G,0,1,0,0,0,0, -G,0,-G,0,1,0,0,0,0, G,0,G,0,1,0,0,0,0, G,0,-G,0,1,0,0,0,0);
+for(let i=0;i<160;i++){const a=rnd()*Math.PI*2,d=14+rnd()*rnd()*150,x=Math.floor(Math.cos(a)*d),z=Math.floor(Math.sin(a)*d),h=4+Math.floor(rnd()*3);
+ box(x,0,z,x+1,h,z+1,[.36,.27,.17]);const l=[.17+rnd()*.05,.33+rnd()*.06,.15];box(x-2,h-2,z-2,x+3,h+1,z+3,l);box(x-1,h+1,z-1,x+2,h+2,z+2,l)}
+for(let i=0;i<500;i++){const x=Math.floor((rnd()-.5)*90),z=Math.floor((rnd()-.5)*90);if(x*x+z*z<9)continue;const c=[.3,.48+rnd()*.1,.2];box(x+.3,0,z+.3,x+.7,.4+rnd()*.5,z+.7,c)}
+const sceneVao=gl.createVertexArray();gl.bindVertexArray(sceneVao);const vbo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);
+for(let i=0;i<3;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,36,i*12)}
+const sceneCount=verts.length/9;gl.bindVertexArray(null);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Camera
+const EYE=1.62,CAM=[0,EYE,0];
+let yaw=0,pitch=.05,w=1,h=1;
+function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);w=Math.max(1,Math.round(r.width*d));h=Math.max(1,Math.round(r.height*d));canvas.width=w;canvas.height=h}
+new ResizeObserver(resize).observe(canvas);resize();
+function mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s}return o}
+function perspective(fovy,aspect,n,f){const t=1/Math.tan(fovy/2);return new Float32Array([t/aspect,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0])}
+function viewMatrix(){const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ const ry=new Float32Array([cy,0,-sy,0,0,1,0,0,sy,0,cy,0,0,0,0,1]),rx=new Float32Array([1,0,0,0,0,cp,sp,0,0,-sp,cp,0,0,0,0,1]);return mul(rx,ry)}
+let drag=null;
+canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,yaw,pitch};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing'};
+canvas.onpointermove=e=>{if(!drag)return;yaw=drag.yaw+(e.clientX-drag.x)*.004;pitch=Math.max(-1.3,Math.min(1.3,drag.pitch+(e.clientY-drag.y)*.004))};
+canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='grab'};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Tornado track and wind (camera at x = z = 0, looking towards -z)
+const tornado={x:0,z:-80,travel:120};
+function restartPass(){tornado.travel=60;dust=[]}
+function updateTornado(dt){
+ if(P.hold){tornado.x=P.wander*6*Math.sin(time/5);tornado.z=-Math.max(P.closest,3);return}
+ tornado.travel+=P.trackSpeed*dt;if(tornado.travel>400)tornado.travel=0;
+ tornado.z=-200+tornado.travel;
+ tornado.x=P.closest+P.wander*(14*Math.sin(tornado.travel/27)+6*Math.sin(tornado.travel/9.3));
+}
+function vortexWind(x,y,z){const dx=x-tornado.x,dz=z-tornado.z,r=Math.max(Math.hypot(dx,dz),.01),q=r/P.core;
+ const vt=P.maxWind*P.strength*2*q/(1+q*q),h=Math.max(y,0),low=1-smoothstep(.5*P.windHeight,P.windHeight,h),inflow=P.inflow*Math.exp(-h/8);
+ return[(dz/r-dx/r*inflow)*vt*low,(-dx/r-dz/r*inflow)*vt*low]}
+function smoothstep(a,b,x){const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
+const wind={dirX:0,dirZ:1,speed:0,driftX:0,driftZ:0,fall:0};
+function updateWind(dt){
+ const yawW=(P.windDir+180)*Math.PI/180;wind.dirX=Math.sin(yawW);wind.dirZ=-Math.cos(yawW);wind.speed=15*P.wind;
+ const speedScale=.45+.75*P.intensity;
+ wind.fall=(wind.fall+dt*speedScale)%3600;wind.driftX=(wind.driftX+dt*wind.dirX*wind.speed)%15360;wind.driftZ=(wind.driftZ+dt*wind.dirZ*wind.speed)%15360;
+}
+
+// Dust ring: soft patches (the gust spray shader) orbiting low around the core, drawn inward, rising a little.
+let dust=[];
+function between(a,b){return a+Math.random()*(b-a)}
+function spawnDust(){const r=P.core*between(.3,P.dustSpread),th=between(0,Math.PI*2),life=between(2,6);
+ return{r,th,y:between(0,P.dustHeight*.6),vy:between(.2,1.5),age:0,life,scale:between(.6,1.4),seed:Math.floor(Math.random()*20)}}
+function updateDust(dt){
+ const want=P.dust?P.dustCount:0;while(dust.length<want)dust.push(spawnDust());if(dust.length>want)dust.length=want;
+ for(let i=0;i<dust.length;i++){const d=dust[i];d.age+=dt;
+  const q=d.r/P.core,vt=P.maxWind*P.strength*2*q/(1+q*q);
+  d.th-=vt*P.dustOrbit/d.r*dt;d.r=Math.max(P.core*.25,d.r-P.inflow*vt*.08*dt+between(-1,1)*dt);d.y=Math.min(P.dustHeight,d.y+d.vy*dt);
+  if(d.age>d.life)dust[i]=spawnDust()}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Drawing
+const DROPS=262144,NEAR_DROPS=8192,NEAR_SIZE=24,RAIN_XZ=80,RAIN_Y=64;
+const NEAR_DENSITY_SCALE=(DROPS/(RAIN_XZ*RAIN_XZ*RAIN_Y))/(NEAR_DROPS/(NEAR_SIZE**3));
+const POS=new Float32Array(96*4),DET=new Float32Array(96*4);
+function setVortex(u){gl.uniform4f(u.uVortexA,tornado.x-CAM[0],tornado.z-CAM[2],P.core,P.maxWind*P.strength);gl.uniform4f(u.uVortexB,P.inflow,P.windHeight,-EYE,0)}
+let time=0;
+function draw(){
+ gl.viewport(0,0,w,h);
+ const dist=Math.hypot(tornado.x,tornado.z),near=P.darken*P.strength*Math.exp(-((dist/(6*P.core))**2));
+ const light=P.light*(1-near),haze=.05*P.intensity*Math.sqrt(P.intensity);
+ const k=.35+.65*light,fog=[.5*k,.53*k,.6*k];
+ gl.clearColor(...fog,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const proj=perspective(P.fov*Math.PI/180,w/h,.05,700),view=viewMatrix();
+ gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
+ gl.useProgram(sceneProg.p);let u=sceneProg.u;gl.uniformMatrix4fv(u.uProj,false,proj);gl.uniformMatrix4fv(u.uView,false,view);gl.uniform3fv(u.uCam,CAM);
+ gl.uniform3fv(u.uFog,fog);gl.uniform1f(u.uHaze,haze);gl.uniform1f(u.uLight,k);
+ gl.bindVertexArray(sceneVao);gl.uniform1i(u.uGround,1);gl.drawArrays(gl.TRIANGLES,0,6);gl.uniform1i(u.uGround,0);gl.drawArrays(gl.TRIANGLES,6,sceneCount-6);
+ gl.bindVertexArray(emptyVao);
+ if(P.grass&&P.grassCount>0){u=grassProg.u;gl.useProgram(grassProg.p);gl.uniformMatrix4fv(u.uProj,false,proj);gl.uniformMatrix4fv(u.uView,false,view);
+  gl.uniform1f(u.uTime,time);gl.uniform2f(u.uSteady,wind.dirX*wind.speed,wind.dirZ*wind.speed);gl.uniform1f(u.uBend,P.grassBend);gl.uniform1f(u.uRadius,70);
+  setVortex(u);gl.uniform3fv(u.uFog,fog);gl.uniform1f(u.uHaze,haze);gl.uniform1f(u.uLight,k);gl.drawArraysInstanced(gl.TRIANGLES,0,6,P.grassCount)}
+ if(P.debris&&P.debrisCount>0){u=debrisProg.u;gl.useProgram(debrisProg.p);gl.uniformMatrix4fv(u.uProj,false,proj);gl.uniformMatrix4fv(u.uView,false,view);
+  gl.uniform1f(u.uTime,time);setVortex(u);gl.uniform1f(u.uLift,P.debrisLift);gl.uniform1f(u.uSpread,P.debrisSpread);gl.uniform1f(u.uSize,P.debrisSize);
+  gl.uniform1f(u.uOrbit,P.debrisOrbit);gl.uniform1f(u.uGravity,P.debrisGravity);gl.uniform1f(u.uPopulation,P.debrisCount);
+  gl.uniform3fv(u.uFog,fog);gl.uniform1f(u.uHaze,haze);gl.uniform1f(u.uLight,k);gl.drawArraysInstanced(gl.TRIANGLES,0,6,P.debrisCount)}
+ gl.depthMask(false);gl.enable(gl.BLEND);
+ if(P.dust&&dust.length){
+  gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  u=sprayProg.u;gl.useProgram(sprayProg.p);gl.uniformMatrix4fv(u.uProj,false,proj);gl.uniformMatrix4fv(u.uView,false,view);gl.uniform2f(u.uViewport,w,h);
+  gl.uniform2f(u.uPatchSize,1,.75);gl.uniform1f(u.uStretch,P.dustStretch);gl.uniform1f(u.uRadial,1);gl.uniform1f(u.uBlurStrength,1);gl.uniform1f(u.uBlurCap,40*(h/1080));gl.uniform1f(u.uAlongBlur,2);
+  const b=P.dustBrightness*k;gl.uniform3f(u.uColour,b*.62,b*.56,b*.48);gl.uniform1f(u.uHaze,haze);gl.uniform1f(u.uGroundRel,-EYE);
+  gl.uniform1i(u.uLobes,6);gl.uniform1f(u.uLobeSize,.3);gl.uniform1f(u.uLobeVar,.5);gl.uniform1f(u.uDensity,1);gl.uniform1f(u.uEdge,.6);
+  let n=0;const flush=()=>{if(!n)return;gl.uniform4fv(u.uPatchPosition,POS,0,n*4);gl.uniform4fv(u.uPatchDetail,DET,0,n*4);gl.drawArraysInstanced(gl.TRIANGLES,0,6,n);n=0};
+  for(const d of dust){const f=smoothstep(0,.15,d.age/d.life)*(1-smoothstep(.7,1,d.age/d.life));
+   const x=tornado.x+d.r*Math.cos(d.th),z=tornado.z+d.r*Math.sin(d.th);
+   POS.set([x-CAM[0],d.y-CAM[1],z-CAM[2],P.dustSize*d.scale],n*4);DET.set([Math.sin(d.th),-Math.cos(d.th),P.dustOpacity*f*Math.min(1,P.strength),d.seed],n*4);if(++n===96)flush()}
+  flush();
+ }
+ if(P.rain&&P.intensity>0){
+  gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  u=rainProg.u;const i=P.intensity,population=i*(.5+.5*i)*P.rainScale,dropOpacity=.7+.3*i;
+  gl.useProgram(rainProg.p);gl.uniformMatrix4fv(u.uProj,false,proj);gl.uniformMatrix4fv(u.uView,false,view);gl.uniform2f(u.uViewport,w,h);
+  gl.uniform1f(u.uFall,wind.fall);gl.uniform1f(u.uSpeedScale,.45+.75*i);gl.uniform2f(u.uFieldWrap,0,0);gl.uniform1f(u.uIntensity,i);
+  gl.uniform3f(u.uWind,wind.dirX*wind.speed,0,wind.dirZ*wind.speed);gl.uniform2f(u.uWindDrift,wind.driftX,wind.driftZ);gl.uniform1f(u.uBox,RAIN_XZ);
+  gl.uniform1f(u.uStreak,.035+.04*i);gl.uniform1f(u.uWidth,.016+.02*i);gl.uniform3f(u.uCamVelocity,0,0,0);gl.uniform1f(u.uHaze,haze);
+  setVortex(u);gl.uniform3f(u.uTint,127/255,167/255,241/255);gl.uniform1f(u.uLight,light);gl.uniform1f(u.uGroundRel,-EYE);
+  gl.uniform1f(u.uNearLayer,0);gl.uniform1f(u.uOpacity,dropOpacity);gl.uniform1f(u.uPopulation,DROPS*population);
+  gl.uniform3f(u.uSize,RAIN_XZ,RAIN_Y,RAIN_XZ);gl.uniform3f(u.uCamWrap,0,EYE%RAIN_Y,0);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,6,Math.ceil(DROPS*population));
+  gl.uniform1f(u.uNearLayer,1);gl.uniform1f(u.uOpacity,dropOpacity*NEAR_DENSITY_SCALE);gl.uniform1f(u.uPopulation,NEAR_DROPS*population);
+  gl.uniform3f(u.uSize,NEAR_SIZE,NEAR_SIZE,NEAR_SIZE);gl.uniform3f(u.uCamWrap,0,EYE%NEAR_SIZE,0);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,6,Math.ceil(NEAR_DROPS*population));
+ }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Sound: a low roar and a whooshing band that swell with closeness, over a rain hiss. Starts on the button (browsers
+// only allow audio after a click).
+let audio=null;
+function startAudio(){
+ const ac=new (window.AudioContext||window.webkitAudioContext)();
+ const buffer=ac.createBuffer(1,ac.sampleRate*4,ac.sampleRate),data=buffer.getChannelData(0);let last=0;
+ for(let i=0;i<data.length;i++){const white=Math.random()*2-1;last=(last+.02*white)/1.02;data[i]=last*3.5}
+ const white=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate),wd=white.getChannelData(0);for(let i=0;i<wd.length;i++)wd[i]=Math.random()*2-1;
+ function chain(buf,type,freq,q){const s=ac.createBufferSource();s.buffer=buf;s.loop=true;const f=ac.createBiquadFilter();f.type=type;f.frequency.value=freq;f.Q.value=q;const g=ac.createGain();g.gain.value=0;s.connect(f).connect(g).connect(ac.destination);s.start();return{f,g}}
+ audio={ac,roar:chain(buffer,'lowpass',140,.7),whoosh:chain(white,'bandpass',500,.8),hiss:chain(white,'highpass',2500,.5),phase:0};
+}
+function updateAudio(dt){
+ if(!audio)return;const t=audio.ac.currentTime,dist=Math.hypot(tornado.x,tornado.z);
+ const close=Math.min(1,P.strength)*Math.max(0,1-dist/(18*P.core+150))**2;
+ audio.phase+=dt*(.7+Math.random()*.6);const surge=.65+.35*Math.sin(audio.phase*1.7)*Math.sin(audio.phase*.63+1);
+ audio.roar.g.gain.setTargetAtTime(1.6*close*surge,t,.2);audio.roar.f.frequency.setTargetAtTime(90+120*close,t,.3);
+ audio.whoosh.g.gain.setTargetAtTime(.35*close*close*surge,t,.15);audio.whoosh.f.frequency.setTargetAtTime(300+500*surge*close,t,.2);
+ audio.hiss.g.gain.setTargetAtTime(.05*P.intensity,t,.3);
+}
+document.getElementById('sound').onclick=e=>{if(!audio)startAudio();const on=audio.ac.state!=='running';if(on)audio.ac.resume();else audio.ac.suspend();
+ e.target.textContent=on?'Sound: on':'Sound: off';e.target.setAttribute('aria-pressed',String(on))};
+
+// ---------------------------------------------------------------------------------------------------------------
+let paused=false,last=0,fps=60;
+function frame(now){
+ const dt=Math.min(.1,(now-last)/1000||0);last=now;if(dt>0)fps+=(1/dt-fps)*.05;
+ if(!paused){time+=dt;updateTornado(dt);updateWind(dt);updateDust(dt)}
+ draw();updateAudio(paused?0:dt);
+ const [vx,vz]=vortexWind(0,1,0),dist=Math.hypot(tornado.x,tornado.z);
+ document.getElementById('hud').textContent=`${fps.toFixed(0)} fps · tornado ${dist.toFixed(0)} blocks away\ntornado wind at you ${Math.hypot(vx,vz).toFixed(1)} b/s · steady ${wind.speed.toFixed(1)} b/s`;
+ requestAnimationFrame(frame);
+}
+function togglePause(){paused=!paused;const b=document.getElementById('pause');b.textContent=paused?'Resume':'Pause';b.setAttribute('aria-pressed',String(paused))}
+document.getElementById('restart').onclick=()=>{restartPass();status('Tornado pass restarted.')};
+document.getElementById('pause').onclick=togglePause;
+window.addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName))return;
+ if(e.code==='Space'){e.preventDefault();togglePause()}if(e.code==='KeyR')restartPass();if(e.code==='KeyV'){yaw=0;pitch=.05}});
+requestAnimationFrame(frame);
+</script></body></html>

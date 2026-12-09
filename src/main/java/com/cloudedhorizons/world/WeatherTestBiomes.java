@@ -8,39 +8,37 @@ import net.minecraft.world.biome.BiomeGenBase;
 import net.minecraft.world.biome.WorldChunkManager;
 
 /**
- * Fixed biome layout of {@link WeatherTestWorldType}: a 3 x 3 grid of 256-block cells centred on X/Z 0 (borders at
- * -128 and 128), inside the rain cloud's 1000 x 1000 footprint. The outer cells extend beyond the grid.
+ * Fixed biome layout of {@link WeatherTestWorldType}: a 4 x 2 grid of 256-block cells whose borders run through X/Z 0,
+ * so four biomes meet at the origin, one per weather type. The grid spans x -512..512 and z -256..256 (about the rain
+ * cloud's 1000 x 1000 footprint); the outer cells extend beyond it.
  *
  * <pre>
- *            x &lt; -128      -128..128              &gt;= 128
- * z &lt; -128   Cold Taiga    Ice Plains             Extreme Hills
- * -128..128  Forest        Plains (spawn)         Taiga
- * z &gt;= 128   Swamp         Savanna                Desert
+ *           x &lt; -256     -256..0       0..256        &gt;= 256
+ * z &lt; 0     Cold Taiga   Ice Plains    Desert        Extreme Hills
+ * z &gt;= 0    Forest       Plains        Savanna       Swamp
  * </pre>
  *
- * A river runs north-south at |x| &lt; 8 through the upper two rows, frozen in the snow row. Each border pairs
- * different weather: rain/snow, rain/dry, tinted rain/dry, and snow by altitude on the extreme hills.
+ * At the origin snow (Ice Plains), sand (Desert), rain (Plains) and none (Savanna) meet. A river runs north-south
+ * through the middle of the Plains/Ice Plains column at x -136..-120, frozen in the snow row. Other borders: rain/snow
+ * in forest, sand/snow-by-altitude on the extreme hills (snow above about y94), tinted rain/dry at the swamp.
  */
 public class WeatherTestBiomes extends WorldChunkManager {
 
-    private static final int CELL_EDGE = 128;
+    private static final int CELL_SIZE = 256;
+    private static final int RIVER_X = -128;
     private static final int RIVER_HALF_WIDTH = 8;
 
     private static final BiomeGenBase[][] CELLS = {
-        { BiomeGenBase.coldTaiga, BiomeGenBase.icePlains, BiomeGenBase.extremeHills },
-        { BiomeGenBase.forest, BiomeGenBase.plains, BiomeGenBase.taiga },
-        { BiomeGenBase.swampland, BiomeGenBase.savanna, BiomeGenBase.desert } };
+        { BiomeGenBase.coldTaiga, BiomeGenBase.icePlains, BiomeGenBase.desert, BiomeGenBase.extremeHills },
+        { BiomeGenBase.forest, BiomeGenBase.plains, BiomeGenBase.savanna, BiomeGenBase.swampland } };
 
     public static BiomeGenBase biomeAt(int x, int z) {
-        int row = cell(z);
-        if (row < 2 && x >= -RIVER_HALF_WIDTH && x < RIVER_HALF_WIDTH) {
+        int row = z < 0 ? 0 : 1;
+        if (x >= RIVER_X - RIVER_HALF_WIDTH && x < RIVER_X + RIVER_HALF_WIDTH) {
             return row == 0 ? BiomeGenBase.frozenRiver : BiomeGenBase.river;
         }
-        return CELLS[row][cell(x)];
-    }
-
-    private static int cell(int coordinate) {
-        return coordinate < -CELL_EDGE ? 0 : coordinate < CELL_EDGE ? 1 : 2;
+        int column = Math.max(0, Math.min(3, Math.floorDiv(x, CELL_SIZE) + 2));
+        return CELLS[row][column];
     }
 
     /** The biome of a generation cell (4 x 4 blocks), sampled at its centre. */
@@ -100,7 +98,7 @@ public class WeatherTestBiomes extends WorldChunkManager {
 
     /**
      * Unlike vanilla's random pick, returns the allowed generation cell nearest to the centre, so the world spawn
-     * lands next to the river in the plains instead of anywhere in the forest or taiga.
+     * lands in the plains next to the origin instead of anywhere in the forest.
      */
     @Override
     public ChunkPosition findBiomePosition(int x, int z, int radius, List<BiomeGenBase> allowed, Random random) {
