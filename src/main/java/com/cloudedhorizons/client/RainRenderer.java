@@ -85,6 +85,11 @@ public final class RainRenderer extends IRenderHandler {
     private static final float SNOW_SIZE_XZ = 48.0F;
     private static final float SNOW_SIZE_Y = 32.0F;
     private static final float SNOW_OPACITY = 0.8F;
+    /**
+     * Snow is carried by the wind times SNOW_WIND (user: 30 % weaker than the air) times {@link #blizzard}. Accumulated
+     * in {@link #snowDriftX}/{@link #snowDriftZ} so intensity changes do not make the flakes jump.
+     */
+    private static final float SNOW_WIND = 0.7F;
     /** Ground crown plus five airborne beads, six vertices each. */
     private static final int SPLASH_VERTICES = 36;
     /** Must divide {@link #RAIN_SIZE_XZ}: both wrap against the same camera offset. */
@@ -200,6 +205,9 @@ public final class RainRenderer extends IRenderHandler {
     /** Horizontal distance the wind has carried the rain, in blocks, wrapped at {@link #DRIFT_PERIOD}. */
     private static double driftX;
     private static double driftZ;
+    /** Horizontal distance the wind has carried the snow, in blocks, wrapped at {@link #DRIFT_PERIOD}. */
+    private static double snowDriftX;
+    private static double snowDriftZ;
     private static double lastMotionTime = Double.NaN;
 
     /** Uploaded as bytes: Angelica's redirected glTexSubImage2D has no FloatBuffer overload. */
@@ -335,6 +343,14 @@ public final class RainRenderer extends IRenderHandler {
                 world.playSound(soundX, soundY, soundZ, "ambient.weather.rain", 0.2F, 1.0F, false);
             }
         }
+    }
+
+    /**
+     * Blizzard: the snow's wind drift and eddies at half strength, doubled back to full by the intensity
+     * (0.5 + 0.5 x intensity).
+     */
+    private static float blizzard(float intensity) {
+        return 0.5F + 0.5F * intensity;
     }
 
     @SubscribeEvent
@@ -536,7 +552,13 @@ public final class RainRenderer extends IRenderHandler {
         // Heavier rain has bigger drops, which fall faster and splash bigger.
         float speedScale = 0.45F + 0.75F * intensity;
         float splashScale = 0.8F * (0.6F + 0.7F * intensity);
-        advanceMotion(world, partialTicks, speedScale, Wind.dirX * Wind.speed, Wind.dirZ * Wind.speed);
+        advanceMotion(
+                world,
+                partialTicks,
+                speedScale,
+                Wind.dirX * Wind.speed,
+                Wind.dirZ * Wind.speed,
+                SNOW_WIND * blizzard(intensity));
         float fall = (float) fallPhase;
         // Rain is lit by the sky: darker at night and in bad weather.
         // Undarkened like the rain colour: getSunBrightnessBody skips MixinWorld's storm darkening.
@@ -826,6 +848,11 @@ public final class RainRenderer extends IRenderHandler {
                     (float) wrap(camY, SNOW_SIZE_Y),
                     (float) wrap(camZ, SNOW_SIZE_XZ));
             GL20.glUniform1f(GL20.glGetUniformLocation(snowProgram, "uPopulation"), FLAKES * population);
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(snowProgram, "uSnowDrift"), (float) snowDriftX, (float) snowDriftZ);
+            GL20.glUniform1f(
+                    GL20.glGetUniformLocation(snowProgram, "uEddyStrength"),
+                    (float) Config.windSpeed * blizzard(intensity));
             GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(FLAKES * population));
         } finally {
             GL30.glBindVertexArray(previousVao);
@@ -876,13 +903,16 @@ public final class RainRenderer extends IRenderHandler {
      * intensity or the wind changes the speeds without making every drop jump. Stops while the game is paused;
      * wrapped for float precision.
      */
-    private static void advanceMotion(World world, float partialTicks, float speedScale, float windX, float windZ) {
+    private static void advanceMotion(
+            World world, float partialTicks, float speedScale, float windX, float windZ, float snowWind) {
         double now = world.getTotalWorldTime() + partialTicks;
         double seconds = (now - lastMotionTime) / 20.0D;
         if (seconds > 0.0D && seconds <= 5.0D) {
             fallPhase = (fallPhase + seconds * speedScale) % 3600.0D;
             driftX = wrap(driftX + seconds * windX, DRIFT_PERIOD);
             driftZ = wrap(driftZ + seconds * windZ, DRIFT_PERIOD);
+            snowDriftX = wrap(snowDriftX + seconds * windX * snowWind, DRIFT_PERIOD);
+            snowDriftZ = wrap(snowDriftZ + seconds * windZ * snowWind, DRIFT_PERIOD);
         }
         lastMotionTime = now;
     }

@@ -523,4 +523,20 @@ new external fact, user requirement, algorithm, visual reference, or substantial
 - **User requirement — 2026-12-09:** Snow strength at 1.0 suits 0.5; bring back the (vanilla) snowflakes. GLSL 4.0 may
   be used. **Agent design:** vanilla snow.png's 3 x 3 flake shapes drawn procedurally on the flake particles.
 - **User requirement — 2026-12-09:** Double the snowflakes (vanilla fancy snow is ~9x denser near the player).
+- **User requirement — 2026-12-09:** Gusts also with snow. **Agent design:** spawn in RAIN or SNOW camera columns;
+  flakes denser and carried downwind inside a gust; sound stays rain only.
+- **User feedback — 2026-12-09:** Gusts with snow don't feel right; reverted. Wants another way to make the snowfall
+  feel wilder.
+- **User requirement — 2026-12-09:** Wilder snowfall: swirling eddies, sideways blizzard and restless flakes (agent
+  options 1-3, user picked all three; motion-blur streaks not wanted).
+- **User feedback — 2026-12-09:** Wilder snow was too crazy; toned down (eddies ~1/3, flutter and wind gain halved
+  or less).
+- **User requirement — 2026-12-09:** See each snow wildness effect on its own (dev command `/clouds snowwild`).
+- **User requirement — 2026-12-09:** Eddies twice as strong.
+- **User requirement — 2026-12-09:** Current eddy strength is the one at maximum wind, scaled by the wind (not the
+  rain intensity); eddies only as the default; the flakes' normal wind effect 30 % weaker.
+- **User requirement — 2026-12-09:** Back to the blizzard idea: flake (wind) speed and eddies scale with the wind at
+  half strength, and the intensity doubles them back to their normal value.
+- **User requirement — 2026-12-09:** Drop all the snow preview switches (keep the default: eddies on, no restless
+  flutter).
 

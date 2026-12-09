@@ -15,6 +15,9 @@ uniform float uIntensity;
 uniform float uPopulation; // fractional submitted population, for a continuous density control
 uniform vec3 uSize;
 uniform vec2 uWindDrift;    // distance the wind has carried the precipitation, wrapped at a multiple of every tile
+uniform vec2 uSnowDrift;    // the same for the flakes, faster in heavy snow (RainRenderer.blizzard)
+uniform float uCamY;
+uniform float uEddyStrength; // wind 0..1 x (0.5 + 0.5 intensity), see RainRenderer.blizzard
 uniform float uBox;      // density tile; the density repeats over it, like the wrap offset
 uniform float uOpacity;
 uniform vec3 uCloudMin;  // relative to the camera
@@ -75,6 +78,34 @@ float density(vec2 wrappedXZ) {
     return mix(floorDensity, 1.0, smoothstep(0.25, 0.75, n));
 }
 
+const float TAU = 6.2831853;
+
+// Eddy displacement in blocks (sideways swirl, up and down) at full wind and intensity, scaled by uEddyStrength.
+const float EDDY_SWIRL = 3.0;
+const float EDDY_RISE = 1.6;
+
+// Eddies: four travelling waves; x/y = cycles per uBox along x/z (periodic, so a jump of uFieldWrap changes nothing),
+// z = angular speed in rad/s. EDDY_Y tilts them in height (rad per block).
+const vec3 EDDY_WAVES[4] = vec3[4](vec3(3.0, 1.0, 0.6), vec3(1.0, -4.0, 0.45), vec3(-5.0, 2.0, 0.8),
+        vec3(2.0, 6.0, 0.35));
+const float EDDY_Y[4] = float[4](0.25, -0.3, 0.2, -0.15);
+
+/**
+ * Eddy displacement at a wrapped XZ and world Y, about -2..2 per axis: XZ is the curl of the waves (swirls without
+ * bunching the flakes), Y a sway that lets some flakes hang or rise.
+ */
+vec3 eddy(vec2 xz, float y) {
+    vec2 swirl = vec2(0.0);
+    float rise = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec2 k = EDDY_WAVES[i].xy * (TAU / uBox);
+        float phase = dot(k, xz) + EDDY_Y[i] * y + EDDY_WAVES[i].z * uTime + 1.7 * float(i);
+        swirl += vec2(k.y, -k.x) / length(k) * cos(phase);
+        rise += sin(phase + 1.3 + float(i));
+    }
+    return 0.5 * vec3(swirl.x, rise, swirl.y);
+}
+
 /** Snow share of the column: G of RainRenderer's precipitation map (R rain, G snow, B sand), blended at borders. */
 float snowWeight(vec2 relXZ) {
     vec2 size = vec2(textureSize(uPrecipitation, 0));
@@ -106,11 +137,17 @@ void main() {
     float flutterPhase = 6.2831853 * random(state);
     float flutterRadius = mix(0.15, 0.4, random(state));
 
-    vec3 travel = vec3(uWindDrift.x, -speed * uTime, uWindDrift.y);
+
+    vec3 travel = vec3(uSnowDrift.x, -speed * uTime, uSnowDrift.y);
     vec3 centre = mod(seed * uSize - uCamWrap + travel, uSize) - 0.5 * uSize;
+    vec2 wrapped = centre.xz + uFieldWrap;
+
     float angle = uTime * flutterSpeed + flutterPhase;
     centre.xz += flutterRadius * vec2(cos(angle), sin(angle));
-    vec2 wrapped = centre.xz + uFieldWrap;
+
+    // Eddies are fixed to the air: sampled where the flake is, carried with the wind like the density patches.
+    centre += uEddyStrength * vec3(EDDY_SWIRL, EDDY_RISE, EDDY_SWIRL)
+            * eddy(wrapped - mod(uWindDrift, uBox), uCamY + centre.y);
 
     // Snow only falls in snow columns; at borders the flakes thin out over the blend.
     if (float(hash(particle ^ 0x5bd1e995u) >> 8) * (1.0 / 16777216.0) >= snowWeight(centre.xz)) {

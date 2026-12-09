@@ -351,7 +351,27 @@ Rendering code and mixins must be compatible with that environment.
   blended to a soft dot carrying the shape's lit share; min 1.5 px (alpha scaled by the coverage); the rain's
   density patches; hidden where a per-instance hash >= the snow weight (G of the precipitation map, so rain and snow
   overlap over the border blend); cloud bounds and height-map clipping like rain.fsh. Colour min(1.6 x fog + 0.1, 1)
-  x mix(0.85, 1, light), opacity 0.8. No sound, no gusts (gusts need a RAIN camera column), no distant snow layers,
+  x mix(0.85, 1, light), opacity 0.8. Gusts with snow were tried (spawn in SNOW columns, flakes
+  denser and carried 0.5 s of gust wind) and reverted the same day (user: gusts don't feel right).
+  Wilder snow instead (2026-12-09, user picked eddies, blizzard and restless flakes; not built/run, snow.vsh passes
+  glslangValidator), all linear in intensity: eddies = four travelling waves periodic over uBox (wavelengths
+  ~25/19/15/13 blocks, 0.35..0.8 rad/s, tilted in height), XZ displacement from their curl (EDDY_SWIRL 4 blocks) and
+  a vertical sway (EDDY_RISE 2.5), sampled at the flake's wrapped position minus the wind drift and world Y;
+  blizzard = flakes carried by wind x (1 + SNOW_WIND_GAIN 1.5 x I), own accumulator `snowDriftX/Z` -> `uSnowDrift`;
+  restless flutter = circle radius x (1 + 2 I) plus off-beat swings and a bob (0.5 x radius x 2 I). Amplitudes jump
+  when the intensity is set (frequencies do not). Toned down the same day (user: too crazy): EDDY_SWIRL 4 -> 1.5,
+  EDDY_RISE 2.5 -> 0.8, FLUTTER_GROWTH 2 -> 1, SNOW_WIND_GAIN 1.5 -> 0.5; then eddies doubled (user): EDDY_SWIRL
+  3, EDDY_RISE 1.6, which is now the strength at full wind: eddies scale linearly with `Config.windSpeed`
+  (`uWindStrength`), not the intensity (user). Default preview mode is eddies only (blizzard, flutter off). Base snow
+  wind carry SNOW_WIND 0.7 (user: 30 % weaker), times the blizzard gain when on.
+  Blizzard reworked (user: flake speed and eddies scaled by wind, half as strong, intensity doubles it back):
+  `RainRenderer.blizzard(I)` = 0.5 + 0.5 I; snow drift = wind x SNOW_WIND 0.7 x blizzard (accumulated, no jumps);
+  eddies = EDDY_SWIRL 3 / EDDY_RISE 1.6 x `uEddyStrength` = windSpeed x blizzard. SNOW_WIND_GAIN and the blizzard
+  preview mode were removed. Then all preview switches were dropped (user): no `/clouds snowwild`; eddies always on,
+  the restless flutter (FLUTTER_GROWTH, off by default) removed, flakes keep the base flutter circle. Dev preview (user: see each on its own):
+  `/clouds snowwild <all|none|eddies|blizzard|flutter>` (not saved, default all) -> `RainRenderer.snowEddies/
+  snowBlizzard/snowFlutter`, uniforms `uEddies`/`uFlutter`, blizzard gain gated in advanceMotion. No sound,
+  no distant snow layers,
   no ground accumulation. Fog/sky/light/veil already apply under any cloud.
 - Snow (planned 2026-12-09): flakes as their own program next to rain, chosen per column by the vanilla
   rule (canSpawnLightningBolt or getEnableSnow; snow where getFloatTemperature at the precipitation height < 0.15,
@@ -368,7 +388,7 @@ Rendering code and mixins must be compatible with that environment.
   layers inside MAP_REACH are scaled by it; rain and gust sounds only from RAIN columns.
   The coarse far map that limited the haze to rain columns was replaced by the storm mask (storm veil below): the
   veil hangs under every cloud, whatever the precipitation. Gusts only spawn while the camera column is RAIN (user: no
-  gusts unless it rains, for now). Far streak layers beyond MAP_REACH still ignore the type (off anyway while
+  gusts unless it rains, for now; snow gusts tried and reverted). Far streak layers beyond MAP_REACH still ignore the type (off anyway while
   SANDBOX_STREAKS).
 - Storm veil (2026-12-09, taken over from the stash after the precipitation step; user: only the storm fog that is
   visible from outside, across all biomes; the stash's stormy light (`Storm`, `MixinWorld`, fog events), darker and
