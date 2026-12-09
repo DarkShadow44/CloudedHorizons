@@ -33,6 +33,8 @@ import org.lwjgl.opengl.GL33;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
 
+import com.gtnewhorizons.angelica.api.glstate.GLState;
+
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 
 /**
@@ -94,20 +96,22 @@ public final class RainRenderer extends IRenderHandler {
     private static final float HAZE_MAX = 0.05F;
     /**
      * Share of the way the fog colour moves to the storm veil's colour under a cloud, scaled by the storm mask at the
-     * camera; at 1 the distance fog matches the veil hanging in front of it.
+     * camera and the rain intensity; at 1 the distance fog matches the veil hanging in front of it.
      */
     private static final float FOG_DARKENING = 1.0F;
     /** The same for the sky colour (sky dome, and the fog's blend towards the sky). */
     private static final float SKY_DARKENING = 1.0F;
     /**
      * Share of the sun brightness (the lightmap's sky light, so blocks and entities) taken away under a cloud, by the
-     * storm mask at the camera. 0.53 = 1 - (11/16)^2, vanilla's rain and thunder at full strength together.
+     * storm mask at the camera and the rain intensity. 0.53 = 1 - (11/16)^2, vanilla's rain and thunder at full
+     * strength together.
      */
     private static final float LIGHT_DARKENING = 0.53F;
     /**
      * Terrain fog start under a cloud: vanilla's (0.75 of the fog end) x (1 - FOG_PULL x cover), so at most half as
-     * far; the end stays. Cover is the share of a {@link #FOG_EDGE} x 2 square around the camera under the cloud, so
-     * on the cloud's edge it counts half and it falls off linearly across the edge.
+     * far at rain 1, linear in the rain intensity; the end stays. Cover is the share of a {@link #FOG_EDGE} x 2
+     * square around the camera under the cloud, so on the cloud's edge it counts half and it falls off linearly
+     * across the edge.
      */
     private static final float FOG_PULL = 0.5F;
     private static final double FOG_EDGE = 32.0D;
@@ -200,6 +204,7 @@ public final class RainRenderer extends IRenderHandler {
     private static final FloatBuffer VIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
+    private static final FloatBuffer FOG = GLAllocation.createDirectFloatBuffer(4);
 
     /** Texture unit for the screen copy; unit 1 is Minecraft's lightmap. */
     private static final int SCENE_UNIT = 2;
@@ -343,7 +348,7 @@ public final class RainRenderer extends IRenderHandler {
         float partialTicks = (float) event.renderPartialTicks;
         double camX = event.entity.lastTickPosX + (event.entity.posX - event.entity.lastTickPosX) * partialTicks;
         double camZ = event.entity.lastTickPosZ + (event.entity.posZ - event.entity.lastTickPosZ) * partialTicks;
-        float storm = FOG_DARKENING * stormMaskAt(camX, camZ);
+        float storm = FOG_DARKENING * stormMaskAt(camX, camZ) * (float) Config.rainIntensity;
         if (storm <= 0.0F) {
             return;
         }
@@ -393,7 +398,7 @@ public final class RainRenderer extends IRenderHandler {
         }
         double camX = camera.lastTickPosX + (camera.posX - camera.lastTickPosX) * partialTicks;
         double camZ = camera.lastTickPosZ + (camera.posZ - camera.lastTickPosZ) * partialTicks;
-        float storm = SKY_DARKENING * stormMaskAt(camX, camZ);
+        float storm = SKY_DARKENING * stormMaskAt(camX, camZ) * (float) Config.rainIntensity;
         if (storm <= 0.0F) {
             return sky;
         }
@@ -414,7 +419,7 @@ public final class RainRenderer extends IRenderHandler {
                 || world.provider.getWeatherRenderer() != INSTANCE) {
             return brightness;
         }
-        float storm = LIGHT_DARKENING * stormMaskAt(camera.posX, camera.posZ);
+        float storm = LIGHT_DARKENING * stormMaskAt(camera.posX, camera.posZ) * (float) Config.rainIntensity;
         return 0.2F + (brightness - 0.2F) * (1.0F - storm);
     }
 
@@ -428,7 +433,7 @@ public final class RainRenderer extends IRenderHandler {
         float partialTicks = (float) event.renderPartialTicks;
         double camX = event.entity.lastTickPosX + (event.entity.posX - event.entity.lastTickPosX) * partialTicks;
         double camZ = event.entity.lastTickPosZ + (event.entity.posZ - event.entity.lastTickPosZ) * partialTicks;
-        float cover = cloudCoverAround(camX, camZ);
+        float cover = cloudCoverAround(camX, camZ) * (float) Config.rainIntensity;
         if (cover <= 0.0F) {
             return;
         }
@@ -615,12 +620,16 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(screenProgram, "uViewport"), VIEWPORT.get(2), VIEWPORT.get(3));
             GL20.glUniform3f(GL20.glGetUniformLocation(screenProgram, "uColour"), r, g, b);
+            // Seen from outside the veil is cloud coloured; under a cloud it takes the (storm-darkened) fog colour,
+            // so fogged terrain and the veil behind it match and no lighter silhouettes show.
             Vec3 veil = RainCloud.baseColour(world, partialTicks);
+            GLState.getFogColor(FOG);
+            float inside = stormMaskAt(camX, camZ);
             GL20.glUniform3f(
                     GL20.glGetUniformLocation(screenProgram, "uVeilColour"),
-                    (float) veil.xCoord,
-                    (float) veil.yCoord,
-                    (float) veil.zCoord);
+                    (float) veil.xCoord + (FOG.get(0) - (float) veil.xCoord) * inside,
+                    (float) veil.yCoord + (FOG.get(1) - (float) veil.yCoord) * inside,
+                    (float) veil.zCoord + (FOG.get(2) - (float) veil.zCoord) * inside);
             GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uFall"), fall);
             GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uSpeedScale"), speedScale);
             GL20.glUniform3f(

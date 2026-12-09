@@ -398,6 +398,12 @@ Rendering code and mixins must be compatible with that environment.
     32 block square around the camera inside the cloud footprint (exact box overlap, not the inset/blurred storm
     mask): 0.5 on the edge, linear over 64 blocks. Read "50 %" as half of vanilla's start (75 % -> 37.5 % of the
     render distance). Fog colour/sky/light still use the storm mask, which reaches 0 at the edge.
+  - Rain intensity (2026-12-09, user: light darkness and fog obviously linear in rain strength): fog colour, sky,
+    light and fog start all multiply their strength by `Config.rainIntensity` (rain 0 = vanilla under the cloud).
+  - Veil colour (2026-12-09, user screenshot: pale tree silhouettes in the fog at rain 0.5; the half-darkened fog
+    was lighter than the always cloud-coloured veil, and sky pixels collect more veil than terrain): `uVeilColour` =
+    mix(`RainCloud.baseColour`, GL fog colour (Angelica `GLState.getFogColor`, after our darkening), storm mask at the
+    camera). Under a cloud the veil matches the fog at any intensity; from outside it stays cloud coloured.
     Water: vanilla draws the weather before the water pass, so water covered the veil. `MixinEntityRenderer`
     cancels `renderRainSnow` for our renderer and calls `RainRenderer.render` after the water pass's translucent
     entities (`ForgeHooksClient.setRenderPass(-1)`, ordinal 3; skipped only in the debugViewDirection views).

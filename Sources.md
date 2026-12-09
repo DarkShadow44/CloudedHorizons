@@ -515,4 +515,7 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   sun brightness darkened to vanilla's full rain + thunder level (sun part x 0.47) under full cloud cover.
 - **User requirement — 2026-12-09:** Pull the fog in up to 50 % at most, then linear falloff; calculate where the
   camera is, on an edge it counts half under the cloud, so the effect is 50 % there.
+- **User requirement — 2026-12-09:** Light darkness and fog depend linearly on the rain strength.
+- **User report — 2026-12-09 (screenshot):** Tree silhouettes inside the fog. **Agent proposal, user approved:** under
+  a cloud the veil takes the fog colour (blend by the storm mask at the camera); draw order was not the cause.
 
