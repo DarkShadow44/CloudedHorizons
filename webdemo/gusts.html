@@ -4,179 +4,476 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rain gust study</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#182125;color:#e5e9e9;font:14px system-ui,sans-serif}main{display:grid;grid-template-columns:1fr 340px;min-height:100vh}#view{position:sticky;top:0;min-width:0;height:100vh}canvas{width:100%;height:100%;display:block;touch-action:none}aside{padding:24px;background:#202b30;overflow:auto}h1{font-size:20px;font-weight:500;margin:0 0 8px}p{color:#afbec2;line-height:1.5;margin:0 0 24px}label.control{display:block;margin:20px 0}label span{display:flex;justify-content:space-between;margin-bottom:8px}output{color:#b4d7cf;font-variant-numeric:tabular-nums}input[type=range]{width:100%;accent-color:#9fcabd}button,select{font:inherit;color:inherit;background:#34454c;border:1px solid #53656c;border-radius:5px;padding:9px 12px}button{cursor:pointer}button:hover{background:#465b63}select{width:100%;margin-top:8px}.buttons{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0}.check{display:block;margin:14px 0}.hint{position:absolute;left:20px;bottom:18px;color:#e0e6e5;text-shadow:0 1px 3px #000;pointer-events:none;font-size:12px}#status{font-size:12px;color:#bac9cb}input:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid #c6e8df;outline-offset:3px}@media(max-width:720px){main{grid-template-columns:1fr}#view{height:65vh;min-height:300px}aside{padding:20px} .controls{display:grid;grid-template-columns:1fr 1fr;gap:0 24px}}
-details{border-top:1px solid #46565d;padding:14px 0}summary{cursor:pointer;font-weight:500}label.control{margin:15px 0 5px}.edit{display:grid;grid-template-columns:1fr 85px;gap:12px;align-items:center}input[type=number]{width:100%;padding:6px;background:#182125;color:#e5e9e9;border:1px solid #53656c;border-radius:4px}input[type=color]{vertical-align:middle}#status{position:sticky;bottom:0;background:#202b30;padding:10px 0}@media(max-width:720px){#view{position:relative}.controls{display:block}}
+:root{--bg:#182125;--panel:#202b30;--text:#e5e9e9;--muted:#afbec2;--accent:#9fcabd;--line:#46565d;--field:#34454c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px system-ui,sans-serif}
+main{display:grid;grid-template-columns:1fr 360px;height:100vh}#view{position:relative;min-width:0}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+aside{padding:20px;background:var(--panel);overflow:auto}h1{font-size:19px;font-weight:500;margin:0 0 8px}
+p{color:var(--muted);line-height:1.45;margin:0 0 14px}
+details{border-top:1px solid var(--line);padding:10px 0}summary{cursor:pointer;font-weight:500}
+.row{display:grid;grid-template-columns:1fr 78px;gap:4px 10px;align-items:center;margin:9px 0 0}.row label{grid-column:1/3;color:var(--muted);font-size:13px}
+input[type=range]{width:100%;accent-color:var(--accent)}input[type=number]{width:100%;padding:4px 6px;background:var(--bg);color:var(--text);border:1px solid #53656c;border-radius:4px}
+.check{display:flex;gap:8px;align-items:center;margin:10px 0 0;color:var(--muted)}
+button,select{font:inherit;color:inherit;background:var(--field);border:1px solid #53656c;border-radius:5px;padding:7px 11px}button{cursor:pointer}button:hover{background:#465b63}
+select{width:100%}.buttons{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.hint{position:absolute;left:16px;bottom:14px;color:#e0e6e5;text-shadow:0 1px 3px #000;pointer-events:none;font-size:12px}
+#hud{position:absolute;left:16px;top:12px;color:#e0e6e5;text-shadow:0 1px 3px #000;pointer-events:none;font:12px ui-monospace,monospace;white-space:pre}
+#gustBar{position:absolute;right:16px;top:14px;width:120px;height:8px;border:1px solid #ffffff80;border-radius:4px;overflow:hidden}#gustBar div{height:100%;width:0;background:#cfe7e0}
+#status{font-size:12px;color:#bac9cb;min-height:1.4em}
+@media(max-width:760px){main{grid-template-columns:1fr;height:auto}#view{height:62vh;min-height:300px}}
 </style>
 </head>
-<body><main><section id="view"><canvas id="scene" aria-label="Animated rain spray crossing a grassy field. Drag to look around."></canvas><div class="hint">Drag to look around · Space to pause · G to send a gust</div></section><aside>
-<h1>Rain gust study</h1><p>Tune any value with a slider or exact number. Save a JSON preset to keep your setup. Pulse and texture edits apply to the next gust. Up to 1,000 patches are kept active.</p>
-<label for="builtIn">Built-in presets</label><select id="builtIn"><option value="0">01 · Current defaults</option><option value="1">02 · Storm bite</option><option value="2">03 · Hard rain</option><option value="3">04 · Sudden squall</option><option value="4">05 · Fine spray</option><option value="5">06 · Sideways lash</option><option value="6">07 · Headwind</option><option value="7">08 · Glancing blows</option><option value="8">09 · Low scud</option><option value="9">10 · Ground sweep</option><option value="10">11 · Cold needles</option><option value="11">12 · Broken gusts</option><option value="12">13 · Soft impact</option><option value="13">14 · Dry gaps</option><option value="14">15 · Driving storm</option><option value="15">16 · Violent bursts</option><option value="16">17 · Broad front</option><option value="17">18 · Tattered spray</option><option value="18">19 · Storm flecks</option><option value="19">20 · Peak squall</option></select>
-<div class="buttons"><button id="previousPreset" aria-label="Previous built-in preset">← Previous</button><button id="nextPreset" aria-label="Next built-in preset">Next →</button></div><p id="presetDescription" aria-live="polite">The current balance: quick, faint spray with a clear gap between pulses.</p>
-<div class="buttons"><button id="save">Save preset</button><button id="load">Load preset</button><input id="presetFile" type="file" accept=".json,application/json" hidden></div>
-<label>Quick wind direction<select id="direction"><option value="cross">Across the field</option><option value="toward" selected>Past the camera</option><option value="head">Straight toward you</option><option value="custom">Custom angle</option></select></label>
-<label class="check">Spray colour <input id="tint" type="color" value="#b5bebe"></label>
-<details open><summary>Appearance</summary><div class="controls">
-<label class="control" for="opacity">Opacity</label><div class="edit"><input aria-label="Opacity slider" id="opacity" type="range" min="0" max="1" step="0.005" value="0.06"><input aria-label="Opacity exact value" id="opacityNumber" type="number" min="0" max="1" step="0.005" value="0.06"></div>
-<label class="control" for="size">Overall size</label><div class="edit"><input aria-label="Overall size slider" id="size" type="range" min="0.05" max="10" step="0.05" value="1"><input aria-label="Overall size exact value" id="sizeNumber" type="number" min="0.05" max="10" step="0.05" value="1"></div>
-<label class="control" for="width">Patch width (blocks)</label><div class="edit"><input aria-label="Patch width (blocks) slider" id="width" type="range" min="0.1" max="20" step="0.1" value="2.3"><input aria-label="Patch width (blocks) exact value" id="widthNumber" type="number" min="0.1" max="20" step="0.1" value="2.3"></div>
-<label class="control" for="height">Patch height (blocks)</label><div class="edit"><input aria-label="Patch height (blocks) slider" id="height" type="range" min="0.1" max="20" step="0.1" value="2.1"><input aria-label="Patch height (blocks) exact value" id="heightNumber" type="number" min="0.1" max="20" step="0.1" value="2.1"></div>
-<label class="control" for="stretch">Motion stretch</label><div class="edit"><input aria-label="Motion stretch slider" id="stretch" type="range" min="1" max="12" step="0.1" value="1.1"><input aria-label="Motion stretch exact value" id="stretchNumber" type="number" min="1" max="12" step="0.1" value="1.1"></div>
-<label class="control" for="softness">Blur strength</label><div class="edit"><input aria-label="Blur strength slider" id="softness" type="range" min="0" max="5" step="0.05" value="0.75"><input aria-label="Blur strength exact value" id="softnessNumber" type="number" min="0" max="5" step="0.05" value="0.75"></div>
-<label class="control" for="blurCap">Blur limit (pixels)</label><div class="edit"><input aria-label="Blur limit (pixels) slider" id="blurCap" type="range" min="0" max="100" step="1" value="28"><input aria-label="Blur limit (pixels) exact value" id="blurCapNumber" type="number" min="0" max="100" step="1" value="28"></div>
-<label class="control" for="sizeVariation">Size variation</label><div class="edit"><input aria-label="Size variation slider" id="sizeVariation" type="range" min="0" max="0.95" step="0.01" value="0.35"><input aria-label="Size variation exact value" id="sizeVariationNumber" type="number" min="0" max="0.95" step="0.01" value="0.35"></div>
-</div></details>
-<details><summary>Pulse & placement</summary><div class="controls">
-<label class="control" for="count">Patches per gust</label><div class="edit"><input aria-label="Patches per gust slider" id="count" type="range" min="1" max="150" step="1" value="12"><input aria-label="Patches per gust exact value" id="countNumber" type="number" min="1" max="150" step="1" value="12"></div>
-<label class="control" for="depth">Pulse depth (blocks)</label><div class="edit"><input aria-label="Pulse depth (blocks) slider" id="depth" type="range" min="0.1" max="60" step="0.1" value="2.4"><input aria-label="Pulse depth (blocks) exact value" id="depthNumber" type="number" min="0.1" max="60" step="0.1" value="2.4"></div>
-<label class="control" for="spread">Pulse width (blocks)</label><div class="edit"><input aria-label="Pulse width (blocks) slider" id="spread" type="range" min="0.1" max="100" step="0.1" value="14"><input aria-label="Pulse width (blocks) exact value" id="spreadNumber" type="number" min="0.1" max="100" step="0.1" value="14"></div>
-<label class="control" for="delay">Emission window (seconds)</label><div class="edit"><input aria-label="Emission window (seconds) slider" id="delay" type="range" min="0" max="5" step="0.01" value="0.04"><input aria-label="Emission window (seconds) exact value" id="delayNumber" type="number" min="0" max="5" step="0.01" value="0.04"></div>
-<label class="control" for="altitude">Lowest patch (blocks)</label><div class="edit"><input aria-label="Lowest patch (blocks) slider" id="altitude" type="range" min="0.1" max="30" step="0.1" value="0.5"><input aria-label="Lowest patch (blocks) exact value" id="altitudeNumber" type="number" min="0.1" max="30" step="0.1" value="0.5"></div>
-<label class="control" for="heightSpread">Vertical spread (blocks)</label><div class="edit"><input aria-label="Vertical spread (blocks) slider" id="heightSpread" type="range" min="0" max="40" step="0.1" value="3.3"><input aria-label="Vertical spread (blocks) exact value" id="heightSpreadNumber" type="number" min="0" max="40" step="0.1" value="3.3"></div>
-<label class="control" for="distance">Spawn distance (blocks)</label><div class="edit"><input aria-label="Spawn distance (blocks) slider" id="distance" type="range" min="1" max="150" step="1" value="30"><input aria-label="Spawn distance (blocks) exact value" id="distanceNumber" type="number" min="1" max="150" step="1" value="30"></div>
-<label class="control" for="lateral">Aim variation (blocks)</label><div class="edit"><input aria-label="Aim variation (blocks) slider" id="lateral" type="range" min="0" max="60" step="0.5" value="5"><input aria-label="Aim variation (blocks) exact value" id="lateralNumber" type="number" min="0" max="60" step="0.5" value="5"></div>
-<label class="control" for="rate">Gusts / minute</label><div class="edit"><input aria-label="Gusts / minute slider" id="rate" type="range" min="0" max="600" step="1" value="60"><input aria-label="Gusts / minute exact value" id="rateNumber" type="number" min="0" max="600" step="1" value="60"></div>
-</div></details>
-<details><summary>Motion & fading</summary><div class="controls">
-<label class="control" for="speed">Speed (blocks/s)</label><div class="edit"><input aria-label="Speed (blocks/s) slider" id="speed" type="range" min="0.1" max="500" step="0.1" value="45"><input aria-label="Speed (blocks/s) exact value" id="speedNumber" type="number" min="0.1" max="500" step="0.1" value="45"></div>
-<label class="control" for="angle">Wind angle (degrees)</label><div class="edit"><input aria-label="Wind angle (degrees) slider" id="angle" type="range" min="-180" max="180" step="1" value="29"><input aria-label="Wind angle (degrees) exact value" id="angleNumber" type="number" min="-180" max="180" step="1" value="29"></div>
-<label class="control" for="speedVariation">Speed variation</label><div class="edit"><input aria-label="Speed variation slider" id="speedVariation" type="range" min="0" max="0.95" step="0.01" value="0.02"><input aria-label="Speed variation exact value" id="speedVariationNumber" type="number" min="0" max="0.95" step="0.01" value="0.02"></div>
-<label class="control" for="drift">Vertical drift (blocks/s)</label><div class="edit"><input aria-label="Vertical drift (blocks/s) slider" id="drift" type="range" min="0" max="5" step="0.01" value="0.04"><input aria-label="Vertical drift (blocks/s) exact value" id="driftNumber" type="number" min="0" max="5" step="0.01" value="0.04"></div>
-<label class="control" for="driftFrequency">Drift frequency</label><div class="edit"><input aria-label="Drift frequency slider" id="driftFrequency" type="range" min="0" max="10" step="0.1" value="0.7"><input aria-label="Drift frequency exact value" id="driftFrequencyNumber" type="number" min="0" max="10" step="0.1" value="0.7"></div>
-<label class="control" for="travel">Travel before removal (blocks)</label><div class="edit"><input aria-label="Travel before removal (blocks) slider" id="travel" type="range" min="1" max="300" step="1" value="65"><input aria-label="Travel before removal (blocks) exact value" id="travelNumber" type="number" min="1" max="300" step="1" value="65"></div>
-<label class="control" for="fadeIn">Fade in distance (blocks)</label><div class="edit"><input aria-label="Fade in distance (blocks) slider" id="fadeIn" type="range" min="0" max="100" step="0.1" value="4"><input aria-label="Fade in distance (blocks) exact value" id="fadeInNumber" type="number" min="0" max="100" step="0.1" value="4"></div>
-<label class="control" for="fadeOut">Fade out distance (blocks)</label><div class="edit"><input aria-label="Fade out distance (blocks) slider" id="fadeOut" type="range" min="0" max="100" step="0.1" value="13"><input aria-label="Fade out distance (blocks) exact value" id="fadeOutNumber" type="number" min="0" max="100" step="0.1" value="13"></div>
-<label class="control" for="nearFade">Camera fade distance (blocks)</label><div class="edit"><input aria-label="Camera fade distance (blocks) slider" id="nearFade" type="range" min="0.2" max="20" step="0.1" value="2.8"><input aria-label="Camera fade distance (blocks) exact value" id="nearFadeNumber" type="number" min="0.2" max="20" step="0.1" value="2.8"></div>
-</div></details>
-<details><summary>Texture</summary><div class="controls">
-<label class="control" for="lobes">Texture lobes</label><div class="edit"><input aria-label="Texture lobes slider" id="lobes" type="range" min="1" max="24" step="1" value="10"><input aria-label="Texture lobes exact value" id="lobesNumber" type="number" min="1" max="24" step="1" value="10"></div>
-<label class="control" for="lobeX">Lobe width</label><div class="edit"><input aria-label="Lobe width slider" id="lobeX" type="range" min="0.02" max="1" step="0.01" value="0.29"><input aria-label="Lobe width exact value" id="lobeXNumber" type="number" min="0.02" max="1" step="0.01" value="0.29"></div>
-<label class="control" for="lobeY">Lobe height</label><div class="edit"><input aria-label="Lobe height slider" id="lobeY" type="range" min="0.02" max="1" step="0.01" value="0.29"><input aria-label="Lobe height exact value" id="lobeYNumber" type="number" min="0.02" max="1" step="0.01" value="0.29"></div>
-<label class="control" for="lobeVariation">Lobe size variation</label><div class="edit"><input aria-label="Lobe size variation slider" id="lobeVariation" type="range" min="0" max="0.9" step="0.01" value="0.31"><input aria-label="Lobe size variation exact value" id="lobeVariationNumber" type="number" min="0" max="0.9" step="0.01" value="0.31"></div>
-<label class="control" for="textureSpreadX">Texture horizontal scatter</label><div class="edit"><input aria-label="Texture horizontal scatter slider" id="textureSpreadX" type="range" min="0" max="0.8" step="0.01" value="0.55"><input aria-label="Texture horizontal scatter exact value" id="textureSpreadXNumber" type="number" min="0" max="0.8" step="0.01" value="0.55"></div>
-<label class="control" for="textureSpreadY">Texture vertical scatter</label><div class="edit"><input aria-label="Texture vertical scatter slider" id="textureSpreadY" type="range" min="0" max="0.8" step="0.01" value="0.4"><input aria-label="Texture vertical scatter exact value" id="textureSpreadYNumber" type="number" min="0" max="0.8" step="0.01" value="0.4"></div>
-<label class="control" for="edge">Edge fade starts at</label><div class="edit"><input aria-label="Edge fade starts at slider" id="edge" type="range" min="0" max="0.95" step="0.01" value="0.65"><input aria-label="Edge fade starts at exact value" id="edgeNumber" type="number" min="0" max="0.95" step="0.01" value="0.65"></div>
-<label class="control" for="contrast">Texture density</label><div class="edit"><input aria-label="Texture density slider" id="contrast" type="range" min="0.05" max="4" step="0.05" value="1"><input aria-label="Texture density exact value" id="contrastNumber" type="number" min="0.05" max="4" step="0.05" value="1"></div>
-<label class="control" for="textureSeed">Texture seed</label><div class="edit"><input aria-label="Texture seed slider" id="textureSeed" type="range" min="1" max="999999" step="1" value="24128"><input aria-label="Texture seed exact value" id="textureSeedNumber" type="number" min="1" max="999999" step="1" value="24128"></div>
-</div></details>
-<details><summary>Rain & view</summary><div class="controls">
-<label class="control" for="rainCount">Rain drops</label><div class="edit"><input aria-label="Rain drops slider" id="rainCount" type="range" min="0" max="180" step="1" value="180"><input aria-label="Rain drops exact value" id="rainCountNumber" type="number" min="0" max="180" step="1" value="180"></div>
-<label class="control" for="rainSpeed">Rain fall speed</label><div class="edit"><input aria-label="Rain fall speed slider" id="rainSpeed" type="range" min="0" max="60" step="0.5" value="13"><input aria-label="Rain fall speed exact value" id="rainSpeedNumber" type="number" min="0" max="60" step="0.5" value="13"></div>
-<label class="control" for="rainLength">Rain streak length</label><div class="edit"><input aria-label="Rain streak length slider" id="rainLength" type="range" min="0.01" max="3" step="0.01" value="0.45"><input aria-label="Rain streak length exact value" id="rainLengthNumber" type="number" min="0.01" max="3" step="0.01" value="0.45"></div>
-<label class="control" for="rainOpacity">Rain opacity</label><div class="edit"><input aria-label="Rain opacity slider" id="rainOpacity" type="range" min="0" max="1" step="0.01" value="0.35"><input aria-label="Rain opacity exact value" id="rainOpacityNumber" type="number" min="0" max="1" step="0.01" value="0.35"></div>
-<label class="control" for="cameraHeight">Eye height (blocks)</label><div class="edit"><input aria-label="Eye height (blocks) slider" id="cameraHeight" type="range" min="0.2" max="20" step="0.1" value="2"><input aria-label="Eye height (blocks) exact value" id="cameraHeightNumber" type="number" min="0.2" max="20" step="0.1" value="2"></div>
-<label class="control" for="zoom">View zoom</label><div class="edit"><input aria-label="View zoom slider" id="zoom" type="range" min="0.3" max="2" step="0.01" value="0.94"><input aria-label="View zoom exact value" id="zoomNumber" type="number" min="0.3" max="2" step="0.01" value="0.94"></div>
-</div></details>
-<label class="check"><input type="checkbox" id="rain"> Show rain drops</label>
-<div class="buttons"><button id="send">Send gust</button><button id="pause" aria-pressed="false">Pause</button></div><div id="status" role="status">Spray preview</div>
+<body><main><section id="view"><canvas id="scene" aria-label="Rain and wind gusts blowing toward the camera. Drag to look around."></canvas><div id="hud"></div><div id="gustBar" title="Gust at camera"><div></div></div><div class="hint">Drag to look · Space pause · G send gust · R reset view</div></section><aside>
+<h1>Rain gust study</h1>
+<p>A port of the game's current rain drops (rain.vsh/fsh), the gust events (Gusts.java) and the spray (GustSpray, gust_spray.vsh/fsh). The defaults match the game. The extra controls test ways to make you <em>feel</em> rain blowing in your face.</p>
+<label for="preset">Presets</label><select id="preset"></select><p id="presetText" style="margin-top:8px"></p>
+<div class="buttons"><button id="send">Send gust</button><button id="pause" aria-pressed="false">Pause</button><button id="copy">Copy settings</button><button id="reset">Game defaults</button></div>
+<div id="status" role="status"></div>
+<div id="controls"></div>
 </aside></main>
 <script>
 'use strict';
-const canvas=document.getElementById('scene'),ctx=canvas.getContext('2d');
-const schema={"opacity":{"label":"Opacity","min":0,"max":1,"step":0.005,"value":0.06,"texture":false},"size":{"label":"Overall size","min":0.05,"max":10,"step":0.05,"value":1,"texture":false},"width":{"label":"Patch width (blocks)","min":0.1,"max":20,"step":0.1,"value":2.3,"texture":false},"height":{"label":"Patch height (blocks)","min":0.1,"max":20,"step":0.1,"value":2.1,"texture":false},"stretch":{"label":"Motion stretch","min":1,"max":12,"step":0.1,"value":1.1,"texture":false},"softness":{"label":"Blur strength","min":0,"max":5,"step":0.05,"value":0.75,"texture":false},"blurCap":{"label":"Blur limit (pixels)","min":0,"max":100,"step":1,"value":28,"texture":false},"sizeVariation":{"label":"Size variation","min":0,"max":0.95,"step":0.01,"value":0.35,"texture":false},"count":{"label":"Patches per gust","min":1,"max":150,"step":1,"value":12,"texture":false},"depth":{"label":"Pulse depth (blocks)","min":0.1,"max":60,"step":0.1,"value":2.4,"texture":false},"spread":{"label":"Pulse width (blocks)","min":0.1,"max":100,"step":0.1,"value":14,"texture":false},"delay":{"label":"Emission window (seconds)","min":0,"max":5,"step":0.01,"value":0.04,"texture":false},"altitude":{"label":"Lowest patch (blocks)","min":0.1,"max":30,"step":0.1,"value":0.5,"texture":false},"heightSpread":{"label":"Vertical spread (blocks)","min":0,"max":40,"step":0.1,"value":3.3,"texture":false},"distance":{"label":"Spawn distance (blocks)","min":1,"max":150,"step":1,"value":30,"texture":false},"lateral":{"label":"Aim variation (blocks)","min":0,"max":60,"step":0.5,"value":5,"texture":false},"rate":{"label":"Gusts / minute","min":0,"max":600,"step":1,"value":60,"texture":false},"speed":{"label":"Speed (blocks/s)","min":0.1,"max":500,"step":0.1,"value":45,"texture":false},"angle":{"label":"Wind angle (degrees)","min":-180,"max":180,"step":1,"value":29,"texture":false},"speedVariation":{"label":"Speed variation","min":0,"max":0.95,"step":0.01,"value":0.02,"texture":false},"drift":{"label":"Vertical drift (blocks/s)","min":0,"max":5,"step":0.01,"value":0.04,"texture":false},"driftFrequency":{"label":"Drift frequency","min":0,"max":10,"step":0.1,"value":0.7,"texture":false},"travel":{"label":"Travel before removal (blocks)","min":1,"max":300,"step":1,"value":65,"texture":false},"fadeIn":{"label":"Fade in distance (blocks)","min":0,"max":100,"step":0.1,"value":4,"texture":false},"fadeOut":{"label":"Fade out distance (blocks)","min":0,"max":100,"step":0.1,"value":13,"texture":false},"nearFade":{"label":"Camera fade distance (blocks)","min":0.2,"max":20,"step":0.1,"value":2.8,"texture":false},"lobes":{"label":"Texture lobes","min":1,"max":24,"step":1,"value":10,"texture":true},"lobeX":{"label":"Lobe width","min":0.02,"max":1,"step":0.01,"value":0.29,"texture":true},"lobeY":{"label":"Lobe height","min":0.02,"max":1,"step":0.01,"value":0.29,"texture":true},"lobeVariation":{"label":"Lobe size variation","min":0,"max":0.9,"step":0.01,"value":0.31,"texture":true},"textureSpreadX":{"label":"Texture horizontal scatter","min":0,"max":0.8,"step":0.01,"value":0.55,"texture":true},"textureSpreadY":{"label":"Texture vertical scatter","min":0,"max":0.8,"step":0.01,"value":0.4,"texture":true},"edge":{"label":"Edge fade starts at","min":0,"max":0.95,"step":0.01,"value":0.65,"texture":true},"contrast":{"label":"Texture density","min":0.05,"max":4,"step":0.05,"value":1,"texture":true},"textureSeed":{"label":"Texture seed","min":1,"max":999999,"step":1,"value":24128,"texture":true},"rainCount":{"label":"Rain drops","min":0,"max":180,"step":1,"value":180,"texture":false},"rainSpeed":{"label":"Rain fall speed","min":0,"max":60,"step":0.5,"value":13,"texture":false},"rainLength":{"label":"Rain streak length","min":0.01,"max":3,"step":0.01,"value":0.45,"texture":false},"rainOpacity":{"label":"Rain opacity","min":0,"max":1,"step":0.01,"value":0.35,"texture":false},"cameraHeight":{"label":"Eye height (blocks)","min":0.2,"max":20,"step":0.1,"value":2,"texture":false},"zoom":{"label":"View zoom","min":0.3,"max":2,"step":0.01,"value":0.94,"texture":false}};
-const settings=Object.fromEntries(Object.entries(schema).map(([k,d])=>[k,d.value]));
-let texturesDirty=true;
-function syncControls(){for(const [k,v] of Object.entries(settings)){document.getElementById(k).value=v;document.getElementById(k+'Number').value=v}}
-for(const [key,d] of Object.entries(schema)){
- for(const suffix of ['', 'Number']) document.getElementById(key+suffix).addEventListener('input',e=>{
-  const value=e.target.valueAsNumber;
-  if(!Number.isFinite(value)||value<d.min||value>d.max||(d.step===1&&!Number.isInteger(value)))return;
-  settings[key]=value;
-  document.getElementById(key+(suffix?'':'Number')).value=value;
-  if(d.texture)texturesDirty=true;
-  if(key==='angle')document.getElementById('direction').value='custom';
-  if(key==='zoom')resize();
-  if(key==='rate')untilNext=0;
- });
-}
-let seed=24128;function random(){seed=(Math.imul(seed,1664525)+1013904223)|0;return(seed>>>0)/4294967296}function range(a,b){return a+(b-a)*random()}function smooth(a,b,x){if(b<=a)return x>=b?1:0;const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
-// Each patch has a unique, smooth density image. Stable textures travel with the air.
-// Several overlapping rounded lobes give irregular shapes without animated noise crawling.
-function texture(){const c=document.createElement('canvas');c.width=192;c.height=128;const g=c.getContext('2d');const lobes=Array.from({length:settings.lobes},()=>({x:range(-settings.textureSpreadX,settings.textureSpreadX),y:range(-settings.textureSpreadY,settings.textureSpreadY),rx:settings.lobeX*range(1-settings.lobeVariation,1+settings.lobeVariation),ry:settings.lobeY*range(1-settings.lobeVariation,1+settings.lobeVariation),a:range(.3,.8)}));const tint=document.getElementById('tint').value;const rgb=[1,3,5].map(i=>parseInt(tint.slice(i,i+2),16));const im=g.createImageData(c.width,c.height);for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){const u=x/(c.width-1)*2-1,v=y/(c.height-1)*2-1;let d=0;for(const l of lobes){const r=((u-l.x)/l.rx)**2+((v-l.y)/l.ry)**2;d+=l.a*Math.exp(-r*2)}const edge=(1-smooth(settings.edge,1,Math.abs(u)))*(1-smooth(settings.edge,1,Math.abs(v)));const i=(y*c.width+x)*4;im.data[i]=rgb[0];im.data[i+1]=rgb[1];im.data[i+2]=rgb[2];im.data[i+3]=255*Math.min(.95,d*settings.contrast)*edge}g.putImageData(im,0,0);return c}
-let textures=[];
-function rebuildTextures(){if(!texturesDirty)return;const previousSeed=seed;seed=settings.textureSeed;textures=Array.from({length:20},texture);seed=previousSeed;texturesDirty=false}
-document.getElementById('tint').addEventListener('input',()=>{texturesDirty=true});
-const trees=Array.from({length:90},()=>({x:range(-110,110),z:range(38,150),h:range(3,8),w:range(2,4)}));
-const grass=Array.from({length:2300},()=>({x:range(-100,100),z:range(1,130),h:range(.12,.48),shade:Math.floor(range(0,4))}));
-const drops=Array.from({length:180},()=>({x:range(-25,25),y:range(0,22),z:range(1,45),phase:random()}));
-let w=0,h=0,f=0,yaw=0,pitch=0,time=0,paused=false,particles=[],untilNext=1,last=0,drag=null;
-function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);w=r.width;h=r.height;canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);ctx.setTransform(d,0,0,d,0,0);f=Math.min(w,h)*settings.zoom}
-new ResizeObserver(resize).observe(canvas);
-function project(x,y,z){const xx=x*Math.cos(yaw)-z*Math.sin(yaw),zz=x*Math.sin(yaw)+z*Math.cos(yaw);if(zz<.18)return null;return{x:w/2+xx*f/zz,y:h*.47+(settings.cameraHeight-y)*f/zz+pitch*h,s:f/zz,z:zz}}
-function wind(){const a=settings.angle*Math.PI/180;return{x:Math.sin(a),z:-Math.cos(a)}}
-function sendGust(){
- rebuildTextures();
- const dir=wind(),offset=range(-settings.lateral,settings.lateral);
- // Start upwind of a visible crossing point; custom angles can also send gusts from behind.
- const targetZ=Math.abs(dir.z)<.5?18:0;
- const cx=-dir.x*settings.distance-dir.z*offset,cz=targetZ-dir.z*settings.distance+dir.x*offset;
- for(let i=0;i<settings.count;i++){
-  const along=range(-settings.depth/2,settings.depth/2),across=range(-settings.spread/2,settings.spread/2);
-  particles.push({x:cx+dir.x*along-dir.z*across,y:range(settings.altitude,settings.altitude+settings.heightSpread),z:cz+dir.z*along+dir.x*across,vx:dir.x,vz:dir.z,age:-range(0,settings.delay),travel:0,scale:range(1-settings.sizeVariation,1+settings.sizeVariation),tex:textures[Math.floor(random()*textures.length)],phase:range(0,6.28),speed:range(1-settings.speedVariation,1+settings.speedVariation)});
+// ---------------------------------------------------------------------------------------------------------------
+// Settings. "game" values match the Java/shaders as of this demo; everything else is an experiment.
+const SCHEMA=[
+ ['Weather',[
+  ['intensity','Rain intensity',0,1,.01,.7],
+  ['wind','Wind speed (config 0..1)',0,1,.01,.7],
+  ['windDir','Wind angle from straight in your face (°)',-180,180,1,10],
+  ['light','Sky light',.15,1,.01,.55],
+  ['rain','Show rain drops',null,null,null,true],
+  ['rainScale','Rain drop count scale',0,1,.01,1],
+  ['gustForce','Gust push on rain (× game)',0,4,.05,1],
+ ]],
+ ['Gust motion',[
+  ['speedBase','Travel speed base (blocks/s)',0,60,.5,12],
+  ['speedPerWind','Travel speed per wind block/s',0,5,.05,1.2],
+  ['variation','Per-gust variation (±)',0,.6,.01,.22],
+  ['angleJitter','Direction jitter (°)',0,45,1,12],
+  ['rateScale','Gust rate (× game)',0,5,.05,1],
+  ['upwind','Spawn distance upwind (blocks)',5,120,1,30],
+  ['lateral','Aim variation (blocks)',0,30,.5,5],
+  ['travel','Travel before removal (blocks)',10,200,1,65],
+ ]],
+ ['Gust opacity',[
+  ['opacityMin','Faintest gust (× base)',0,2,.01,.25],
+  ['opacityRange','Range above faintest',0,3,.01,.95],
+  ['opacitySkew','Skew to faint (1 = even)',.3,6,.1,2],
+ ]],
+ ['Mist patches (game spray)',[
+  ['mist','Show mist patches',null,null,null,true],
+  ['mistOpacity','Opacity',0,.4,.005,.075],
+  ['mistBrightness','Brightness (low = darker)',0,1.5,.01,1],
+  ['mistCount','Patches per gust (× game)',0,4,.05,1],
+  ['mistWidth','Patch width (blocks)',.2,8,.05,2.3],
+  ['mistHeight','Patch height (blocks)',.1,8,.05,2.1],
+  ['mistStretch','Motion stretch',1,10,.05,1.1],
+  ['mistRadial','Stretch head-on too (screen motion)',null,null,null,false],
+  ['mistBlur','Blur strength',0,4,.05,.75],
+  ['mistBlurCap','Blur limit (pixels)',0,120,1,28],
+  ['mistAlongBlur','Extra blur along travel (×)',1,8,.05,1],
+  ['mistLobes','Texture lobes (fewer = less foggy)',1,16,1,6],
+  ['mistLobeSize','Lobe size',.03,.8,.01,.29],
+  ['mistLobeVar','Lobe size variation',0,.9,.01,.5],
+  ['mistDensity','Texture density',.05,3,.05,1],
+  ['mistEdge','Edge fade starts at',0,.95,.01,.65],
+ ]],
+ ['Fly-by streaks (new)',[
+  ['streaks','Show fly-by streaks',null,null,null,false],
+  ['streakCount','Streaks per gust',0,60,1,12],
+  ['streakOpacity','Opacity',0,.4,.005,.06],
+  ['streakBrightness','Brightness (low = darker)',0,1.5,.01,.5],
+  ['streakWidth','Length (blocks, before stretch)',.1,6,.05,1.1],
+  ['streakHeight','Thickness (blocks)',.02,2,.01,.3],
+  ['streakStretch','Motion stretch',1,12,.1,4],
+  ['streakBlur','Blur strength',0,4,.05,.6],
+  ['streakBlurCap','Blur limit (pixels)',0,120,1,24],
+  ['streakAlongBlur','Extra blur along travel (×)',1,8,.05,3],
+  ['streakSpeed','Speed (× gust)',.5,3,.05,1.25],
+  ['streakLow','Lowest (blocks above ground)',0,4,.05,.6],
+  ['streakSpreadY','Vertical spread (blocks)',0,6,.05,2.4],
+  ['streakAcross','Width (× gust width)',.05,1.5,.01,.45],
+  ['streakDelay','Arrival spread (seconds)',0,2,.01,.5],
+ ]],
+ ['View',[
+  ['fov','Field of view (°)',30,110,1,70],
+ ]],
+];
+const DEF={};for(const [,items] of SCHEMA)for(const [k,,,,,v] of items)DEF[k]=v;
+const P={...DEF};
+const PRESETS=[
+ ['Game now','The current game values, looking into the wind.',{}],
+ ['Darker mist','Same patches, darker and slightly denser: wet air rather than fog.',{mistBrightness:.45,mistOpacity:.09}],
+ ['Less fog','Fewer, smaller lobes on smaller patches: broken spray instead of smoke.',{mistLobes:3,mistLobeSize:.2,mistDensity:.85,mistWidth:1.7,mistHeight:1.3}],
+ ['Long blurred streaks','Mist stretched and blurred along its travel, also head-on.',{mistStretch:3.5,mistRadial:true,mistAlongBlur:3,mistHeight:1.3,mistLobes:4,mistBrightness:.7}],
+ ['Fly-by streaks','Game mist plus thin dark streaks whipping past at eye height.',{streaks:true}],
+ ['Subtle flecks','No mist, only faint dark streaks: something flying through.',{mist:false,streaks:true,streakCount:18,streakOpacity:.05}],
+ ['Face blast','Strong head-on wind, darker streaky mist, streaks and extra push on the rain.',{wind:1,intensity:.9,windDir:0,gustForce:1.6,mistBrightness:.55,mistStretch:2.6,mistRadial:true,mistAlongBlur:2.2,mistLobes:4,mistLobeSize:.24,streaks:true,streakCount:16}],
+];
+
+// ---------------------------------------------------------------------------------------------------------------
+// UI
+const controls=document.getElementById('controls');
+const inputs={};
+for(const [group,items] of SCHEMA){
+ const det=document.createElement('details');det.open=group==='Weather'||group.startsWith('Mist')||group.startsWith('Fly');
+ det.innerHTML=`<summary>${group}</summary>`;
+ for(const [k,label,min,max,step] of items){
+  if(min===null){const l=document.createElement('label');l.className='check';l.innerHTML=`<input type="checkbox" id="${k}"> ${label}`;det.appendChild(l);const c=l.firstChild;c.onchange=()=>{P[k]=c.checked;save()};inputs[k]=[c];continue}
+  const row=document.createElement('div');row.className='row';
+  row.innerHTML=`<label for="${k}">${label}</label><input type="range" id="${k}" min="${min}" max="${max}" step="${step}" aria-label="${label}"><input type="number" min="${min}" max="${max}" step="${step}" aria-label="${label} exact value">`;
+  const [,r,n]=row.children;
+  const set=e=>{const v=e.target.valueAsNumber;if(!Number.isFinite(v))return;P[k]=Math.min(max,Math.max(min,v));(e.target===r?n:r).value=P[k];save()};
+  r.oninput=set;n.oninput=set;inputs[k]=[r,n];det.appendChild(row);
  }
- particles=particles.slice(-1000);
+ controls.appendChild(det);
 }
-function background(){const sky=ctx.createLinearGradient(0,0,0,h);sky.addColorStop(0,'#596975');sky.addColorStop(.55,'#99a5a7');sky.addColorStop(1,'#a5ada9');ctx.fillStyle=sky;ctx.fillRect(0,0,w,h);const horizon=h*.47+pitch*h;const ground=ctx.createLinearGradient(0,horizon,0,h);ground.addColorStop(0,'#627567');ground.addColorStop(1,'#354b3c');ctx.fillStyle=ground;ctx.fillRect(0,horizon,w,h-horizon);
-for(const t of trees){const p=project(t.x,0,t.z);if(!p)continue;const q=project(t.x,t.h,t.z);ctx.globalAlpha=.6;ctx.fillStyle='#414f45';ctx.fillRect(p.x-p.s*.18,q.y,p.s*.36,p.y-q.y);ctx.fillStyle='#40594c';ctx.fillRect(p.x-t.w*p.s/2,q.y,t.w*p.s,t.h*p.s*.7);ctx.fillStyle='#4b6254';ctx.fillRect(p.x-t.w*p.s*.65,q.y+t.h*p.s*.22,t.w*p.s*1.3,t.h*p.s*.36)}ctx.globalAlpha=1;
-const colors=['#536d48','#61764f','#405c40','#71805b'];for(const b of grass){const p=project(b.x,0,b.z);if(!p||p.x<-10||p.x>w+10||p.y>h+20)continue;ctx.strokeStyle=colors[b.shade];ctx.lineWidth=Math.max(.6,p.s*.025);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.x+Math.sin(time*1.8+b.x)*p.s*.07,p.y-b.h*p.s);ctx.stroke()}}
-function drawSpray(){const visible=particles.map(p=>({p,q:project(p.x,p.y,p.z)})).filter(a=>a.q).sort((a,b)=>b.q.z-a.q.z);for(const {p,q} of visible){if(p.age<0)continue;const fade=smooth(0,Math.min(settings.fadeIn,settings.travel),p.travel)*(1-smooth(Math.max(0,settings.travel-settings.fadeOut),settings.travel,p.travel))*smooth(.18,settings.nearFade,q.z);if(fade<=0)continue;const end=project(p.x+p.vx,p.y,p.z+p.vz);let angle=end?Math.atan2(end.y-q.y,end.x-q.x):0;const side=Math.abs(p.vx*Math.cos(yaw)-p.vz*Math.sin(yaw));const stretch=1+(settings.stretch-1)*(.35+.65*side);const width=settings.width*p.scale*settings.size*q.s*stretch,height=settings.height*p.scale*settings.size*q.s;ctx.save();ctx.translate(q.x,q.y);ctx.rotate(angle);ctx.globalAlpha=settings.opacity*fade;ctx.filter=`blur(${Math.min(settings.blurCap,settings.softness*q.s*.14)}px)`;ctx.drawImage(p.tex,-width/2,-height/2,width,height);ctx.restore()}}
-function drawRain(){ctx.strokeStyle=`rgba(190,205,212,${settings.rainOpacity})`;ctx.lineWidth=1;for(const d of drops.slice(0,settings.rainCount)){const y=(d.y-time*settings.rainSpeed%22+22)%22;const p=project(d.x,y,d.z),q=project(d.x-.08,y+settings.rainLength,d.z);if(p&&q){ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke()}}}
-function frame(now){const dt=Math.min(.05,(now-last)/1000||0);last=now;if(!paused){time+=dt;untilNext-=dt;if(settings.rate>0){while(untilNext<=0){sendGust();untilNext+=-Math.log(Math.max(.001,random()))*60/settings.rate}}else{untilNext=.5}for(const p of particles){p.age+=dt;if(p.age>=0){p.travel+=settings.speed*p.speed*dt;p.x+=p.vx*settings.speed*p.speed*dt;p.z+=p.vz*settings.speed*p.speed*dt;p.y+=Math.sin(time*settings.driftFrequency+p.phase)*dt*settings.drift}}particles=particles.filter(p=>p.travel<settings.travel)}background();drawSpray();if(document.getElementById('rain').checked)drawRain();requestAnimationFrame(frame)}
-function togglePause(){paused=!paused;document.getElementById('pause').textContent=paused?'Resume':'Pause';document.getElementById('pause').setAttribute('aria-pressed',String(paused))}
-document.getElementById('send').onclick=()=>{sendGust();document.getElementById('status').textContent='Gust sent'+(paused?' — resume to watch it':'')};document.getElementById('pause').onclick=togglePause;
-document.getElementById('direction').onchange=e=>{if(e.target.value==='custom')return;settings.angle={cross:83,toward:29,head:0}[e.target.value];syncControls();particles=[];sendGust()};
-canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,yaw,pitch};canvas.setPointerCapture(e.pointerId)};canvas.onpointermove=e=>{if(drag){yaw=Math.atan2(Math.sin(drag.yaw-(e.clientX-drag.x)*.003),Math.cos(drag.yaw-(e.clientX-drag.x)*.003));pitch=Math.max(-.25,Math.min(.25,drag.pitch+(e.clientY-drag.y)*.001))}};canvas.onpointerup=canvas.onpointercancel=()=>{drag=null};
-window.addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName))return;if(e.code==='Space'){e.preventDefault();togglePause()}if(e.code==='KeyG')sendGust()});
+function sync(){for(const [k,els] of Object.entries(inputs)){if(els.length===1)els[0].checked=P[k];else{els[0].value=P[k];els[1].value=P[k]}}}
+function save(){try{localStorage.setItem('gustStudy',JSON.stringify(P))}catch(e){}}
+try{const s=JSON.parse(localStorage.getItem('gustStudy'));if(s)for(const k in DEF)if(typeof s[k]===typeof DEF[k])P[k]=s[k]}catch(e){}
+const presetSel=document.getElementById('preset');
+PRESETS.forEach(([n],i)=>presetSel.add(new Option(n,i)));presetSel.selectedIndex=-1;
+presetSel.onchange=()=>{const [n,t,v]=PRESETS[presetSel.value];Object.assign(P,DEF,v);sync();save();document.getElementById('presetText').textContent=t;clearGusts();sendGust()};
+document.getElementById('reset').onclick=()=>{Object.assign(P,DEF);sync();save();presetSel.selectedIndex=0;document.getElementById('presetText').textContent=PRESETS[0][1]};
+document.getElementById('copy').onclick=async()=>{const changed=Object.fromEntries(Object.entries(P).filter(([k,v])=>v!==DEF[k]));const text=JSON.stringify({changedFromGame:changed,all:P},null,1);try{await navigator.clipboard.writeText(text);status('Settings copied to the clipboard.')}catch(e){prompt('Copy the settings:',JSON.stringify(changed))}};
+function status(t){document.getElementById('status').textContent=t}
+sync();
 
-function preset(){return{format:'rain-gust-study',version:1,settings:{...settings},tint:document.getElementById('tint').value,rain:document.getElementById('rain').checked,view:{yaw,pitch}}}
-function validatePreset(data){
- if(!data||data.format!=='rain-gust-study'||data.version!==1)throw Error('Unsupported preset format or version.');
- const result={};
- for(const [key,d] of Object.entries(schema)){
-  const v=data.settings?.[key];
-  if(typeof v!=='number'||!Number.isFinite(v)||v<d.min||v>d.max||(d.step===1&&!Number.isInteger(v)))throw Error('Invalid or missing setting: '+d.label);
-  result[key]=v;
+// ---------------------------------------------------------------------------------------------------------------
+// WebGL
+const canvas=document.getElementById('scene');
+const gl=canvas.getContext('webgl2',{antialias:true,premultipliedAlpha:false,alpha:false});
+if(!gl){status('WebGL2 is not available in this browser.');throw Error('no webgl2')}
+
+const SCENE_VS=`#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;layout(location=1) in vec3 aNormal;layout(location=2) in vec3 aColour;
+uniform mat4 uProj;uniform mat4 uView;uniform vec3 uCam;
+out vec3 vRel;out vec3 vNormal;out vec3 vColour;out vec3 vWorld;
+void main(){vWorld=aPos;vRel=aPos-uCam;vNormal=aNormal;vColour=aColour;gl_Position=uProj*uView*vec4(vRel,1.0);}`;
+const SCENE_FS=`#version 300 es
+precision highp float;
+in vec3 vRel;in vec3 vNormal;in vec3 vColour;in vec3 vWorld;
+uniform vec3 uFog;uniform float uHaze;uniform float uLight;uniform int uGround;
+out vec4 outColor;
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void main(){
+ vec3 c=vColour;
+ if(uGround==1){vec2 b=floor(vWorld.xz);float n=h(b);c=mix(vec3(.29,.43,.21),vec3(.38,.52,.27),n);if(h(b+17.0)>.93)c=vec3(.42,.3,.2);}
+ float lambert=max(dot(normalize(vNormal),normalize(vec3(.3,.85,.4))),0.0);
+ c*=uLight*(.55+.45*lambert);
+ float d=length(vRel);
+ outColor=vec4(mix(c,uFog,1.0-exp(-(uHaze+.006)*d)),1.0);
+}`;
+
+// rain.vsh, ported to GLSL ES 3.00. Changes: lattice wraps with mod() (negative % is undefined in ES).
+const RAIN_VS=`#version 300 es
+precision highp float;precision highp int;
+uniform mat4 uProj;uniform mat4 uView;uniform vec2 uViewport;
+uniform float uFall;uniform float uSpeedScale;uniform vec3 uCamWrap;uniform vec2 uFieldWrap;uniform float uNearLayer;
+uniform float uIntensity;uniform float uPopulation;uniform vec3 uSize;uniform vec3 uWind;uniform vec2 uWindDrift;
+uniform float uBox;uniform float uStreak;uniform float uWidth;uniform vec3 uCamVelocity;uniform float uOpacity;
+uniform float uHaze;
+out vec3 vRel;flat out vec2 vScreenTail;flat out vec2 vDirection;out float vAlpha;flat out vec2 vSide;
+flat out float vHalfPixels;flat out float vLengthRatio;flat out vec3 vDrop;
+const float MIN_PIXELS=1.5;
+const vec2 CORNERS[6]=vec2[6](vec2(-1,0),vec2(1,0),vec2(1,1),vec2(-1,0),vec2(1,1),vec2(-1,1));
+uint hash(uint x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return x;}
+float random(inout uint state){state=hash(state);return float(state>>8)*(1.0/16777216.0);}
+float lattice(ivec2 c,int period){c=ivec2(mod(vec2(c),float(period)));
+ return float(hash(uint(c.x)*0x8da6b343u^uint(c.y)*0xd8163841u^uint(period))>>8)*(1.0/16777216.0);}
+float tiledNoise(vec2 p,int period){vec2 cell=floor(p);vec2 f=p-cell;f=f*f*(3.0-2.0*f);ivec2 c=ivec2(cell);
+ return mix(mix(lattice(c,period),lattice(c+ivec2(1,0),period),f.x),mix(lattice(c+ivec2(0,1),period),lattice(c+ivec2(1,1),period),f.x),f.y);}
+float density(vec2 wrappedXZ){vec2 p=(wrappedXZ-mod(uWindDrift,uBox))/uBox;
+ float n=.65*tiledNoise(p*4.0,4)+.35*tiledNoise(p*8.0+.37,8);float floorDensity=mix(.35,.7,uIntensity);
+ return mix(floorDensity,1.0,smoothstep(.25,.75,n));}
+const int MAX_GUSTS=24;uniform vec4 uGustA[MAX_GUSTS];uniform vec4 uGustB[MAX_GUSTS];uniform vec4 uGustC[MAX_GUSTS];uniform int uGustCount;
+float gustProfile(int i,vec3 p){vec2 d=p.xz-uGustA[i].xz;vec2 dir=uGustB[i].xy;float along=dot(d,dir)/uGustB[i].z;
+ float across=dot(d,vec2(-dir.y,dir.x))/uGustB[i].w;float h=p.y-uGustA[i].y;
+ return uGustA[i].w*exp(-along*along-across*across)*smoothstep(-1.0,1.0,h)*(1.0-smoothstep(uGustC[i].x-3.0,uGustC[i].x,h));}
+float gustAmount(vec3 p){float a=0.0;for(int i=0;i<uGustCount;i++)a+=gustProfile(i,p);return min(a,1.0);}
+vec2 gustWind(vec3 p){vec2 w=vec2(0.0);for(int i=0;i<uGustCount;i++)w+=uGustB[i].xy*(uGustC[i].y*gustProfile(i,p));return w;}
+void hide(){gl_Position=vec4(2,2,2,1);vRel=vec3(0);vScreenTail=vec2(0);vDirection=vec2(0);vAlpha=0.0;vSide=vec2(0);vHalfPixels=0.0;vLengthRatio=0.0;vDrop=vec3(0);}
+void main(){
+ uint particle=uint(gl_InstanceID)|(uint(uNearLayer)<<28u);
+ uint state=particle*0x9e3779b9u+0x632be5abu;
+ vec3 seed=vec3(random(state),random(state),random(state));
+ float size=random(state);size*=sqrt(size);
+ float speed=mix(22.0,34.0,sqrt(size))*mix(.9,1.1,random(state));
+ float width=uWidth*mix(.65,1.9,size);
+ float brightness=mix(.65,1.1,sqrt(size))*mix(.85,1.15,random(state));
+ float exposure=uStreak*mix(.65,1.35,random(state));
+ float threshold=random(state);
+ vec3 drop=vec3(random(state),random(state),random(state)<.5?-1.0:1.0);
+ vec3 velocity=vec3(uWind.x,-speed*uSpeedScale,uWind.z);
+ vec3 travel=vec3(uWindDrift.x,-speed*uFall,uWindDrift.y);
+ vec3 head=mod(seed*uSize-uCamWrap+travel,uSize)-.5*uSize;
+ vec2 wrapped=head.xz+uFieldWrap;
+ float visible=smoothstep(threshold-.1,threshold+.1,density(wrapped)+.6*gustAmount(head));
+ if(visible<=0.0){hide();return;}
+ velocity.xz+=gustWind(head);
+ vec3 tail=head-(velocity-uCamVelocity)*exposure;
+ vec4 clipHead=uProj*uView*vec4(head,1.0);vec4 clipTail=uProj*uView*vec4(tail,1.0);
+ if(clipHead.w<.05||clipTail.w<.05){hide();return;}
+ vec2 corner=CORNERS[gl_VertexID];vec4 clip=corner.y>.5?clipHead:clipTail;
+ vec2 screenHead=clipHead.xy/clipHead.w*.5*uViewport;vec2 screenTail=clipTail.xy/clipTail.w*.5*uViewport;
+ vec2 direction=screenHead-screenTail;float streakPixels=max(sqrt(dot(direction,direction)),.01);
+ direction=streakPixels>.01?direction/streakPixels:vec2(0,1);vec2 side=vec2(-direction.y,direction.x);
+ float pixels=width*uProj[1][1]*.5*uViewport.y/max(.5*(clipHead.w+clipTail.w),.05);
+ float distance=length(head);
+ float defocus=uNearLayer*2.5*(1.0-smoothstep(.7,3.0,distance));
+ float drawn=sqrt(max(pixels,MIN_PIXELS)*max(pixels,MIN_PIXELS)+defocus*defocus);
+ float halfWidth=.5*drawn;float end=corner.y>.5?1.0:-1.0;
+ clip.xy+=(side*corner.x+direction*end)*halfWidth*2.0/uViewport*clip.w;
+ float edge=(1.0-smoothstep(.3*uSize.x,.5*uSize.x-1.5,length(head.xz)))*(1.0-smoothstep(.35*uSize.y,.5*uSize.y,abs(head.y)));
+ float fieldBlend=smoothstep(6.0,10.0,distance);
+ float near=mix(fieldBlend,1.0-fieldBlend,uNearLayer)*smoothstep(.5,1.5,distance);
+ edge=mix(edge,1.0,uNearLayer);
+ vRel=corner.y>.5?head:tail;vScreenTail=screenTail;vDirection=direction;vSide=side;vHalfPixels=halfWidth;
+ vLengthRatio=streakPixels/halfWidth;vDrop=drop;
+ float populationFade=clamp(uPopulation-float(gl_InstanceID),0.0,1.0);
+ vAlpha=uOpacity*brightness*visible*edge*near*(pixels/drawn)*populationFade*exp(-uHaze*distance);
+ gl_Position=clip;
+}`;
+// rain.fsh without the scene refraction (no scene copy here) and with a single tint instead of the biome map.
+const RAIN_FS=`#version 300 es
+precision highp float;
+uniform vec3 uTint;uniform float uLight;uniform float uGroundRel;uniform vec2 uViewport;
+in vec3 vRel;flat in vec2 vScreenTail;flat in vec2 vDirection;in float vAlpha;flat in vec2 vSide;
+flat in float vHalfPixels;flat in float vLengthRatio;flat in vec3 vDrop;
+out vec4 outColor;
+float gaussian(float x){return exp(-x*x);}
+void main(){
+ vec2 pixel=gl_FragCoord.xy-.5*uViewport-vScreenTail;
+ vec2 quad=vec2(dot(pixel,vSide)/vHalfPixels,dot(pixel,vDirection)/(vLengthRatio*vHalfPixels));
+ float t=quad.y;float beyond=max(max(-t,t-1.0),0.0)*vLengthRatio;float along=clamp(t,0.0,1.0);
+ float taper=mix(.75,1.0,smoothstep(0.0,.8,along));float across=quad.x/taper;float d2=across*across+beyond*beyond;
+ if(d2>=1.0||vRel.y<uGroundRel)discard;
+ float body=(1.0-d2)*(.65+.35*exp(-2.2*d2));float shutter=mix(.55,1.0,smoothstep(0.0,.65,along));
+ float highlight=gaussian((along-mix(.45,.85,vDrop.x))/.24);float alpha=vAlpha*body*shutter;
+ if(!(alpha>=.002))discard;
+ vec3 tint=uLight*uTint;vec3 colour=tint;
+ float glint=gaussian((across-.35*vDrop.z)/.28);colour*=.75+.25*vDrop.y;colour+=tint*glint*highlight*mix(.1,.5,vDrop.y);
+ outColor=vec4(colour,min(alpha,.85));
+}`;
+
+// gust_spray.vsh/fsh with the hard-coded preset values turned into uniforms. With uRadial = 0 and the defaults this
+// is the game's shader; uRadial = 1 stretches by screen motion, so patches flying at you streak outwards too.
+const SPRAY_VS=`#version 300 es
+precision highp float;
+uniform mat4 uProj;uniform mat4 uView;uniform vec2 uViewport;
+const int MAX_PATCHES=96;uniform vec4 uPatchPosition[MAX_PATCHES];uniform vec4 uPatchDetail[MAX_PATCHES];
+uniform vec2 uPatchSize;uniform float uStretch;uniform float uRadial;uniform float uBlurStrength;uniform float uBlurCap;uniform float uAlongBlur;
+out vec2 vUV;out vec3 vRel;flat out float vOpacity;flat out float vSeed;flat out vec2 vBlur;
+const vec2 CORNERS[6]=vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+void main(){
+ vec4 item=uPatchPosition[gl_InstanceID];vec4 detail=uPatchDetail[gl_InstanceID];
+ vec3 centre=(uView*vec4(item.xyz,1.0)).xyz;vec3 velocity=mat3(uView)*vec3(detail.x,0.0,detail.y);
+ vec2 motion=velocity.xy*max(-centre.z,.01)+centre.xy*velocity.z;
+ vec2 along=length(motion)>1e-5?normalize(motion):vec2(1,0);vec2 across=vec2(-along.y,along.x);
+ float sideways=mix(abs(velocity.x),min(1.0,length(motion)/max(-centre.z,.01)),uRadial);
+ float stretch=1.0+(uStretch-1.0)*(.35+.65*sideways);
+ vec2 halfSize=.5*item.w*uPatchSize*vec2(stretch,1.0);
+ vec2 corner=CORNERS[gl_VertexID];vec2 offset=along*corner.x*halfSize.x+across*corner.y*halfSize.y;
+ vec3 viewPoint=centre+vec3(offset,0.0);
+ vUV=corner;vRel=item.xyz+transpose(mat3(uView))*vec3(offset,0.0);
+ vOpacity=detail.z*smoothstep(.4,2.8,-centre.z);vSeed=detail.w;
+ float pixelsPerBlock=.5*uViewport.y*uProj[1][1]/max(-centre.z,.1);
+ float blurWorld=min(.14*uBlurStrength,uBlurCap/max(pixelsPerBlock,.001));
+ vBlur=blurWorld*vec2(mix(1.0,uAlongBlur,sideways),1.0)/halfSize;
+ gl_Position=centre.z<-.18?uProj*vec4(viewPoint,1.0):vec4(2,2,2,1);
+}`;
+const SPRAY_FS=`#version 300 es
+precision highp float;precision highp int;
+uniform vec3 uColour;uniform float uHaze;uniform float uGroundRel;
+uniform int uLobes;uniform float uLobeSize;uniform float uLobeVar;uniform float uDensity;uniform float uEdge;
+in vec2 vUV;in vec3 vRel;flat in float vOpacity;flat in float vSeed;flat in vec2 vBlur;
+out vec4 outColor;
+const uint TEXTURE_SEEDS[20]=uint[20](24128u,2758759166u,2940592524u,3072996714u,1573948952u,1690115862u,112390116u,3255286786u,
+ 2236928752u,1933375534u,54477628u,1959722906u,656968904u,3281731142u,289422228u,274096178u,1891310496u,3929559390u,1050622188u,216546762u);
+float random(inout uint state){state=state*1664525u+1013904223u;return float(state)*(1.0/4294967296.0);}
+void main(){
+ if(vOpacity<=0.0||vRel.y<uGroundRel)discard;
+ uint state=TEXTURE_SEEDS[int(vSeed)];float density=0.0;
+ for(int i=0;i<uLobes;i++){
+  float cx=mix(-.55,.55,random(state));float cy=mix(-.4,.4,random(state));
+  float rx=uLobeSize*mix(1.0-uLobeVar,1.0+uLobeVar,random(state));float ry=uLobeSize*mix(1.0-uLobeVar,1.0+uLobeVar,random(state));
+  float amplitude=mix(.3,.8,random(state));vec2 radius=vec2(rx,ry);vec2 blurred=sqrt(radius*radius+4.0*vBlur*vBlur);
+  vec2 d=(vUV-vec2(cx,cy))/blurred;density+=amplitude*(rx*ry/(blurred.x*blurred.y))*exp(-2.0*dot(d,d));
  }
- if(typeof data.tint!=='string'||!/^#[0-9a-f]{6}$/i.test(data.tint))throw Error('Invalid spray colour.');
- if(typeof data.rain!=='boolean'||!Number.isFinite(data.view?.yaw)||!Number.isFinite(data.view?.pitch)||Math.abs(data.view.yaw)>Math.PI||Math.abs(data.view.pitch)>.25)throw Error('Invalid view settings.');
- return{...data,settings:result};
+ vec2 edge=1.0-smoothstep(vec2(uEdge),vec2(1.0),abs(vUV));
+ float a=min(.95,density*uDensity)*edge.x*edge.y*vOpacity*exp(-uHaze*length(vRel));
+ outColor=vec4(uColour*a,a);
+}`;
+
+function compile(vs,fs){const p=gl.createProgram();for(const [type,src] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){status('Shader error, see console');throw Error(gl.getShaderInfoLog(s))}gl.attachShader(p,s)}gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));const u={};const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);for(let i=0;i<n;i++){const name=gl.getActiveUniform(p,i).name.replace(/\[0\]$/,'');u[name]=gl.getUniformLocation(p,name)}return{p,u}}
+const sceneProg=compile(SCENE_VS,SCENE_FS),rainProg=compile(RAIN_VS,RAIN_FS),sprayProg=compile(SPRAY_VS,SPRAY_FS);
+const emptyVao=gl.createVertexArray();
+
+// Scene: a flat grass field with blocky trees, world y = 0 at the ground, eye at 1.62.
+let seedState=24128;function rnd(){seedState=(Math.imul(seedState,1664525)+1013904223)|0;return(seedState>>>0)/4294967296}
+const verts=[];
+function box(x0,y0,z0,x1,y1,z1,c){const f=[[[1,0,0],[[x1,y0,z0],[x1,y1,z0],[x1,y1,z1],[x1,y0,z1]]],[[-1,0,0],[[x0,y0,z1],[x0,y1,z1],[x0,y1,z0],[x0,y0,z0]]],[[0,1,0],[[x0,y1,z0],[x0,y1,z1],[x1,y1,z1],[x1,y1,z0]]],[[0,-1,0],[[x0,y0,z1],[x0,y0,z0],[x1,y0,z0],[x1,y0,z1]]],[[0,0,1],[[x1,y0,z1],[x1,y1,z1],[x0,y1,z1],[x0,y0,z1]]],[[0,0,-1],[[x0,y0,z0],[x0,y1,z0],[x1,y1,z0],[x1,y0,z0]]]];for(const [n,q] of f)for(const i of [0,1,2,0,2,3])verts.push(...q[i],...n,...c)}
+const G=400;verts.push(-G,0,-G,0,1,0,0,0,0, -G,0,G,0,1,0,0,0,0, G,0,G,0,1,0,0,0,0, -G,0,-G,0,1,0,0,0,0, G,0,G,0,1,0,0,0,0, G,0,-G,0,1,0,0,0,0);
+for(let i=0;i<160;i++){const a=rnd()*Math.PI*2,d=14+rnd()*rnd()*150,x=Math.floor(Math.cos(a)*d),z=Math.floor(Math.sin(a)*d),h=4+Math.floor(rnd()*3);
+ box(x,0,z,x+1,h,z+1,[.36,.27,.17]);const l=[.17+rnd()*.05,.33+rnd()*.06,.15];box(x-2,h-2,z-2,x+3,h+1,z+3,l);box(x-1,h+1,z-1,x+2,h+2,z+2,l)}
+for(let i=0;i<500;i++){const x=Math.floor((rnd()-.5)*90),z=Math.floor((rnd()-.5)*90);if(x*x+z*z<9)continue;const c=[.3,.48+rnd()*.1,.2];box(x+.3,0,z+.3,x+.7,.4+rnd()*.5,z+.7,c)}
+const sceneVao=gl.createVertexArray();gl.bindVertexArray(sceneVao);const vbo=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,vbo);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);
+for(let i=0;i<3;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,3,gl.FLOAT,false,36,i*12)}
+const sceneCount=verts.length/9;gl.bindVertexArray(null);
+
+// ---------------------------------------------------------------------------------------------------------------
+// Camera
+const EYE=1.62,CAM=[0,EYE,0];
+let yaw=0,pitch=.05,w=1,h=1;
+function resize(){const r=canvas.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);w=Math.max(1,Math.round(r.width*d));h=Math.max(1,Math.round(r.height*d));canvas.width=w;canvas.height=h}
+new ResizeObserver(resize).observe(canvas);resize();
+function mul(a,b){const o=new Float32Array(16);for(let c=0;c<4;c++)for(let r=0;r<4;r++){let s=0;for(let k=0;k<4;k++)s+=a[k*4+r]*b[c*4+k];o[c*4+r]=s}return o}
+function perspective(fovy,aspect,n,f){const t=1/Math.tan(fovy/2);return new Float32Array([t/aspect,0,0,0,0,t,0,0,0,0,(f+n)/(n-f),-1,0,0,2*f*n/(n-f),0])}
+function viewMatrix(){const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ const ry=new Float32Array([cy,0,-sy,0,0,1,0,0,sy,0,cy,0,0,0,0,1]),rx=new Float32Array([1,0,0,0,0,cp,sp,0,0,-sp,cp,0,0,0,0,1]);return mul(rx,ry)}
+let drag=null;
+canvas.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,yaw,pitch};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing'};
+canvas.onpointermove=e=>{if(!drag)return;yaw=drag.yaw+(e.clientX-drag.x)*.004;pitch=Math.max(-1.3,Math.min(1.3,drag.pitch+(e.clientY-drag.y)*.004))};
+canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='grab'};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Wind (Wind.java) and gusts (Gusts.java, GustSpray.java). World coordinates; the camera sits at x = z = 0.
+const MAX_GUSTS=24;
+const gusts=Array.from({length:MAX_GUSTS},()=>({life:0}));
+let mist=[],streaks=[],nextEvent=1,atCamera=0;
+const wind={dirX:0,dirZ:1,speed:0,gustStrength:0,driftX:0,driftZ:0,fall:0};
+function smoothstep(a,b,x){const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)}
+function ramp(v){return smoothstep(.4,.7,v)}
+function between(a,b){return a+Math.random()*(b-a)}
+function variation(){return 1-P.variation+2*P.variation*Math.random()}
+function opacityVariation(){return P.opacityMin+P.opacityRange*Math.pow(Math.random(),P.opacitySkew)}
+function severity(){return Math.max(0,Math.min(1,(P.wind-.5)/.5))}
+function travelSpeed(){return P.speedBase+P.speedPerWind*wind.speed}
+function updateWind(dt){
+ // Config.windDirection 0 blows towards +z, which is straight into the default view.
+ const yawW=(P.windDir+180)*Math.PI/180;wind.dirX=Math.sin(yawW);wind.dirZ=-Math.cos(yawW);
+ wind.speed=15*P.wind;
+ wind.gustStrength=ramp(P.intensity)*ramp(P.wind)*(wind.speed*(.4+.8*P.intensity)+4*P.intensity*P.intensity);
+ const speedScale=.45+.75*P.intensity;
+ wind.fall=(wind.fall+dt*speedScale)%3600;wind.driftX=(wind.driftX+dt*wind.dirX*wind.speed)%15360;wind.driftZ=(wind.driftZ+dt*wind.dirZ*wind.speed)%15360;
 }
-function applyPreset(data){
- const valid=validatePreset(data);
- Object.assign(settings,valid.settings);syncControls();
- document.getElementById('tint').value=valid.tint;document.getElementById('rain').checked=valid.rain;
- document.getElementById('direction').value='custom';yaw=valid.view.yaw;pitch=valid.view.pitch;
- texturesDirty=true;particles=[];untilNext=settings.rate>0?60/settings.rate:1;resize();sendGust();
+function clearGusts(){for(const g of gusts)g.life=0;mist=[];streaks=[]}
+function sendGust(){spawnGust(severity())}
+function spawnGust(sev){
+ const g=gusts.find(g=>g.life<=0);if(!g)return;
+ const angle=Math.atan2(wind.dirZ,wind.dirX)+(Math.random()*2-1)*P.angleJitter*Math.PI/180;
+ const dirX=Math.cos(angle),dirZ=Math.sin(angle);
+ const halfDepth=(1.5+sev)*variation(),halfWidth=8*variation(),upwind=P.upwind*variation(),lateral=(Math.random()*2-1)*P.lateral*variation();
+ Object.assign(g,{x:CAM[0]-dirX*upwind-dirZ*lateral,z:CAM[2]-dirZ*upwind+dirX*lateral,bottom:0,dirX,dirZ,halfDepth,halfWidth,
+  height:4.3*variation(),speedFactor:variation(),forceFactor:variation(),travelLimit:P.travel*variation(),fadeIn:4*variation(),fadeOut:13*variation()});
+ g.life=g.travelLimit;
+ const opacity=(1+.2*sev)*opacityVariation();
+ const common={dirX,dirZ,opacity,travelLimit:g.travelLimit,fadeIn:g.fadeIn,fadeOut:g.fadeOut,age:0,travel:0};
+ const thickness=(1.1+.3*sev)*variation(),low=.5*variation(),spread=3.3*variation(),delay=.06*variation(),drift=.04*variation(),driftFrequency=.7*variation();
+ const count=Math.max(1,Math.round((16+16*sev)*variation()*P.mistCount));
+ for(let i=0;i<count&&P.mistCount>0;i++){const along=between(-halfDepth,halfDepth),across=between(-halfWidth,halfWidth);
+  mist.push({...common,x:g.x+dirX*along-dirZ*across,y:g.bottom+low+between(0,spread),z:g.z+dirZ*along+dirX*across,speedFactor:g.speedFactor,
+   delay:between(0,delay),scale:thickness*between(.45,1.55),seed:Math.floor(Math.random()*20),phase:between(0,Math.PI*2),drift,driftFrequency})}
+ if(mist.length>1024)mist=mist.slice(-1024);
+ const sCount=Math.round(P.streakCount*variation());
+ for(let i=0;i<sCount;i++){const along=between(-halfDepth,halfDepth),across=between(-halfWidth,halfWidth)*P.streakAcross;
+  streaks.push({...common,x:g.x+dirX*along-dirZ*across,y:g.bottom+between(P.streakLow,P.streakLow+P.streakSpreadY),z:g.z+dirZ*along+dirX*across,
+   speedFactor:g.speedFactor*P.streakSpeed*between(.9,1.1),delay:between(0,P.streakDelay),scale:between(.6,1.4),seed:Math.floor(Math.random()*20),phase:between(0,Math.PI*2),drift:.15,driftFrequency:2})}
+ if(streaks.length>1024)streaks=streaks.slice(-1024);
+}
+function updatePatches(list,dt,speed){
+ for(const p of list){const active=Math.max(0,dt-p.delay);p.delay=Math.max(0,p.delay-dt);p.age+=active;const d=speed*p.speedFactor*active;
+  p.travel+=d;p.x+=p.dirX*d;p.z+=p.dirZ*d;p.y+=Math.sin(p.age*p.driftFrequency+p.phase)*active*p.drift}
+ return list.filter(p=>p.travel<p.travelLimit);
+}
+const GA=new Float32Array(4*MAX_GUSTS),GB=new Float32Array(4*MAX_GUSTS),GC=new Float32Array(4*MAX_GUSTS);let gustCount=0;
+function profileAt(g,dx,dy,dz,env){const along=(dx*g.dirX+dz*g.dirZ)/g.halfDepth,across=(-dx*g.dirZ+dz*g.dirX)/g.halfWidth;
+ return env*Math.exp(-along*along-across*across)*smoothstep(-1,1,dy)*(1-smoothstep(g.height-3,g.height,dy))}
+function updateGusts(dt){
+ const speed=travelSpeed();
+ mist=updatePatches(mist,dt,speed);streaks=updatePatches(streaks,dt,speed);
+ for(const g of gusts){if(g.life<=0)continue;const d=Math.min(g.life,speed*g.speedFactor*dt);g.x+=g.dirX*d;g.z+=g.dirZ*d;g.life-=d}
+ const activation=smoothstep(.4,.5,Math.min(P.intensity,P.wind)),sev=severity();
+ const rate=2*activation*(1+2*sev)*P.rateScale;
+ if(rate>0&&dt>0){nextEvent-=rate*dt;while(nextEvent<=0){spawnGust(sev);nextEvent+=Math.max(1e-6,-Math.log(1-Math.random())*variation())}}
+ gustCount=0;atCamera=0;
+ for(const g of gusts){if(g.life<=0)continue;const travel=g.travelLimit-g.life;
+  const env=smoothstep(0,g.fadeIn,travel)*(1-smoothstep(g.travelLimit-g.fadeOut,g.travelLimit,travel));
+  const rx=g.x-CAM[0],rz=g.z-CAM[2],bottom=g.bottom-CAM[1],i=gustCount*4;
+  GA.set([rx,bottom,rz,env],i);GB.set([g.dirX,g.dirZ,g.halfDepth,g.halfWidth],i);GC.set([g.height,wind.gustStrength*g.forceFactor*P.gustForce,0,0],i);
+  atCamera+=profileAt(g,-rx,-bottom,-rz,env);gustCount++}
+ atCamera=Math.min(atCamera,1);
 }
 
-const builtInPresets=[{"name":"Current defaults","description":"The current balance: quick, faint spray with a clear gap between pulses.","settings":{}},{"name":"Storm bite","description":"A little faster and closer, with a tighter pulse aimed past your face.","settings":{"speed":65,"opacity":0.065,"depth":1.5,"delay":0.02,"spread":10,"heightSpread":2.4,"altitude":0.7,"lateral":3,"rate":72}},{"name":"Hard rain","description":"Frequent small bursts add pressure without filling the whole view.","settings":{"speed":72,"opacity":0.05,"size":0.8,"count":16,"depth":1.6,"delay":0.02,"rate":115,"spread":12,"heightSpread":2.8}},{"name":"Sudden squall","description":"Stronger isolated hits with longer quiet intervals.","settings":{"speed":95,"opacity":0.085,"count":15,"depth":1.2,"delay":0.01,"rate":24,"spread":11,"lateral":3,"fadeIn":2,"fadeOut":9}},{"name":"Fine spray","description":"Many tiny, faint patches give a sharp spray sensation.","settings":{"speed":80,"opacity":0.035,"size":0.6,"count":24,"depth":1.4,"delay":0.02,"rate":110,"softness":0.9,"spread":10,"heightSpread":2.2}},{"name":"Sideways lash","description":"Compact bursts sweep quickly across the field.","settings":{"angle":80,"speed":85,"opacity":0.07,"size":0.85,"depth":1.5,"delay":0.02,"spread":9,"heightSpread":2.4,"rate":85,"stretch":1.2}},{"name":"Headwind","description":"Brief pulses approach directly at eye height.","settings":{"angle":0,"speed":75,"opacity":0.055,"depth":1.2,"delay":0.01,"spread":8,"lateral":1.5,"altitude":1,"heightSpread":1.8,"rate":75,"nearFade":1.8}},{"name":"Glancing blows","description":"Fast narrow packets pass to either side with more variation in aim.","settings":{"angle":18,"speed":90,"opacity":0.07,"spread":6,"lateral":8,"depth":1.2,"delay":0.02,"rate":95,"count":9}},{"name":"Low scud","description":"Small spray patches race just above the grass.","settings":{"angle":65,"speed":65,"opacity":0.075,"height":1.2,"altitude":0.3,"heightSpread":0.8,"spread":12,"depth":1.6,"delay":0.02,"rate":90,"stretch":1.15}},{"name":"Ground sweep","description":"A broad, sparse sweep of spray close to the ground.","settings":{"angle":48,"speed":80,"opacity":0.05,"count":18,"altitude":0.3,"heightSpread":1.2,"spread":22,"depth":1.8,"delay":0.03,"height":1.4,"rate":65}},{"name":"Cold needles","description":"Very small rapid flashes of spray, with little stretch.","settings":{"speed":115,"opacity":0.045,"size":0.5,"count":22,"spread":9,"depth":0.8,"delay":0.01,"rate":135,"stretch":1,"softness":0.65,"lobeX":0.23,"lobeY":0.23}},{"name":"Broken gusts","description":"Irregular patches with open gaps and a little variation in speed.","settings":{"speed":68,"opacity":0.075,"count":10,"sizeVariation":0.55,"spread":16,"depth":2,"delay":0.06,"rate":80,"speedVariation":0.06,"lobes":6,"lobeVariation":0.5}},{"name":"Soft impact","description":"Soft edges on compact, fast pulses.","settings":{"speed":78,"opacity":0.08,"softness":1.25,"blurCap":42,"depth":1.3,"delay":0.02,"count":12,"spread":10,"rate":70,"edge":0.4}},{"name":"Dry gaps","description":"Occasional sharp hits leave time to see the storm between them.","settings":{"speed":100,"opacity":0.09,"count":13,"depth":1,"delay":0.01,"rate":18,"spread":10,"lateral":3,"fadeOut":8}},{"name":"Driving storm","description":"Frequent fast pulses with restrained opacity.","settings":{"speed":100,"opacity":0.045,"count":16,"size":0.85,"depth":1.4,"delay":0.02,"rate":180,"spread":13,"heightSpread":2.8,"stretch":1.15}},{"name":"Violent bursts","description":"Very fast, tight packets with a stronger momentary impact.","settings":{"speed":145,"opacity":0.08,"count":18,"depth":1,"delay":0.01,"rate":85,"spread":10,"lateral":2,"fadeIn":2,"fadeOut":8,"nearFade":1.6}},{"name":"Broad front","description":"A wide, thin sweep containing sparse individual patches.","settings":{"speed":90,"opacity":0.055,"count":22,"spread":30,"depth":1.2,"delay":0.02,"rate":45,"heightSpread":3,"lateral":7}},{"name":"Tattered spray","description":"Smaller uneven fragments travel together in a quick burst.","settings":{"speed":82,"opacity":0.065,"size":0.8,"count":19,"lobes":5,"lobeX":0.22,"lobeY":0.26,"lobeVariation":0.55,"textureSpreadY":0.55,"contrast":1.2,"depth":1.5,"delay":0.03,"rate":95,"spread":12}},{"name":"Storm flecks","description":"Very faint, frequent small patches keep the air feeling busy.","settings":{"speed":95,"opacity":0.025,"size":0.65,"count":16,"depth":1,"delay":0.01,"rate":240,"spread":12,"heightSpread":2.5,"softness":0.85}},{"name":"Peak squall","description":"Fast, frequent impacts for the harshest part of a storm.","settings":{"speed":125,"opacity":0.055,"size":0.85,"count":18,"depth":1.2,"delay":0.02,"rate":150,"spread":11,"lateral":3,"altitude":0.6,"heightSpread":2.7,"nearFade":1.8,"fadeIn":2,"fadeOut":9}}];
-function builtInPreset(index){
- const entry=builtInPresets[index];
- if(!entry)throw Error('Unknown built-in preset.');
- return{format:'rain-gust-study',version:1,
-  settings:{...Object.fromEntries(Object.entries(schema).map(([k,d])=>[k,d.value])),...entry.settings},
-  tint:'#b5bebe',rain:document.getElementById('rain').checked,view:{yaw,pitch}};
+// ---------------------------------------------------------------------------------------------------------------
+// Drawing
+const DROPS=262144,NEAR_DROPS=8192,NEAR_SIZE=24,RAIN_XZ=80,RAIN_Y=64;
+const NEAR_DENSITY_SCALE=(DROPS/(RAIN_XZ*RAIN_XZ*RAIN_Y))/(NEAR_DROPS/(NEAR_SIZE**3));
+const TINT=[127/255,167/255,241/255]; // WATER_COLOUR mixed half and half with BIOME_FOG_COLOUR
+const POS=new Float32Array(96*4),DET=new Float32Array(96*4);
+function drawPatches(list,style,proj,view,haze,light){
+ const u=sprayProg.u;gl.useProgram(sprayProg.p);
+ gl.uniformMatrix4fv(u.uProj,false,proj);gl.uniformMatrix4fv(u.uView,false,view);gl.uniform2f(u.uViewport,w,h);
+ gl.uniform2f(u.uPatchSize,style.width,style.height);gl.uniform1f(u.uStretch,style.stretch);gl.uniform1f(u.uRadial,style.radial?1:0);
+ gl.uniform1f(u.uBlurStrength,style.blur);gl.uniform1f(u.uBlurCap,style.blurCap*(h/1080));gl.uniform1f(u.uAlongBlur,style.alongBlur);
+ const b=light*style.brightness;gl.uniform3f(u.uColour,b*181/255,b*190/255,b*190/255);gl.uniform1f(u.uHaze,haze);gl.uniform1f(u.uGroundRel,-EYE);
+ gl.uniform1i(u.uLobes,style.lobes);gl.uniform1f(u.uLobeSize,style.lobeSize);gl.uniform1f(u.uLobeVar,style.lobeVar);gl.uniform1f(u.uDensity,style.density);gl.uniform1f(u.uEdge,style.edge);
+ let n=0;const flush=()=>{if(!n)return;gl.uniform4fv(u.uPatchPosition,POS,0,n*4);gl.uniform4fv(u.uPatchDetail,DET,0,n*4);gl.drawArraysInstanced(gl.TRIANGLES,0,6,n);n=0};
+ for(const p of list){if(p.delay>0)continue;const fade=smoothstep(0,p.fadeIn,p.travel)*(1-smoothstep(p.travelLimit-p.fadeOut,p.travelLimit,p.travel));
+  POS.set([p.x-CAM[0],p.y-CAM[1],p.z-CAM[2],p.scale],n*4);DET.set([p.dirX,p.dirZ,style.opacity*p.opacity*fade,p.seed],n*4);if(++n===96)flush()}
+ flush();
 }
-function chooseBuiltIn(index){
- applyPreset(builtInPreset(index));
- document.getElementById('builtIn').value=String(index);
- document.getElementById('presetDescription').textContent=builtInPresets[index].description;
- document.getElementById('status').textContent=builtInPresets[index].name+' loaded'+(paused?' — resume to watch it':'.');
+function styleOf(prefix){const g=k=>P[prefix+k];return{opacity:g('Opacity'),brightness:g('Brightness'),width:g('Width'),height:g('Height'),stretch:g('Stretch'),radial:prefix==='streak'?true:P.mistRadial,
+ blur:g('Blur'),blurCap:g('BlurCap'),alongBlur:g('AlongBlur'),lobes:prefix==='streak'?2:P.mistLobes,lobeSize:prefix==='streak'?.4:P.mistLobeSize,lobeVar:prefix==='streak'?.3:P.mistLobeVar,
+ density:prefix==='streak'?1:P.mistDensity,edge:prefix==='streak'?.4:P.mistEdge}}
+function draw(){
+ gl.viewport(0,0,w,h);
+ const light=P.light,haze=.05*P.intensity*Math.sqrt(P.intensity);
+ const fog=[.56*(.35+.65*light),.6*(.35+.65*light),.72*(.35+.65*light)];
+ gl.clearColor(...fog,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ const proj=perspective(P.fov*Math.PI/180,w/h,.05,600),view=viewMatrix();
+ gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
+ gl.useProgram(sceneProg.p);const su=sceneProg.u;gl.uniformMatrix4fv(su.uProj,false,proj);gl.uniformMatrix4fv(su.uView,false,view);gl.uniform3fv(su.uCam,CAM);
+ gl.uniform3fv(su.uFog,fog);gl.uniform1f(su.uHaze,haze);gl.uniform1f(su.uLight,.35+.65*light);
+ gl.bindVertexArray(sceneVao);gl.uniform1i(su.uGround,1);gl.drawArrays(gl.TRIANGLES,0,6);gl.uniform1i(su.uGround,0);gl.drawArrays(gl.TRIANGLES,6,sceneCount-6);
+ gl.bindVertexArray(emptyVao);gl.depthMask(false);gl.enable(gl.BLEND);
+ // Spray: premultiplied, before the drops, as in RainRenderer.
+ gl.blendFuncSeparate(gl.ONE,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+ if(P.mist)drawPatches(mist,styleOf('mist'),proj,view,haze,light);
+ if(P.streaks)drawPatches(streaks,styleOf('streak'),proj,view,haze,light);
+ if(P.rain&&P.intensity>0){
+  gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  const u=rainProg.u,i=P.intensity,population=i*(.5+.5*i)*P.rainScale,dropOpacity=.7+.3*i;
+  gl.useProgram(rainProg.p);gl.uniformMatrix4fv(u.uProj,false,proj);gl.uniformMatrix4fv(u.uView,false,view);gl.uniform2f(u.uViewport,w,h);
+  gl.uniform1f(u.uFall,wind.fall);gl.uniform1f(u.uSpeedScale,.45+.75*i);gl.uniform2f(u.uFieldWrap,0,0);gl.uniform1f(u.uIntensity,i);
+  gl.uniform3f(u.uWind,wind.dirX*wind.speed,0,wind.dirZ*wind.speed);gl.uniform2f(u.uWindDrift,wind.driftX,wind.driftZ);gl.uniform1f(u.uBox,RAIN_XZ);
+  gl.uniform1f(u.uStreak,.035+.04*i);gl.uniform1f(u.uWidth,.016+.02*i);gl.uniform3f(u.uCamVelocity,0,0,0);gl.uniform1f(u.uHaze,haze);
+  gl.uniform4fv(u.uGustA,GA);gl.uniform4fv(u.uGustB,GB);gl.uniform4fv(u.uGustC,GC);gl.uniform1i(u.uGustCount,gustCount);
+  gl.uniform3fv(u.uTint,TINT);gl.uniform1f(u.uLight,light);gl.uniform1f(u.uGroundRel,-EYE);
+  gl.uniform1f(u.uNearLayer,0);gl.uniform1f(u.uOpacity,dropOpacity);gl.uniform1f(u.uPopulation,DROPS*population);
+  gl.uniform3f(u.uSize,RAIN_XZ,RAIN_Y,RAIN_XZ);gl.uniform3f(u.uCamWrap,0,EYE%RAIN_Y,0);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,6,Math.ceil(DROPS*population));
+  gl.uniform1f(u.uNearLayer,1);gl.uniform1f(u.uOpacity,dropOpacity*NEAR_DENSITY_SCALE);gl.uniform1f(u.uPopulation,NEAR_DROPS*population);
+  gl.uniform3f(u.uSize,NEAR_SIZE,NEAR_SIZE,NEAR_SIZE);gl.uniform3f(u.uCamWrap,0,EYE%NEAR_SIZE,0);
+  gl.drawArraysInstanced(gl.TRIANGLES,0,6,Math.ceil(NEAR_DROPS*population));
+ }
 }
-document.getElementById('builtIn').onchange=e=>chooseBuiltIn(Number(e.target.value));
-document.getElementById('previousPreset').onclick=()=>chooseBuiltIn((Number(document.getElementById('builtIn').value)+19)%20);
-document.getElementById('nextPreset').onclick=()=>chooseBuiltIn((Number(document.getElementById('builtIn').value)+1)%20);
 
-document.getElementById('save').onclick=()=>{
- const url=URL.createObjectURL(new Blob([JSON.stringify(preset(),null,2)],{type:'application/json'}));
- const link=document.createElement('a');link.href=url;link.download='rain-gust-preset.json';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
- document.getElementById('status').textContent='Preset saved to your downloads.';
-};
-document.getElementById('load').onclick=()=>document.getElementById('presetFile').click();
-document.getElementById('presetFile').onchange=async e=>{
- const file=e.target.files[0];if(!file)return;
- try{if(file.size>100000)throw Error('Preset file is too large.');applyPreset(JSON.parse(await file.text()));document.getElementById('status').textContent='Loaded '+file.name;}
- catch(error){document.getElementById('status').textContent='Could not load preset: '+error.message;}
- finally{e.target.value='';}
-};
-resize();sendGust();requestAnimationFrame(frame);
+// ---------------------------------------------------------------------------------------------------------------
+let paused=false,last=0,fps=60;
+function frame(now){
+ const dt=Math.min(.1,(now-last)/1000||0);last=now;if(dt>0)fps+=(1/dt-fps)*.05;
+ if(!paused){updateWind(dt);updateGusts(dt)}
+ draw();
+ document.getElementById('hud').textContent=`${fps.toFixed(0)} fps · gusts ${gustCount} · mist ${mist.length} · streaks ${streaks.length}\ntravel ${travelSpeed().toFixed(1)} b/s · wind ${wind.speed.toFixed(1)} b/s · gust push ${wind.gustStrength.toFixed(1)} b/s`;
+ document.querySelector('#gustBar div').style.width=(atCamera*100)+'%';
+ requestAnimationFrame(frame);
+}
+function togglePause(){paused=!paused;const b=document.getElementById('pause');b.textContent=paused?'Resume':'Pause';b.setAttribute('aria-pressed',String(paused))}
+document.getElementById('send').onclick=()=>{sendGust();status('Gust sent'+(paused?' — resume to watch it':''))};
+document.getElementById('pause').onclick=togglePause;
+window.addEventListener('keydown',e=>{if(/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName))return;
+ if(e.code==='Space'){e.preventDefault();togglePause()}if(e.code==='KeyG')sendGust();if(e.code==='KeyR'){yaw=0;pitch=.05}});
+requestAnimationFrame(frame);
 </script></body></html>

@@ -60,6 +60,8 @@ public final class RainRenderer extends IRenderHandler {
 
     /** Temporary preview switch for isolating the wind spray. */
     private static final boolean GUSTS_ONLY = false;
+    /** Preview switch: streaks only from the sandbox's near shells, no particle drops or distant streak layers. */
+    private static final boolean SANDBOX_STREAKS = true;
 
     /** Maximum populations at intensity 1; lighter rain submits proportionately fewer instances. */
     private static final int DROPS = 262144;
@@ -309,7 +311,7 @@ public final class RainRenderer extends IRenderHandler {
         float time = (float) ((world.getTotalWorldTime() % 72000L + partialTicks) / 20.0D);
         // Heavier rain has bigger drops, which fall faster and splash bigger.
         float speedScale = 0.45F + 0.75F * intensity;
-        float splashScale = 0.6F + 0.7F * intensity;
+        float splashScale = 0.8F * (0.6F + 0.7F * intensity);
         advanceMotion(world, partialTicks, speedScale, Wind.dirX * Wind.speed, Wind.dirZ * Wind.speed);
         float fall = (float) fallPhase;
         // Rain is lit by the sky: darker at night and in bad weather.
@@ -395,7 +397,10 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uHaze"), GUSTS_ONLY ? 0.0F : haze);
             GL20.glUniform1f(
                     GL20.glGetUniformLocation(screenProgram, "uLayerOpacity"),
-                    GUSTS_ONLY ? 0.0F : LAYER_OPACITY * intensity);
+                    GUSTS_ONLY || SANDBOX_STREAKS ? 0.0F : LAYER_OPACITY * intensity);
+            GL20.glUniform1f(
+                    GL20.glGetUniformLocation(screenProgram, "uNearStreaks"), GUSTS_ONLY ? 0.0F : 0.9F * intensity);
+            GL20.glUniform1f(GL20.glGetUniformLocation(screenProgram, "uTime"), Wind.time);
             GL20.glUniform3f(
                     GL20.glGetUniformLocation(screenProgram, "uCloudMin"),
                     (float) (RainCloud.minX() - camX),
@@ -513,33 +518,36 @@ public final class RainRenderer extends IRenderHandler {
                         program == dropProgram ? dropOpacity : SPLASH_OPACITY);
             }
 
-            GL20.glUseProgram(dropProgram);
-            GL20.glUniform3f(GL20.glGetUniformLocation(dropProgram, "uSize"), RAIN_SIZE_XZ, RAIN_SIZE_Y, RAIN_SIZE_XZ);
-            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uStreak"), 0.035F + 0.04F * intensity);
-            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uWidth"), 0.016F + 0.02F * intensity);
-            // Motion blur is relative to the camera, so streaks lean towards a moving player.
-            GL20.glUniform3f(
-                    GL20.glGetUniformLocation(dropProgram, "uCamVelocity"),
-                    (float) ((view.posX - view.lastTickPosX) * 20.0D),
-                    (float) ((view.posY - view.lastTickPosY) * 20.0D),
-                    (float) ((view.posZ - view.lastTickPosZ) * 20.0D));
-            GL20.glUniform1i(GL20.glGetUniformLocation(dropProgram, "uScene"), SCENE_UNIT);
-            GL20.glUniform2i(
-                    GL20.glGetUniformLocation(dropProgram, "uViewportOrigin"), VIEWPORT.get(0), VIEWPORT.get(1));
-            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uNearLayer"), 0.0F);
-            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uPopulation"), DROPS * population);
-            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(DROPS * population));
+            if (!SANDBOX_STREAKS) {
+                GL20.glUseProgram(dropProgram);
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(dropProgram, "uSize"), RAIN_SIZE_XZ, RAIN_SIZE_Y, RAIN_SIZE_XZ);
+                GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uStreak"), 0.035F + 0.04F * intensity);
+                GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uWidth"), 0.016F + 0.02F * intensity);
+                // Motion blur is relative to the camera, so streaks lean towards a moving player.
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(dropProgram, "uCamVelocity"),
+                        (float) ((view.posX - view.lastTickPosX) * 20.0D),
+                        (float) ((view.posY - view.lastTickPosY) * 20.0D),
+                        (float) ((view.posZ - view.lastTickPosZ) * 20.0D));
+                GL20.glUniform1i(GL20.glGetUniformLocation(dropProgram, "uScene"), SCENE_UNIT);
+                GL20.glUniform2i(
+                        GL20.glGetUniformLocation(dropProgram, "uViewportOrigin"), VIEWPORT.get(0), VIEWPORT.get(1));
+                GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uNearLayer"), 0.0F);
+                GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uPopulation"), DROPS * population);
+                GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(DROPS * population));
 
-            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uNearLayer"), 1.0F);
-            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uOpacity"), dropOpacity * NEAR_DENSITY_SCALE);
-            GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uPopulation"), NEAR_DROPS * population);
-            GL20.glUniform3f(GL20.glGetUniformLocation(dropProgram, "uSize"), NEAR_SIZE, NEAR_SIZE, NEAR_SIZE);
-            GL20.glUniform3f(
-                    GL20.glGetUniformLocation(dropProgram, "uCamWrap"),
-                    (float) wrap(camX, NEAR_SIZE),
-                    (float) wrap(camY, NEAR_SIZE),
-                    (float) wrap(camZ, NEAR_SIZE));
-            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(NEAR_DROPS * population));
+                GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uNearLayer"), 1.0F);
+                GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uOpacity"), dropOpacity * NEAR_DENSITY_SCALE);
+                GL20.glUniform1f(GL20.glGetUniformLocation(dropProgram, "uPopulation"), NEAR_DROPS * population);
+                GL20.glUniform3f(GL20.glGetUniformLocation(dropProgram, "uSize"), NEAR_SIZE, NEAR_SIZE, NEAR_SIZE);
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(dropProgram, "uCamWrap"),
+                        (float) wrap(camX, NEAR_SIZE),
+                        (float) wrap(camY, NEAR_SIZE),
+                        (float) wrap(camZ, NEAR_SIZE));
+                GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(NEAR_DROPS * population));
+            }
 
             GL20.glUseProgram(splashProgram);
             GL20.glUniform1f(GL20.glGetUniformLocation(splashProgram, "uSplashSize"), SPLASH_SIZE);

@@ -2,6 +2,9 @@
 // Short, broken impact crowns and soft spray beads. No additive glow.
 uniform sampler2D uTints; // per-column rain tint around the camera, same area as uHeights
 uniform float uLight;     // sky brightness
+uniform vec3 uColour;     // fog colour
+/** Share of the biome rain tint; the rest is brightened fog colour. Same in rain.fsh/splash.fsh/rain_screen.fsh. */
+const float BIOME_TINT = 0.25;
 uniform vec3 uCloudMin;
 uniform vec3 uCloudMax;
 uniform sampler2D uHeights;
@@ -43,6 +46,8 @@ void main() {
     if (alpha < 0.002) {
         discard;
     }
-    vec3 tint = uLight * texture(uTints, (vRel.xz + uCamFrac.xz + vec2(uMapOffset)) / vec2(textureSize(uTints, 0))).rgb;
+    vec2 tintUV = (vRel.xz + uCamFrac.xz + vec2(uMapOffset)) / vec2(textureSize(uTints, 0));
+    vec3 biome = uLight * texture(uTints, tintUV).rgb;
+    vec3 tint = mix(min(1.5 * uColour + 0.05, vec3(1.0)), biome, BIOME_TINT);
     outColor = vec4(tint * mix(0.85, 1.1, vSeed), alpha);
 }

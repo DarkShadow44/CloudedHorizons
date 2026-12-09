@@ -3,6 +3,9 @@
 // Wide foreground drops subtly refract the scene; all lighting remains tied to the environment, including at night.
 uniform sampler2D uTints; // per-column rain tint around the camera, same area as uHeights
 uniform float uLight;     // sky brightness
+uniform vec3 uColour;     // fog colour
+/** Share of the biome rain tint; the rest is brightened fog colour. Same in rain.fsh/splash.fsh/rain_screen.fsh. */
+const float BIOME_TINT = 0.25;
 uniform vec3 uCloudMin;
 uniform vec3 uCloudMax;
 uniform sampler2D uHeights;
@@ -30,7 +33,8 @@ float surfaceHeight(vec2 relXZ) {
 
 vec3 rainTint(vec2 relXZ) {
     vec2 size = vec2(textureSize(uTints, 0));
-    return uLight * texture(uTints, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).rgb;
+    vec3 biome = uLight * texture(uTints, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).rgb;
+    return mix(min(1.5 * uColour + 0.05, vec3(1.0)), biome, BIOME_TINT);
 }
 
 float gaussian(float x) {

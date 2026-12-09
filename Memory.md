@@ -509,3 +509,30 @@ cumulus clouds.
   fade use distance travelled so changing the wind does not jump or reset them. Each patch keeps its existing
   ±6% speed variation. Numerical speed and changing-wind distance checks plus `git diff --check` passed.
   No build or in-game verification performed.
+- Gust tuning 2026-12-09 (user: too fast, more variation, opacity leaning lower): travel 12 + 1.2 x wind (21 at
+  wind .5, 30 at 1); per-gust variation +/-22 % on all parameters, direction +/-12 deg; opacity factor
+  0.25 + 0.95 r^2. MAX_GUSTS 24, spray capacity 1024. `webdemo/gusts.html` is now a WebGL2 port of rain.vsh/fsh,
+  Gusts/GustSpray and gust_spray shaders (defaults = game) with experiments for "rain blowing in your face":
+  darker/less foggy mist, radial stretch, along-travel blur, fly-by streak layer. User to pick values.
+- Sandbox rain port 2026-12-09 (user: rain like `Voxel plains sandbox.html` shader style, that is the storm, scale
+  down for lighter rain): `rain_screen.fsh` gained the sandbox's 11 near streak shells (radii 0.35 x 1.42^i,
+  columns 0.07 + 0.022 r, speeds 7..9.5 at intensity 1 via uFall / 1.2, 10 % big drops, brightened to
+  1.5 x fog + 0.05, alpha 0.55 x sum, max 0.85), composited first; density uNearStreaks = 0.9 x intensity.
+  Haze density is multiplied by falling 3D sheets (0.55..1.45, ~0.9 cells/block tiled over 1024, fall 8 blocks/s,
+  wind-sheared). Not ported: sandbox fog/sky darkening, sun back-glow, its splashes/drips. Particle drops, distant
+  layers and haze stay. Not built or checked in game.
+- Rain colour 2026-12-09 (user: "hint of biome tint, hint of blue"): drops, splashes, distant layers and near
+  streaks all use mix(min(1.5 x fog + 0.05, 1), biome rain tint, BIOME_TINT 0.25) (constant in rain.fsh,
+  splash.fsh, rain_screen.fsh). Haze stays fog x 0.72.
+- 2026-12-09 user: sandbox looked better than the game, "rain streaks look way worse". `RainRenderer.SANDBOX_STREAKS`
+  (preview switch, true) skips the particle drops and distant streak layers, leaving only the sandbox near shells
+  (splashes, haze, spray unchanged). Not built. Open: sandbox veil colour/strength and its fog pull-in (20..58).
+- 2026-12-09: splashScale x 0.8 (crown, bead width, throw height 0.8; sideways reach ~0.72 since it grows with
+  scale^1.5). Near shells fade when looking steeply up/down: x mix(smoothstep(0.2, 0.6, horizontal), 1,
+  smoothstep(1, 4, radius)); shells >= 4 blocks unaffected. SANDBOX_STREAKS true again.
+- 2026-12-09 (user: at 0.1 the near rain fell super slow and converged behind the camera, should be parallel):
+  near streaks and haze sheets now use uTime (Wind.time) at the sandbox speeds 7..9.5 / 8 blocks/s at every
+  intensity, and slant uWind / (26 x 1.2) (storm value) instead of uSpeedScale-based. Intensity only changes their
+  density. Distant layers and particle drops unchanged.
+- 2026-12-09 (user: try killing the closest drops): rain_screen FIRST_NEAR_SHELL = 2 skips the 0.35/0.5-block
+  shells (the nearK-widened ones); nearest streaks now at 0.71 blocks.
