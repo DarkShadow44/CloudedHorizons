@@ -26,6 +26,9 @@ uniform sampler2D uPrecipitation; // per-column precipitation weights around the
 uniform ivec2 uMapOffset;
 uniform vec3 uCamFrac;
 uniform sampler2D uSnowShadow; // per-column lowest height snow reaches from upwind (RainRenderer.updateSnowShadow)
+uniform sampler2D uSnowReach;  // air below the shadow that snow reaches from the side (RainRenderer.updateSnowReach)
+uniform vec3 uReachOffset;     // camera position relative to the reach grid's origin, in blocks
+uniform float uReachValid;     // 0 until the grid is first filled
 
 out vec3 vRel;      // position relative to the camera
 out vec2 vQuad;     // -1..1 over the flake
@@ -120,6 +123,33 @@ float snowWeight(vec2 relXZ) {
  */
 const float SHADOW_FADE = 0.5;
 
+/** The reach grid (RainRenderer.REACH_*): REACH_Y slices of REACH_XZ^2 blocks, tiled REACH_TILES across. */
+const int REACH_XZ = 48;
+const int REACH_Y = 32;
+const int REACH_TILES = 8;
+
+float reachSlice(int y, vec2 xz) {
+    vec2 tile = vec2(float(y % REACH_TILES), float(y / REACH_TILES)) * float(REACH_XZ);
+    return texture(uSnowReach, (tile + xz) / vec2(textureSize(uSnowReach, 0))).r;
+}
+
+/** Whether snow reaches a camera-relative point below the wind shadow, blended between blocks; 0 outside the grid. */
+float reachAt(vec3 rel) {
+    vec3 g = rel + uReachOffset;
+    if (uReachValid <= 0.0 || any(lessThan(g, vec3(0.0)))
+            || any(greaterThanEqual(g, vec3(float(REACH_XZ), float(REACH_Y), float(REACH_XZ))))) {
+        return 0.0;
+    }
+    // Linear within a slice (kept off the tile border), mixed between the two nearest slices.
+    vec2 xz = clamp(g.xz, vec2(0.5), vec2(float(REACH_XZ) - 0.5));
+    float fy = g.y - 0.5;
+    int y0 = int(floor(fy));
+    float ty = fy - float(y0);
+    int lower = clamp(y0, 0, REACH_Y - 1);
+    int upper = clamp(y0 + 1, 0, REACH_Y - 1);
+    return mix(reachSlice(lower, xz), reachSlice(upper, xz), ty);
+}
+
 float shadowHeight(vec2 relXZ) {
     vec2 size = vec2(textureSize(uSnowShadow, 0));
     return texture(uSnowShadow, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).r - uCamY;
@@ -176,7 +206,11 @@ void main() {
     }
 
     float shadow = shadowHeight(centre.xz);
+    // Above the wind shadow, or below it where the snow blows in from the side.
     float exposed = smoothstep(shadow, shadow + SHADOW_FADE, centre.y);
+    if (exposed < 1.0) {
+        exposed = max(exposed, reachAt(centre));
+    }
     if (exposed <= 0.0) {
         hide();
         return;

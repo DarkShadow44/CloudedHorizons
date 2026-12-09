@@ -5,10 +5,6 @@ uniform float uLight;     // sky brightness
 uniform vec3 uColour;     // fog colour
 uniform vec3 uCloudMin;
 uniform vec3 uCloudMax;
-uniform sampler2D uHeights;
-uniform ivec2 uMapOffset;
-uniform vec3 uCamFrac;
-uniform float uCamY;
 
 in vec3 vRel;
 in vec2 vQuad;
@@ -17,15 +13,10 @@ flat in int vShape;
 flat in float vPixels;
 layout(location = 0) out vec4 outColor;
 
-float surfaceHeight(vec2 relXZ) {
-    ivec2 texel = ivec2(floor(relXZ + uCamFrac.xz)) + uMapOffset;
-    return texelFetch(uHeights, clamp(texel, ivec2(0), textureSize(uHeights, 0) - 1), 0).r;
-}
-
 void main() {
     float d2 = dot(vQuad, vQuad);
-    if (vRel.y > uCloudMin.y || any(lessThan(vRel.xz, uCloudMin.xz))
-            || any(greaterThan(vRel.xz, uCloudMax.xz)) || uCamY + vRel.y < surfaceHeight(vRel.xz)) {
+    // Roofs and walls are handled in snow.vsh (wind shadow and reach), so snow can blow in under roofs.
+    if (vRel.y > uCloudMin.y || any(lessThan(vRel.xz, uCloudMin.xz)) || any(greaterThan(vRel.xz, uCloudMax.xz))) {
         discard;
     }
     // The shape's pixel under this fragment.

@@ -174,6 +174,22 @@ public final class RainRenderer extends IRenderHandler {
     private static final int SNOW_SHADOW_UNIT = 9;
     private static final float SNOW_FALL = 1.5F;
     private static final int SHADOW_REACH = 64;
+    /**
+     * Snow reach (snow.vsh): where the wind shadow says sheltered (under roofs, in the lee), snow may still blow in
+     * from the side. A REACH_XZ x REACH_Y x REACH_XZ grid around the camera marks such air blocks that the snow's
+     * slanted path reaches from above the wind shadow without crossing a solid block (one that blocks movement),
+     * traced back in REACH_STEP steps for at most REACH_STEPS. Stored as REACH_Y slices of REACH_XZ^2 tiled
+     * REACH_TILES across a 2D texture (a 3D texture would trip Angelica's per-unit binding cache), on
+     * {@link #SNOW_REACH_UNIT}.
+     */
+    private static final int SNOW_REACH_UNIT = 10;
+    private static final int REACH_XZ = 48;
+    private static final int REACH_Y = 32;
+    private static final int REACH_TILES = 8;
+    private static final float REACH_STEP = 0.5F;
+    private static final int REACH_STEPS = 96;
+    /** The grid is rebuilt when the camera moves this far from its centre. */
+    private static final int REACH_REBUILD_DISTANCE = 8;
     private static final int STORM_MAP_SIZE = 256;
     private static final int STORM_CELL = 16;
     private static final int STORM_BLUR = 2;
@@ -202,6 +218,12 @@ public final class RainRenderer extends IRenderHandler {
     private static long snowShadowTime = Long.MIN_VALUE;
     private static float snowShadowWindX = Float.NaN;
     private static float snowShadowWindZ = Float.NaN;
+    private static int snowReachTexture;
+    private static int reachOriginX;
+    private static int reachOriginY;
+    private static int reachOriginZ;
+    private static boolean reachValid;
+    private static final boolean[] REACH_SOLID = new boolean[REACH_XZ * REACH_Y * REACH_XZ];
     private static int mapOriginX;
     private static int mapOriginZ;
     private static long mapTime = Long.MIN_VALUE;
@@ -233,6 +255,7 @@ public final class RainRenderer extends IRenderHandler {
     private static final FloatBuffer SOLIDS = SOLID_BYTES.asFloatBuffer();
     private static final ByteBuffer SNOW_SHADOW_BYTES = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final FloatBuffer SNOW_SHADOW = SNOW_SHADOW_BYTES.asFloatBuffer();
+    private static final ByteBuffer SNOW_REACH = GLAllocation.createDirectByteBuffer(REACH_XZ * REACH_Y * REACH_XZ);
     private static final ByteBuffer TINTS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final ByteBuffer PRECIPITATIONS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final ByteBuffer STORM_BYTES = GLAllocation
@@ -643,6 +666,9 @@ public final class RainRenderer extends IRenderHandler {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_SHADOW_UNIT);
         int previousShadowTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int previousShadowSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, SNOW_SHADOW_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_REACH_UNIT);
+        int previousReachTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousReachSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, SNOW_REACH_UNIT);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int blendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
         int blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
@@ -677,7 +703,11 @@ public final class RainRenderer extends IRenderHandler {
             GL33.glBindSampler(SNOW_SHADOW_UNIT, 0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, snowShadowTexture);
             float snowWind = Wind.speed * SNOW_WIND * blizzard(intensity);
-            updateSnowShadow(Wind.dirX * snowWind, Wind.dirZ * snowWind);
+            boolean shadowChanged = updateSnowShadow(Wind.dirX * snowWind, Wind.dirZ * snowWind);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_REACH_UNIT);
+            GL33.glBindSampler(SNOW_REACH_UNIT, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, snowReachTexture);
+            updateSnowReach(world, blockX, blockY, blockZ, Wind.dirX * snowWind, Wind.dirZ * snowWind, shadowChanged);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
 
             GL11.glDepthMask(false);
@@ -906,6 +936,13 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(snowProgram, "uSnowDrift"), (float) snowDriftX, (float) snowDriftZ);
             GL20.glUniform1i(GL20.glGetUniformLocation(snowProgram, "uSnowShadow"), SNOW_SHADOW_UNIT);
+            GL20.glUniform1i(GL20.glGetUniformLocation(snowProgram, "uSnowReach"), SNOW_REACH_UNIT);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(snowProgram, "uReachOffset"),
+                    (float) (camX - reachOriginX),
+                    (float) (camY - reachOriginY),
+                    (float) (camZ - reachOriginZ));
+            GL20.glUniform1f(GL20.glGetUniformLocation(snowProgram, "uReachValid"), reachValid ? 1.0F : 0.0F);
             GL20.glUniform1f(
                     GL20.glGetUniformLocation(snowProgram, "uEddyStrength"),
                     (float) Config.windSpeed * blizzard(intensity));
@@ -937,6 +974,9 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_SHADOW_UNIT);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousShadowTexture);
             GL33.glBindSampler(SNOW_SHADOW_UNIT, previousShadowSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SNOW_REACH_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousReachTexture);
+            GL33.glBindSampler(SNOW_REACH_UNIT, previousReachSampler);
             GL13.glActiveTexture(activeTexture);
             GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
             GL20.glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
@@ -1080,6 +1120,24 @@ public final class RainRenderer extends IRenderHandler {
         snowShadowTexture = createHeightTexture();
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        snowReachTexture = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, snowReachTexture);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+        GL11.glTexImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                GL30.GL_R8,
+                REACH_XZ * REACH_TILES,
+                REACH_XZ * (REACH_Y / REACH_TILES),
+                0,
+                GL11.GL_RED,
+                GL11.GL_UNSIGNED_BYTE,
+                (ByteBuffer) null);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
         // Linear filtering blends the tint across biome borders, like vanilla's averaged water colour.
         tintTexture = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, tintTexture);
@@ -1188,10 +1246,10 @@ public final class RainRenderer extends IRenderHandler {
      * Refills the snow wind shadow, bound by the caller on the active unit, when the height map was rebuilt or the
      * snow's wind (blocks/s) changed by more than 0.25 blocks/s.
      */
-    private static void updateSnowShadow(float windX, float windZ) {
+    private static boolean updateSnowShadow(float windX, float windZ) {
         float change = Math.abs(windX - snowShadowWindX) + Math.abs(windZ - snowShadowWindZ);
         if (snowShadowTime == mapTime && change < 0.25F) {
-            return;
+            return false;
         }
         snowShadowTime = mapTime;
         snowShadowWindX = windX;
@@ -1225,6 +1283,121 @@ public final class RainRenderer extends IRenderHandler {
         SNOW_SHADOW_BYTES.clear();
         GL11.glTexSubImage2D(
                 GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RED, GL11.GL_FLOAT, SNOW_SHADOW_BYTES);
+        return true;
+    }
+
+    /** The wind shadow at a world column, or +infinity outside the map (treated as never reached). */
+    private static float shadowAt(int x, int z) {
+        int mx = x - mapOriginX;
+        int mz = z - mapOriginZ;
+        if (mx < 0 || mz < 0 || mx >= MAP_SIZE || mz >= MAP_SIZE) {
+            return Float.POSITIVE_INFINITY;
+        }
+        return SNOW_SHADOW.get(mz * MAP_SIZE + mx);
+    }
+
+    /**
+     * Refills the snow reach grid, bound by the caller on the active unit, when the wind shadow changed or the camera
+     * moved {@link #REACH_REBUILD_DISTANCE} from the grid's centre. Air blocks below the wind shadow are traced back
+     * along the snow's slanted path (wind in blocks/s, average fall {@link #SNOW_FALL}): reached if the path rises
+     * above the wind shadow before it meets a solid block; outside the grid, everything below a column's top counts as
+     * solid.
+     */
+    private static void updateSnowReach(
+            World world, int blockX, int blockY, int blockZ, float windX, float windZ, boolean shadowChanged) {
+        if (!shadowChanged && reachValid
+                && Math.abs(blockX - (reachOriginX + REACH_XZ / 2)) < REACH_REBUILD_DISTANCE
+                && Math.abs(blockY - (reachOriginY + REACH_Y / 2)) < REACH_REBUILD_DISTANCE
+                && Math.abs(blockZ - (reachOriginZ + REACH_XZ / 2)) < REACH_REBUILD_DISTANCE) {
+            return;
+        }
+        reachOriginX = blockX - REACH_XZ / 2;
+        reachOriginY = blockY - REACH_Y / 2;
+        reachOriginZ = blockZ - REACH_XZ / 2;
+        for (int y = 0; y < REACH_Y; y++) {
+            for (int z = 0; z < REACH_XZ; z++) {
+                for (int x = 0; x < REACH_XZ; x++) {
+                    Block block = world.getBlock(reachOriginX + x, reachOriginY + y, reachOriginZ + z);
+                    REACH_SOLID[(y * REACH_XZ + z) * REACH_XZ + x] = block.getMaterial().blocksMovement();
+                }
+            }
+        }
+        // Back along the path: against the wind and up.
+        float length = (float) Math.sqrt(windX * windX + SNOW_FALL * SNOW_FALL + windZ * windZ);
+        float backX = -windX / length * REACH_STEP;
+        float backY = SNOW_FALL / length * REACH_STEP;
+        float backZ = -windZ / length * REACH_STEP;
+        int atlasWidth = REACH_XZ * REACH_TILES;
+        SNOW_REACH.clear();
+        for (int i = 0; i < REACH_XZ * REACH_Y * REACH_XZ; i++) {
+            SNOW_REACH.put((byte) 0);
+        }
+        for (int y = 0; y < REACH_Y; y++) {
+            int tileX = (y % REACH_TILES) * REACH_XZ;
+            int tileZ = (y / REACH_TILES) * REACH_XZ;
+            for (int z = 0; z < REACH_XZ; z++) {
+                for (int x = 0; x < REACH_XZ; x++) {
+                    int worldX = reachOriginX + x;
+                    int worldY = reachOriginY + y;
+                    int worldZ = reachOriginZ + z;
+                    boolean reached;
+                    if (REACH_SOLID[(y * REACH_XZ + z) * REACH_XZ + x]) {
+                        reached = false;
+                    } else if (worldY + 0.5F >= shadowAt(worldX, worldZ)) {
+                        reached = true;
+                    } else {
+                        reached = traceReach(worldX + 0.5F, worldY + 0.5F, worldZ + 0.5F, backX, backY, backZ);
+                    }
+                    if (reached) {
+                        SNOW_REACH.put((tileZ + z) * atlasWidth + tileX + x, (byte) 255);
+                    }
+                }
+            }
+        }
+        SNOW_REACH.position(0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+        GL11.glTexSubImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                atlasWidth,
+                REACH_XZ * (REACH_Y / REACH_TILES),
+                GL11.GL_RED,
+                GL11.GL_UNSIGNED_BYTE,
+                SNOW_REACH);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
+        reachValid = true;
+    }
+
+    /** Whether the snow's path back from a point rises above the wind shadow before it meets a solid block. */
+    private static boolean traceReach(float x, float y, float z, float backX, float backY, float backZ) {
+        for (int i = 0; i < REACH_STEPS; i++) {
+            x += backX;
+            y += backY;
+            z += backZ;
+            int bx = MathHelper.floor_float(x);
+            int by = MathHelper.floor_float(y);
+            int bz = MathHelper.floor_float(z);
+            if (y >= shadowAt(bx, bz)) {
+                return true;
+            }
+            int gx = bx - reachOriginX;
+            int gy = by - reachOriginY;
+            int gz = bz - reachOriginZ;
+            if (gx >= 0 && gy >= 0 && gz >= 0 && gx < REACH_XZ && gy < REACH_Y && gz < REACH_XZ) {
+                if (REACH_SOLID[(gy * REACH_XZ + gz) * REACH_XZ + gx]) {
+                    return false;
+                }
+            } else {
+                int mx = Math.max(0, Math.min(MAP_SIZE - 1, bx - mapOriginX));
+                int mz = Math.max(0, Math.min(MAP_SIZE - 1, bz - mapOriginZ));
+                if (y < HEIGHTS.get(mz * MAP_SIZE + mx)) {
+                    return false;
+                }
+            }
+        }
+        return false;
     }
 
     private static int createHeightTexture() {
