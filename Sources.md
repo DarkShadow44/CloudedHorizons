@@ -539,5 +539,8 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   half strength, and the intensity doubles them back to their normal value.
 - **User requirement — 2026-12-09:** Drop all the snow preview switches (keep the default: eddies on, no restless
   flutter).
+- **User requirement — 2026-12-09:** Just for fun, a command that sets rain and wind to 0 and creeps them up over
+  about 30 seconds.
 - **User requirement — 2026-12-09:** Note for the future: make all the parameters we just tuned configurable.
+- **User requirement — 2026-12-09:** Allow rain and wind up to 2.0.
 

@@ -208,6 +208,9 @@ public final class RainRenderer extends IRenderHandler {
     /** Horizontal distance the wind has carried the snow, in blocks, wrapped at {@link #DRIFT_PERIOD}. */
     private static double snowDriftX;
     private static double snowDriftZ;
+    /** Start of a running /clouds ramp in System.nanoTime, Long.MIN_VALUE when none runs. */
+    private static long rampStart = Long.MIN_VALUE;
+    private static double rampSeconds;
     private static double lastMotionTime = Double.NaN;
 
     /** Uploaded as bytes: Angelica's redirected glTexSubImage2D has no FloatBuffer overload. */
@@ -252,7 +255,8 @@ public final class RainRenderer extends IRenderHandler {
         if (Double.isNaN(wind) || Double.isInfinite(wind)) {
             return;
         }
-        Config.windSpeed = Math.max(0.0D, Math.min(1.0D, wind));
+        rampStart = Long.MIN_VALUE;
+        Config.windSpeed = Math.max(0.0D, Math.min(Config.MAX_WEATHER, wind));
         Config.saveRain();
     }
 
@@ -272,8 +276,31 @@ public final class RainRenderer extends IRenderHandler {
         if (Double.isNaN(intensity) || Double.isInfinite(intensity)) {
             return;
         }
-        Config.rainIntensity = Math.max(0.0D, Math.min(1.0D, intensity));
+        rampStart = Long.MIN_VALUE;
+        Config.rainIntensity = Math.max(0.0D, Math.min(Config.MAX_WEATHER, intensity));
         Config.saveRain();
+    }
+
+    /** /clouds ramp: sets rain and wind to 0 and lets both creep up to 1 over the given real-time seconds. */
+    public static void startRamp(double seconds) {
+        rampSeconds = Math.max(1.0D, seconds);
+        rampStart = System.nanoTime();
+        Config.rainIntensity = 0.0D;
+        Config.windSpeed = 0.0D;
+    }
+
+    /** Advances a running ramp; the config is written once at the end, not every frame. */
+    private static void advanceRamp() {
+        if (rampStart == Long.MIN_VALUE) {
+            return;
+        }
+        double t = Math.min(1.0D, (System.nanoTime() - rampStart) / 1.0e9D / rampSeconds);
+        Config.rainIntensity = t;
+        Config.windSpeed = t;
+        if (t >= 1.0D) {
+            rampStart = Long.MIN_VALUE;
+            Config.saveRain();
+        }
     }
 
     /**
@@ -374,7 +401,8 @@ public final class RainRenderer extends IRenderHandler {
         float partialTicks = (float) event.renderPartialTicks;
         double camX = event.entity.lastTickPosX + (event.entity.posX - event.entity.lastTickPosX) * partialTicks;
         double camZ = event.entity.lastTickPosZ + (event.entity.posZ - event.entity.lastTickPosZ) * partialTicks;
-        float storm = FOG_DARKENING * stormMaskAt(camX, camZ) * (float) Config.rainIntensity;
+        // Full at rain 1; above that (up to Config.MAX_WEATHER) it stays full.
+        float storm = Math.min(1.0F, FOG_DARKENING * stormMaskAt(camX, camZ) * (float) Config.rainIntensity);
         if (storm <= 0.0F) {
             return;
         }
@@ -424,7 +452,7 @@ public final class RainRenderer extends IRenderHandler {
         }
         double camX = camera.lastTickPosX + (camera.posX - camera.lastTickPosX) * partialTicks;
         double camZ = camera.lastTickPosZ + (camera.posZ - camera.lastTickPosZ) * partialTicks;
-        float storm = SKY_DARKENING * stormMaskAt(camX, camZ) * (float) Config.rainIntensity;
+        float storm = Math.min(1.0F, SKY_DARKENING * stormMaskAt(camX, camZ) * (float) Config.rainIntensity);
         if (storm <= 0.0F) {
             return sky;
         }
@@ -445,7 +473,9 @@ public final class RainRenderer extends IRenderHandler {
                 || world.provider.getWeatherRenderer() != INSTANCE) {
             return brightness;
         }
-        float storm = LIGHT_DARKENING * stormMaskAt(camera.posX, camera.posZ) * (float) Config.rainIntensity;
+        float storm = Math.min(
+                LIGHT_DARKENING,
+                LIGHT_DARKENING * stormMaskAt(camera.posX, camera.posZ) * (float) Config.rainIntensity);
         return 0.2F + (brightness - 0.2F) * (1.0F - storm);
     }
 
@@ -459,7 +489,7 @@ public final class RainRenderer extends IRenderHandler {
         float partialTicks = (float) event.renderPartialTicks;
         double camX = event.entity.lastTickPosX + (event.entity.posX - event.entity.lastTickPosX) * partialTicks;
         double camZ = event.entity.lastTickPosZ + (event.entity.posZ - event.entity.lastTickPosZ) * partialTicks;
-        float cover = cloudCoverAround(camX, camZ) * (float) Config.rainIntensity;
+        float cover = Math.min(1.0F, cloudCoverAround(camX, camZ) * (float) Config.rainIntensity);
         if (cover <= 0.0F) {
             return;
         }
@@ -499,6 +529,7 @@ public final class RainRenderer extends IRenderHandler {
 
     @Override
     public void render(float partialTicks, WorldClient world, Minecraft mc) {
+        advanceRamp();
         float intensity = (float) Config.rainIntensity;
         if (!Config.enabled) {
             return;

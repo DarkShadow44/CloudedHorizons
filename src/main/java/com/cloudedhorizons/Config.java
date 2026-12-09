@@ -16,6 +16,8 @@ public final class Config {
 
     public static boolean enabled = true;
     /** Rain amount: 0 = dry, 0.1 = drizzle, 0.5 = steady rain, 1 = heavy storm. */
+    /** Upper limit of the rain intensity and the wind; 1 is a heavy storm, above that is just for fun. */
+    public static final double MAX_WEATHER = 2.0D;
     public static double rainIntensity = 1.0D;
     /** Wind strength: 0 = calm, 1 = storm force (15 blocks/s, with strong gusts). */
     public static double windSpeed = 0.25D;
@@ -53,10 +55,11 @@ public final class Config {
                     "Whether Clouded Horizons features are enabled.");
             double intensity = rainIntensityProperty().getDouble();
             rainIntensity = Double.isNaN(intensity) || Double.isInfinite(intensity)
-                    ? 1.0D : Math.max(0.0D, Math.min(1.0D, intensity));
+                    ? 1.0D : Math.max(0.0D, Math.min(MAX_WEATHER, intensity));
             rainIntensityProperty().set(rainIntensity);
             double wind = windSpeedProperty().getDouble();
-            windSpeed = Double.isNaN(wind) || Double.isInfinite(wind) ? 0.25D : Math.max(0.0D, Math.min(1.0D, wind));
+            windSpeed = Double.isNaN(wind) || Double.isInfinite(wind)
+                    ? 0.25D : Math.max(0.0D, Math.min(MAX_WEATHER, wind));
             windSpeedProperty().set(windSpeed);
             double direction = windDirectionProperty().getDouble();
             windDirection = Double.isNaN(direction) || Double.isInfinite(direction) ? 290.0D : direction;
@@ -105,7 +108,7 @@ public final class Config {
                 CATEGORY_RAIN,
                 "intensity",
                 1.0D,
-                "Rain intensity from 0 to 1: 0 = dry, 0.1 = drizzle, 0.5 = steady rain, 1 = heavy storm. "
+                "Rain intensity from 0 to 2: 0 = dry, 0.1 = drizzle, 0.5 = steady rain, 1 = heavy storm, 2 = extreme. "
                         + "Controls drop density, streak weight and impact frequency. Change live with /clouds rain <value>.");
     }
 
@@ -114,7 +117,7 @@ public final class Config {
                 CATEGORY_RAIN,
                 "windSpeed",
                 0.25D,
-                "Wind from 0 to 1: 0 = calm, 1 = storm force (15 blocks/s). Gusts grow with the wind and the rain "
+                "Wind from 0 to 2: 0 = calm, 1 = storm force (15 blocks/s), 2 = 30 blocks/s. Gusts grow with the wind and the rain "
                         + "intensity. Change live with /clouds wind <value>.");
     }
 

@@ -670,6 +670,10 @@ cumulus clouds.
   0.006 + 0.02 s at 7 rad/s. Tip up to ~0.75 blocks. Not built.
 - 2026-12-09 (user: only a super gentle sway below 0.4, max is fine): lean/swing = 0.01 + 0.03 min(s/0.4, 1) +
   0.33/0.34 smoothstep(0.4, 1, s), flutter 0.004 + 0.022 smoothstep: tip ~0.08 at 0.4, unchanged ~0.75 at 1.
+- `/clouds ramp [seconds]` (2026-12-09, user: just for fun; not built/run): sets rain and wind to 0 and raises both
+  linearly to 1 over real time (default 30 s, min 1), advanced in `RainRenderer.render` (`advanceRamp`, so only while
+  our weather renders); Config fields set directly per frame, `Config.saveRain` once at the end; setting rain or wind
+  cancels it.
 - Configurable weather parameters (2026-12-09, user: note for the future, make all the parameters we just tuned
   configurable; not started, see Todo.md). Currently constants:
   - `RainRenderer`: FOG_DARKENING 1, SKY_DARKENING 1, LIGHT_DARKENING 0.53, FOG_PULL 0.5, FOG_EDGE 32,
@@ -679,4 +683,8 @@ cumulus clouds.
   - `snow.vsh/.fsh`: EDDY_SWIRL 3, EDDY_RISE 1.6, eddy waves, fall speed 1..2, flutter radius/period, flake pixel
     size 1/64..1/36, shape mix, colour 1.6 x fog + 0.1.
   - Gust spray cut: `RainRenderer` SOLID_SCAN 16.
+- Rain and wind up to 2 (2026-12-09, user: allow up to 2.0; not built/run): `Config.MAX_WEATHER` 2 for load, setters
+  and `/clouds rain|wind` (tab completion adds 2). Above 1 everything that scales keeps scaling (population
+  I x (0.5 + 0.5 I) = 3x drops/splashes/flakes at 2, veil I^1.5, blizzard 0.5 + 0.5 I, wind 30 blocks/s); the fog
+  colour, sky, light darkening and fog pull-in are capped at their rain-1 values. `/clouds ramp` still goes to 1.
 
