@@ -7,6 +7,7 @@
 //   world-fixed columns. They give distant rain its mass, independent of the particle count.
 // - Haze: extinction inside the rain column (the cloud's footprint below its base), integrated along the view ray up
 //   to the scene depth. A drifting 2D density makes it uneven, so from outside the column it shows as curtains.
+//   Only rain columns have haze (far precipitation map).
 //   Inside, falling 3D sheets (after the sandbox) make the veil visibly move down with the rain.
 // Composited front to back and written premultiplied (blend ONE, ONE_MINUS_SRC_ALPHA).
 
@@ -32,6 +33,9 @@ uniform vec2 uWindDrift;    // distance the wind has carried the rain, wrapped a
 uniform sampler2D uHeights;
 uniform ivec2 uMapOffset;
 uniform vec3 uCamFrac;
+uniform sampler2D uPrecipitation; // per-column precipitation weights, same area as uHeights
+uniform sampler2D uFarPrecipitation; // the same weights in FAR_CELL-block cells, beyond the height map
+uniform vec2 uFarOffset;      // camera X/Z relative to the far map's origin, in blocks
 
 noperspective in vec3 vFar;
 flat in vec3 vOrigin;
@@ -64,6 +68,8 @@ const float SANDBOX_SPEED_SCALE = 1.2;
 /** Falling haze sheets: cells per HAZE_PERIOD across (about 0.9 per block), fall speed in blocks per second. */
 const int SHEET_CELLS = 896;
 const float SHEET_FALL = 8.0;
+/** Cell size of the far precipitation map in blocks; must match RainRenderer.FAR_CELL. */
+const float FAR_CELL = 8.0;
 
 uint hash(uint x) {
     x ^= x >> 16;
@@ -129,6 +135,18 @@ float rainSheets(vec3 p, vec2 slant) {
 float surfaceHeight(vec2 relXZ) {
     ivec2 texel = ivec2(floor(relXZ + uCamFrac.xz)) + uMapOffset;
     return texelFetch(uHeights, clamp(texel, ivec2(0), textureSize(uHeights, 0) - 1), 0).r;
+}
+
+/** Rain share of the column: R of RainRenderer's precipitation map (R rain, G snow, B sand), blended at borders. */
+float rainWeight(vec2 relXZ) {
+    vec2 size = vec2(textureSize(uPrecipitation, 0));
+    return texture(uPrecipitation, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).r;
+}
+
+/** Rain share from the coarse far map, for the haze, which reaches beyond the height map. */
+float farRainWeight(vec2 relXZ) {
+    vec2 size = vec2(textureSize(uFarPrecipitation, 0)) * FAR_CELL;
+    return texture(uFarPrecipitation, (relXZ + uFarOffset) / size).r;
 }
 
 bool inRain(vec3 p) {
@@ -226,7 +244,7 @@ void main() {
     // Rain is mostly brightened fog colour (after the sandbox), with a hint of the biome tint.
     vec3 rainColour = mix(min(1.5 * uColour + 0.05, vec3(1.0)), uRainColour, BIOME_TINT);
     float transmittance = 1.0;
-    float hazeAtCamera = uHaze * rainDensity(vOrigin.xz);
+    float hazeAtCamera = uHaze * rainDensity(vOrigin.xz) * farRainWeight(vOrigin.xz);
 
     float horizontal = length(dir.xz);
     // Horizontal drift per block of fall of the near streaks and sheets, the same at every intensity.
@@ -252,7 +270,7 @@ void main() {
             // up or down, so overhead rain comes from the slower, farther shells.
             fade *= mix(smoothstep(0.2, 0.6, horizontal), 1.0, smoothstep(1.0, 4.0, radius));
             glow += nearStreak(p, radius, i, nearK, t * pixelScale, slant) * fade * (1.0 - 0.045 * float(i))
-                    * mix(1.0, 0.3, nearK);
+                    * mix(1.0, 0.3, nearK) * rainWeight(p.xz);
         }
         float a = clamp(0.55 * glow, 0.0, 0.85);
         colour += a * rainColour;
@@ -272,6 +290,10 @@ void main() {
             }
             float a = uLayerOpacity * layerStreaks(p, LAYER_RADIUS[i], t, i) * min(rainDensity(p.xz), 1.0)
                     * smoothstep(0.05, 0.25, horizontal) * exp(-hazeAtCamera * t);
+            // Beyond the map the precipitation type is unknown; the far layers still ignore it.
+            if (LAYER_RADIUS[i] < MAP_REACH) {
+                a *= rainWeight(p.xz);
+            }
             a = min(a, 0.9);
             colour += transmittance * a * rainColour;
             transmittance *= 1.0 - a;
@@ -293,7 +315,7 @@ void main() {
         float opticalDepth = 0.0;
         for (int i = 0; i < HAZE_STEPS; i++) {
             vec3 p = vOrigin + dir * (enter + (float(i) + jitter) * stepLength);
-            opticalDepth += rainDensity(p.xz) * rainSheets(p, slant);
+            opticalDepth += rainDensity(p.xz) * rainSheets(p, slant) * farRainWeight(p.xz);
         }
         float a = 1.0 - exp(-uHaze * opticalDepth * stepLength);
         colour += transmittance * a * uColour * HAZE_SHADE;

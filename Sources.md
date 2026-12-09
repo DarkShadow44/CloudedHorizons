@@ -478,3 +478,8 @@ new external fact, user requirement, algorithm, visual reference, or substantial
 - **User requirement — 2026-12-09:** A test world with arid land, forest, desert, swamp and snow forest.
   **Agent proposal, user approved:** a 3 x 3 grid of 256-block cells (adding ice plains, extreme hills for snow by
   altitude, taiga, plains and a river), straight borders, no mesa.
+- **User requirement — 2026-12-09:** A precipitation enum per column: NONE (default), SNOW, SAND (desert only),
+  RAIN. Sand by an explicit biome list hardcoded in code. **Agent proposal, user approved:** no separate sleet
+  (comes from the blend), hail or red sand values.
+- **User requirement — 2026-12-09:** First only the enum, no rain in non-rain biomes, and the same for the
+  rain-related effects (splashes, streaks, haze, sounds, gusts); the storm look comes later.

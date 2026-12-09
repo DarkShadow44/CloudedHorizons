@@ -100,6 +100,22 @@ public final class RainRenderer extends IRenderHandler {
     private static final float TINT_MIX = 0.5F;
     /** Texture unit for the per-column rain tint, which shares the height map's area. */
     private static final int TINT_UNIT = 4;
+    /**
+     * Texture unit for the per-column {@link Precipitation} weights (R rain, G snow, B sand; 0 or 255), on the height
+     * map's area. Linear filtering blends them over one block at biome borders.
+     */
+    private static final int PRECIPITATION_UNIT = 5;
+    /**
+     * Coarse precipitation map for the haze, which reaches far beyond the height map: {@link #FAR_MAP_SIZE}^2 cells
+     * of {@link #FAR_CELL} blocks (1024 blocks, the whole cloud from anywhere under it), one sample per cell, same
+     * channels as {@link #PRECIPITATION_UNIT}. Columns in unloaded chunks count as rain: the client cannot know their
+     * biome in normal worlds, and rain there is the behaviour from before the map.
+     */
+    private static final int FAR_UNIT = 6;
+    private static final int FAR_MAP_SIZE = 128;
+    private static final int FAR_CELL = 8;
+    private static final int FAR_REBUILD_DISTANCE = 64;
+    private static final int FAR_REBUILD_TICKS = 100;
 
     /** The height map is centred on the camera and must cover the rain volume while the camera moves. */
     private static final int MAP_SIZE = 128;
@@ -118,6 +134,12 @@ public final class RainRenderer extends IRenderHandler {
     private static long mapTime = Long.MIN_VALUE;
     private static World mapWorld;
     private static int tintTexture;
+    private static int precipitationTexture;
+    private static int farTexture;
+    private static int farOriginX;
+    private static int farOriginZ;
+    private static long farTime = Long.MIN_VALUE;
+    private static World farWorld;
     /** Fall distance in seconds at the shaders' base speeds; see {@link #advanceMotion}. */
     private static double fallPhase;
     /** Horizontal distance the wind has carried the rain, in blocks, wrapped at {@link #DRIFT_PERIOD}. */
@@ -129,6 +151,9 @@ public final class RainRenderer extends IRenderHandler {
     private static final ByteBuffer HEIGHT_BYTES = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final FloatBuffer HEIGHTS = HEIGHT_BYTES.asFloatBuffer();
     private static final ByteBuffer TINTS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
+    private static final ByteBuffer PRECIPITATIONS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
+    private static final ByteBuffer FAR_PRECIPITATIONS = GLAllocation
+            .createDirectByteBuffer(FAR_MAP_SIZE * FAR_MAP_SIZE * 4);
     private static final FloatBuffer VIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
@@ -200,7 +225,9 @@ public final class RainRenderer extends IRenderHandler {
         WorldClient world = mc.theWorld;
         // A gust over the player drives the rain at them: extra, louder, lower rain sound while it passes.
         float gust = Gusts.atCamera;
-        if (gust > 0.15F && SOUND_RANDOM.nextFloat() < gust) {
+        if (gust > 0.15F && SOUND_RANDOM.nextFloat() < gust
+                && Precipitation.at(world, MathHelper.floor_double(view.posX), MathHelper.floor_double(view.posZ))
+                        == Precipitation.RAIN) {
             world.playSound(
                     view.posX,
                     view.posY,
@@ -231,7 +258,8 @@ public final class RainRenderer extends IRenderHandler {
                 continue;
             }
             Block block = world.getBlock(columnX, top - 1, columnZ);
-            if (block.getMaterial() == Material.air) {
+            if (block.getMaterial() == Material.air
+                    || Precipitation.at(world, columnX, columnZ) != Precipitation.RAIN) {
                 continue;
             }
             hits++;
@@ -277,7 +305,10 @@ public final class RainRenderer extends IRenderHandler {
                 && camZ <= RainCloud.maxZ() && camY < RainCloud.minY();
         boolean sheltered = world.getPrecipitationHeight(MathHelper.floor_double(camX), MathHelper.floor_double(camZ))
                 > camY;
-        Gusts.update(world, partialTicks, camX, camY, camZ, underCloud && !sheltered);
+        // For now gusts only come with rain.
+        boolean cameraRain = Precipitation.at(world, MathHelper.floor_double(camX), MathHelper.floor_double(camZ))
+                == Precipitation.RAIN;
+        Gusts.update(world, partialTicks, camX, camY, camZ, underCloud && !sheltered && cameraRain);
         if (failed || intensity <= 0.0F) {
             return;
         }
@@ -286,6 +317,8 @@ public final class RainRenderer extends IRenderHandler {
         float population = intensity * (0.5F + 0.5F * intensity);
         float dropOpacity = 0.7F + 0.3F * intensity;
         float haze = HAZE_MAX * intensity * (float) Math.sqrt(intensity);
+        // Particles fade with the haze around the camera, which only exists in rain.
+        float particleHaze = cameraRain ? haze : 0.0F;
         // Drops only where their volume reaches below the cloud; haze and distant layers always (curtains).
         double reach = RAIN_SIZE_XZ / 2.0D;
         boolean nearRain = camX >= RainCloud.minX() - reach && camX <= RainCloud.maxX() + reach
@@ -338,6 +371,12 @@ public final class RainRenderer extends IRenderHandler {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
         int previousTintTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int previousTintSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, TINT_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + PRECIPITATION_UNIT);
+        int previousPrecipitationTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousPrecipitationSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, PRECIPITATION_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + FAR_UNIT);
+        int previousFarTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousFarSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, FAR_UNIT);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int blendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
         int blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
@@ -355,6 +394,13 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
             GL33.glBindSampler(TINT_UNIT, 0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, tintTexture);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + PRECIPITATION_UNIT);
+            GL33.glBindSampler(PRECIPITATION_UNIT, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, precipitationTexture);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + FAR_UNIT);
+            GL33.glBindSampler(FAR_UNIT, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, farTexture);
+            updateFarMap(world, blockX, blockZ);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, heightTexture);
             updateHeights(world, blockX, blockZ);
@@ -418,6 +464,12 @@ public final class RainRenderer extends IRenderHandler {
                     (float) wrap(camZ, HAZE_PERIOD));
             setWindUniforms(screenProgram);
             GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uHeights"), 0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uPrecipitation"), PRECIPITATION_UNIT);
+            GL20.glUniform1i(GL20.glGetUniformLocation(screenProgram, "uFarPrecipitation"), FAR_UNIT);
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(screenProgram, "uFarOffset"),
+                    (float) (camX - farOriginX),
+                    (float) (camZ - farOriginZ));
             GL20.glUniform2i(
                     GL20.glGetUniformLocation(screenProgram, "uMapOffset"), blockX - mapOriginX, blockZ - mapOriginZ);
             GL20.glUniform3f(
@@ -453,7 +505,7 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform3f(
                     GL20.glGetUniformLocation(sprayProgram, "uColour"),
                     light * 181.0F / 255.0F, light * 190.0F / 255.0F, light * 190.0F / 255.0F);
-            GL20.glUniform1f(GL20.glGetUniformLocation(sprayProgram, "uHaze"), GUSTS_ONLY ? 0.0F : haze);
+            GL20.glUniform1f(GL20.glGetUniformLocation(sprayProgram, "uHaze"), GUSTS_ONLY ? 0.0F : particleHaze);
             GustSpray.draw(sprayProgram, camX, camY, camZ);
 
             if (GUSTS_ONLY || !nearRain) {
@@ -499,6 +551,7 @@ public final class RainRenderer extends IRenderHandler {
                 GL20.glUniform2i(
                         GL20.glGetUniformLocation(program, "uMapOffset"), blockX - mapOriginX, blockZ - mapOriginZ);
                 GL20.glUniform1i(GL20.glGetUniformLocation(program, "uHeights"), 0);
+                GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPrecipitation"), PRECIPITATION_UNIT);
                 GL20.glUniform3f(
                         GL20.glGetUniformLocation(program, "uCloudMin"),
                         (float) (RainCloud.minX() - camX),
@@ -512,7 +565,7 @@ public final class RainRenderer extends IRenderHandler {
                 setWindUniforms(program);
                 GL20.glUniform1f(GL20.glGetUniformLocation(program, "uBox"), RAIN_SIZE_XZ);
                 GL20.glUniform3f(GL20.glGetUniformLocation(program, "uColour"), r, g, b);
-                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uHaze"), haze);
+                GL20.glUniform1f(GL20.glGetUniformLocation(program, "uHaze"), particleHaze);
                 GL20.glUniform1f(
                         GL20.glGetUniformLocation(program, "uOpacity"),
                         program == dropProgram ? dropOpacity : SPLASH_OPACITY);
@@ -568,6 +621,12 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTintTexture);
             GL33.glBindSampler(TINT_UNIT, previousTintSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + PRECIPITATION_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousPrecipitationTexture);
+            GL33.glBindSampler(PRECIPITATION_UNIT, previousPrecipitationSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + FAR_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousFarTexture);
+            GL33.glBindSampler(FAR_UNIT, previousFarSampler);
             GL13.glActiveTexture(activeTexture);
             GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
             GL20.glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
@@ -734,13 +793,16 @@ public final class RainRenderer extends IRenderHandler {
                 GL11.GL_RGBA,
                 GL11.GL_UNSIGNED_BYTE,
                 (ByteBuffer) null);
+        farTexture = createPrecipitationTexture(FAR_MAP_SIZE);
+        precipitationTexture = createPrecipitationTexture(MAP_SIZE);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
     }
 
     /**
      * Refills the bound height texture when the camera moved {@link #MAP_REBUILD_DISTANCE} blocks from its centre, or
-     * every {@link #MAP_REBUILD_TICKS} ticks to pick up block changes. Also refills the tint texture, which the
-     * caller has bound on {@link #TINT_UNIT}; the height texture's unit 0 is active again on return.
+     * every {@link #MAP_REBUILD_TICKS} ticks to pick up block changes. Also refills the tint and precipitation
+     * textures, which the caller has bound on {@link #TINT_UNIT} and {@link #PRECIPITATION_UNIT}; the height
+     * texture's unit 0 is active again on return.
      */
     private static void updateHeights(World world, int blockX, int blockZ) {
         long now = world.getTotalWorldTime();
@@ -776,6 +838,86 @@ public final class RainRenderer extends IRenderHandler {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + TINT_UNIT);
         GL11.glTexSubImage2D(
                 GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, TINTS);
+
+        PRECIPITATIONS.clear();
+        for (int z = 0; z < MAP_SIZE; z++) {
+            for (int x = 0; x < MAP_SIZE; x++) {
+                Precipitation type = Precipitation.at(world, mapOriginX + x, mapOriginZ + z);
+                PRECIPITATIONS.put(type == Precipitation.RAIN ? (byte) 255 : 0)
+                        .put(type == Precipitation.SNOW ? (byte) 255 : 0)
+                        .put(type == Precipitation.SAND ? (byte) 255 : 0)
+                        .put((byte) 255);
+            }
+        }
+        PRECIPITATIONS.flip();
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + PRECIPITATION_UNIT);
+        GL11.glTexSubImage2D(
+                GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, PRECIPITATIONS);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
+    }
+
+    private static int createPrecipitationTexture(int size) {
+        int texture = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                GL11.GL_RGBA8,
+                size,
+                size,
+                0,
+                GL11.GL_RGBA,
+                GL11.GL_UNSIGNED_BYTE,
+                (ByteBuffer) null);
+        return texture;
+    }
+
+    /**
+     * Refills the far precipitation map, bound by the caller on the active unit, when the camera moved
+     * {@link #FAR_REBUILD_DISTANCE} blocks from its centre or every {@link #FAR_REBUILD_TICKS} ticks. The origin is
+     * aligned to whole cells, so the cells stay put in the world between rebuilds.
+     */
+    private static void updateFarMap(World world, int blockX, int blockZ) {
+        long now = world.getTotalWorldTime();
+        int half = FAR_MAP_SIZE * FAR_CELL / 2;
+        if (world == farWorld
+                && Math.abs(blockX - (farOriginX + half)) < FAR_REBUILD_DISTANCE
+                && Math.abs(blockZ - (farOriginZ + half)) < FAR_REBUILD_DISTANCE
+                && now >= farTime && now - farTime < FAR_REBUILD_TICKS) {
+            return;
+        }
+        farWorld = world;
+        farTime = now;
+        farOriginX = Math.floorDiv(blockX, FAR_CELL) * FAR_CELL - half;
+        farOriginZ = Math.floorDiv(blockZ, FAR_CELL) * FAR_CELL - half;
+        FAR_PRECIPITATIONS.clear();
+        for (int z = 0; z < FAR_MAP_SIZE; z++) {
+            for (int x = 0; x < FAR_MAP_SIZE; x++) {
+                int columnX = farOriginX + x * FAR_CELL + FAR_CELL / 2;
+                int columnZ = farOriginZ + z * FAR_CELL + FAR_CELL / 2;
+                Precipitation type = world.blockExists(columnX, 0, columnZ)
+                        ? Precipitation.at(world, columnX, columnZ)
+                        : Precipitation.RAIN;
+                FAR_PRECIPITATIONS.put(type == Precipitation.RAIN ? (byte) 255 : 0)
+                        .put(type == Precipitation.SNOW ? (byte) 255 : 0)
+                        .put(type == Precipitation.SAND ? (byte) 255 : 0)
+                        .put((byte) 255);
+            }
+        }
+        FAR_PRECIPITATIONS.flip();
+        GL11.glTexSubImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                FAR_MAP_SIZE,
+                FAR_MAP_SIZE,
+                GL11.GL_RGBA,
+                GL11.GL_UNSIGNED_BYTE,
+                FAR_PRECIPITATIONS);
     }
 }

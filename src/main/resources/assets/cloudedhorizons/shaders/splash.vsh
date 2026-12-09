@@ -25,6 +25,7 @@ uniform sampler2D uHeights;
 uniform ivec2 uMapOffset;
 uniform vec3 uCamFrac;
 uniform float uCamY;
+uniform sampler2D uPrecipitation; // per-column precipitation weights, same area as uHeights
 
 out vec2 vQuad;  // -1..1 over the quad
 out float vAge;  // 0..1 over the splash's lifetime
@@ -123,6 +124,12 @@ float density(vec2 wrappedXZ) {
     return mix(floorDensity, 1.0, smoothstep(0.25, 0.75, n));
 }
 
+/** Rain share of the column: R of RainRenderer's precipitation map (R rain, G snow, B sand), blended at borders. */
+float rainWeight(vec2 relXZ) {
+    vec2 size = vec2(textureSize(uPrecipitation, 0));
+    return texture(uPrecipitation, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).r;
+}
+
 void hide() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vQuad = vec2(0.0);
@@ -157,6 +164,11 @@ void main() {
     float ground = surfaceHeight(xz);
     if (ground <= 0.0 || ground > uCamY + uCloudMin.y
             || any(lessThan(xz, uCloudMin.xz)) || any(greaterThan(xz, uCloudMax.xz))) {
+        hide();
+        return;
+    }
+    // Only rain splashes; at borders they thin out over the blend.
+    if (float(hash(state ^ 0x5bd1e995u) >> 8) * (1.0 / 16777216.0) >= rainWeight(xz)) {
         hide();
         return;
     }

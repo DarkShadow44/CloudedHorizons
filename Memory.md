@@ -347,6 +347,20 @@ Rendering code and mixins must be compatible with that environment.
   precipitate" flag (dry biomes: desert, savanna, mesa; the rain currently falls there too) in the tint texture.
   User decisions: blend rain and snow at borders (sleet-like band), no ground accumulation, implement directly in
   the mod (no web demo), distant snow layers ignored for now. One intensity (`rain.intensity`) for flurries..blizzard.
+  Column type `client.Precipitation` (2026-12-09, user): NONE, RAIN, SNOW, SAND. Rain/snow by the vanilla rule at
+  the precipitation height; SAND from a hardcoded biome list (Desert, DesertHills, Desert M), per user, not by top
+  block or config. Wired in for rain (2026-12-09, re-applied from the `stormfog` commit without the storm look; not
+  built/run; shaders pass glslangValidator): RGBA8 precipitation map on unit 5 (`PRECIPITATION_UNIT`, R rain, G snow,
+  B sand, 0/255, linear filtered), filled with the height and tint maps (128^2 around the camera). Drops and splashes
+  are hidden where a per-instance hash >= the rain weight (thinning over the border blend); near streaks and the
+  layers inside MAP_REACH are scaled by it; rain and gust sounds only from RAIN columns.
+  Far map (user: desert haze looked weird): 128^2 RGBA8 on unit 6 (`FAR_UNIT`), 8-block cells (1024 blocks), one
+  `Precipitation.at` per cell at its centre, origin aligned to cells, rebuilt after 64 blocks or 100 ticks. Unloaded
+  chunks count as rain (agreed: the client cannot know their biome in normal worlds; same as before the map).
+  `rain_screen.fsh` multiplies the haze density per step and the camera haze by its rain weight (uniforms
+  `uFarPrecipitation`, `uFarOffset`). Particle and gust-spray haze attenuation uses the haze only when the camera
+  column is RAIN. Gusts only spawn while the camera column is RAIN (user: no gusts unless it rains, for now).
+  Far streak layers beyond MAP_REACH still ignore the type (off anyway while SANDBOX_STREAKS).
 - Weather test world (2026-12-09, not built/run): world type "CH Weather Test" (`world.WeatherTestWorldType`, name
   `chweather`, registered in `CommonProxy.preInit`) with `world.WeatherTestBiomes`, a `WorldChunkManager` that
   returns a fixed 3 x 3 grid of 256-block cells around X/Z 0 (borders at -128/128, outer cells extend outward):

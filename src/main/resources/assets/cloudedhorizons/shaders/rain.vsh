@@ -26,6 +26,9 @@ uniform float uVeilAtCamera; // gust veil extinction per block at the camera (Gu
 uniform float uHaze;      // rain haze extinction per block, so drops sit in the same air as rain_screen
 uniform vec3 uCloudMin;  // relative to the camera
 uniform vec3 uCloudMax;
+uniform sampler2D uPrecipitation; // per-column precipitation weights around the camera, same area as uHeights
+uniform ivec2 uMapOffset;
+uniform vec3 uCamFrac;
 
 out vec3 vRel;      // position relative to the camera
 // The fragment shader derives its streak coordinates from gl_FragCoord and these. Interpolated noperspective
@@ -119,6 +122,12 @@ vec2 gustWind(vec3 p) {
     return wind;
 }
 
+/** Rain share of the column: R of RainRenderer's precipitation map (R rain, G snow, B sand), blended at borders. */
+float rainWeight(vec2 relXZ) {
+    vec2 size = vec2(textureSize(uPrecipitation, 0));
+    return texture(uPrecipitation, (relXZ + uCamFrac.xz + vec2(uMapOffset)) / size).r;
+}
+
 void hide() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vRel = vec3(0.0);
@@ -149,6 +158,12 @@ void main() {
     vec3 travel = vec3(uWindDrift.x, -speed * uFall, uWindDrift.y);
     vec3 head = mod(seed * uSize - uCamWrap + travel, uSize) - 0.5 * uSize;
     vec2 wrapped = head.xz + uFieldWrap;
+
+    // Rain only falls in rain columns; at borders the drops thin out over the blend.
+    if (float(hash(particle ^ 0x5bd1e995u) >> 8) * (1.0 / 16777216.0) >= rainWeight(head.xz)) {
+        hide();
+        return;
+    }
 
     // Patches of heavier rain: a drop shows where the local density exceeds its own threshold. Inside a gust the
     // rain is denser.
