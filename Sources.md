@@ -513,4 +513,6 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   lighting value, so the sky and everything under the cloud look darker; sky first.
 - **User requirement — 2026-12-09:** Make the light darker so blocks under a cloud look darker. **Agent proposal:**
   sun brightness darkened to vanilla's full rain + thunder level (sun part x 0.47) under full cloud cover.
+- **User requirement — 2026-12-09:** Pull the fog in up to 50 % at most, then linear falloff; calculate where the
+  camera is, on an edge it counts half under the cloud, so the effect is 50 % there.
 

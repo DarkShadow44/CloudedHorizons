@@ -104,6 +104,14 @@ public final class RainRenderer extends IRenderHandler {
      * storm mask at the camera. 0.53 = 1 - (11/16)^2, vanilla's rain and thunder at full strength together.
      */
     private static final float LIGHT_DARKENING = 0.53F;
+    /**
+     * Terrain fog start under a cloud: vanilla's (0.75 of the fog end) x (1 - FOG_PULL x cover), so at most half as
+     * far; the end stays. Cover is the share of a {@link #FOG_EDGE} x 2 square around the camera under the cloud, so
+     * on the cloud's edge it counts half and it falls off linearly across the edge.
+     */
+    private static final float FOG_PULL = 0.5F;
+    private static final double FOG_EDGE = 32.0D;
+    private static final float VANILLA_FOG_START = 0.75F;
     /** Tile of the haze density field in blocks; must match HAZE_PERIOD in rain_screen.fsh. */
     private static final double HAZE_PERIOD = 1024.0D;
     private static final float LAYER_OPACITY = 0.9F;
@@ -408,6 +416,36 @@ public final class RainRenderer extends IRenderHandler {
         }
         float storm = LIGHT_DARKENING * stormMaskAt(camera.posX, camera.posZ);
         return 0.2F + (brightness - 0.2F) * (1.0F - storm);
+    }
+
+    /** Pulls the terrain fog's start in under a cloud; the sky pass (fogMode below 0) keeps vanilla's fog. */
+    @SubscribeEvent
+    public void onRenderFog(EntityViewRenderEvent.RenderFogEvent event) {
+        World world = event.entity.worldObj;
+        if (event.fogMode < 0 || !Config.enabled || world.provider.getWeatherRenderer() != this) {
+            return;
+        }
+        float partialTicks = (float) event.renderPartialTicks;
+        double camX = event.entity.lastTickPosX + (event.entity.posX - event.entity.lastTickPosX) * partialTicks;
+        double camZ = event.entity.lastTickPosZ + (event.entity.posZ - event.entity.lastTickPosZ) * partialTicks;
+        float cover = cloudCoverAround(camX, camZ);
+        if (cover <= 0.0F) {
+            return;
+        }
+        GL11.glFogf(GL11.GL_FOG_START, event.farPlaneDistance * VANILLA_FOG_START * (1.0F - FOG_PULL * cover));
+    }
+
+    /**
+     * Share of the {@link #FOG_EDGE} x 2 square around X/Z under the cloud's footprint: 0.5 on a straight edge, linear
+     * across it. Uses the placeholder box; with several clouds this becomes the unblurred coverage.
+     */
+    private static float cloudCoverAround(double x, double z) {
+        double size = 2.0D * FOG_EDGE;
+        double coverX = Math.min(x + FOG_EDGE, RainCloud.maxX()) - Math.max(x - FOG_EDGE, RainCloud.minX());
+        double coverZ = Math.min(z + FOG_EDGE, RainCloud.maxZ()) - Math.max(z - FOG_EDGE, RainCloud.minZ());
+        coverX = Math.max(0.0D, coverX) / size;
+        coverZ = Math.max(0.0D, coverZ) / size;
+        return (float) (coverX * coverZ);
     }
 
     /** The storm mask at a world X/Z, bilinear like the texture, 0 outside it. */
@@ -1011,7 +1049,9 @@ public final class RainRenderer extends IRenderHandler {
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
     }
 
-    /** Full blocks cut the gust spray: normal cubes and glass (BlockBreakable: glass, stained glass, ice), not leaves. */
+    /**
+     * Full blocks cut the gust spray: normal cubes and glass (BlockBreakable: glass, stained glass, ice), not leaves.
+     */
     private static boolean isFullBlock(World world, int x, int y, int z) {
         Block block = world.getBlock(x, y, z);
         Material material = block.getMaterial();

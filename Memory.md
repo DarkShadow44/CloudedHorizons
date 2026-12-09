@@ -392,6 +392,12 @@ Rendering code and mixins must be compatible with that environment.
     vanilla's f x 0.8 + 0.2 is scaled by 1 - LIGHT_DARKENING 0.53 x the storm mask at the view entity (0.53 = 1 -
     (11/16)^2, vanilla's full rain + thunder). Vanilla's lightmap sky row uses getSunBrightness(1), so blocks and
     entities darken. The rain's `light` uses getSunBrightnessBody (undarkened, like the rain colour).
+  - Fog distance (2026-12-09, user: pull it in up to 50 % at max, linear falloff; on an edge the camera counts half
+    under the cloud; not built/run): `RainRenderer.onRenderFog` (RenderFogEvent, terrain only, fogMode >= 0) sets
+    GL_FOG_START = farPlaneDistance x 0.75 x (1 - FOG_PULL 0.5 x cover); end unchanged. Cover = share of a +-FOG_EDGE
+    32 block square around the camera inside the cloud footprint (exact box overlap, not the inset/blurred storm
+    mask): 0.5 on the edge, linear over 64 blocks. Read "50 %" as half of vanilla's start (75 % -> 37.5 % of the
+    render distance). Fog colour/sky/light still use the storm mask, which reaches 0 at the edge.
     Water: vanilla draws the weather before the water pass, so water covered the veil. `MixinEntityRenderer`
     cancels `renderRainSnow` for our renderer and calls `RainRenderer.render` after the water pass's translucent
     entities (`ForgeHooksClient.setRenderPass(-1)`, ordinal 3; skipped only in the debugViewDirection views).
