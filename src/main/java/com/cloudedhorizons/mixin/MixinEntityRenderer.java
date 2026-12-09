@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import com.cloudedhorizons.Config;
 import com.cloudedhorizons.client.CloudRenderer;
 import com.cloudedhorizons.client.RainRenderer;
+import com.cloudedhorizons.client.SandDrift;
 
 /**
  * Pushes the world projection's far plane out to cover the cloud field, which reaches far beyond the render
@@ -21,7 +22,7 @@ import com.cloudedhorizons.client.RainRenderer;
  * <p>
  * Also replaces vanilla's rain splash particles, which follow the world's weather instead of the rain intensity and
  * cloud, wherever {@link RainRenderer} renders the weather; splash.vsh draws the splashes and RainRenderer plays the
- * rain sound.
+ * rain sound. The same per-tick hook spawns the blowing sand ({@link SandDrift}).
  * <p>
  * Vanilla draws the weather before the water, which then covers the storm veil. Where {@link RainRenderer} renders the
  * weather, the weather pass moves to after the water and its entities.
@@ -45,6 +46,7 @@ public abstract class MixinEntityRenderer {
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.theWorld != null && mc.theWorld.provider.getWeatherRenderer() == RainRenderer.INSTANCE) {
             RainRenderer.playRainSound(mc);
+            SandDrift.tick(mc);
             ci.cancel();
         }
     }

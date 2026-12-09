@@ -687,4 +687,28 @@ cumulus clouds.
   and `/clouds rain|wind` (tab completion adds 2). Above 1 everything that scales keeps scaling (population
   I x (0.5 + 0.5 I) = 3x drops/splashes/flakes at 2, veil I^1.5, blizzard 0.5 + 0.5 I, wind 30 blocks/s); the fog
   colour, sky, light darkening and fog pull-in are capped at their rain-1 values. `/clouds ramp` still goes to 1.
-
+- Blowing sand (2026-12-09, user: like a modern mod, sand throws particles above wind 0.4, number and speed scaled
+  with the wind, so dry areas like deserts spray; not built/run): `client.SandDrift.tick`, called every client tick
+  from MixinEntityRenderer's addRainParticles hook (our weather renderer only). Strength = (windSpeed - 0.4) / 0.6;
+  ATTEMPTS 24 x strength random columns within 32 blocks per tick; spawns where the top block (below the
+  precipitation height) is `Blocks.sand` (sand and red sand), only under the cloud (user: clouds are the storms;
+  footprint, below its base) and only in columns whose Precipitation is NONE or SAND (user: non-rain, non-snow). Particle
+  `Grain` = vanilla EntityDiggingFX (block texture, 0.6 grey, render colour), gravity 0.3, 0.6..1 x scale, 20..60
+  ticks, starts with 0.5..1 x wind velocity and a small lift, then pulled towards the wind velocity (15 %/tick) and
+  hops off the ground (30 %/tick when on ground) with lift x strength (capped 2). Savanna has no sand blocks, so only
+  sandy spots there blow; sand by block, not by the Precipitation SAND biome list.
+  Looks like Pretty Rain (2026-12-09, user: switch to Pretty Rain-1.21.1-NeoForge-1.1.4.jar's look; read with javap,
+  MIT, Leclowndu93150 + PigCart port of an older Particle Rain; credited in README.md; the brief Particle Rain style
+  version with generic puffs and haze was replaced): two `SandDrift.Kind`s of EntityFX `Dust`, map-colour tinted,
+  fade in/out over 20 ticks, pulled 15 %/tick towards kind.wind x our wind (Pretty Rain: fixed 0.2/tick on +x +z):
+  DUST = Pretty Rain's dust.png (64^2 sheet of ~17 single-pixel specks, copied to
+  `assets/cloudedhorizons/textures/blocks/dust.png`, stitched into the block atlas by `SandDrift.onTextureStitch`,
+  layer 1), particleScale 20 (4-block quad = Pretty Rain size 2), drawn 1.5 + sin(age / 20) blocks up, gravity 0.1,
+  0.85 x wind, 60..100 ticks, 12 attempts/tick; MOTE = vanilla generic sprite 0 (layer 0) at scale 1.25 (~one block
+  pixel; Pretty Rain uses dust.png at size 0.1), gravity 0.2, hops 0.1 x strength on landing, 0.9 x wind, 40..60
+  ticks, 16 attempts/tick. Radius 25 (Pretty Rain particleRadius). `SandDrift.INSTANCE` registered in ClientProxy.
+  Not ported: Pretty Rain's sandstorm sounds, shrub (tumbleweed), its vanilla-rain/sand-tag gating.
+  Standing fountains fix (2026-12-09, user screenshot: particle fountains that stand still): vanilla
+  Entity.moveEntity zeroes motionX/Z on a horizontal collision, so particles blown into a step or wall stayed there
+  (dust sheets as standing clouds, motes hopping in place as fountains). Now stepHeight 1 (climb single steps) and on
+  isCollidedHorizontally they fade out over BLOCKED_FADE 5 ticks and die (like Pretty Rain's removeIfObstructed).

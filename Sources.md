@@ -543,4 +543,22 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   about 30 seconds.
 - **User requirement — 2026-12-09:** Note for the future: make all the parameters we just tuned configurable.
 - **User requirement — 2026-12-09:** Allow rain and wind up to 2.0.
+- **User requirement — 2026-12-09:** Like a modern mod: sand causes blowing particles when the wind is above 0.4,
+  number and speed scaled with the wind, so dry areas like savanna and desert spray particles. **Agent design:** by
+  sand block (not biome), vanilla block-dust particles carried by the wind with saltation hops; wet sand under our
+  rain/snow does not blow.
+- **User requirement — 2026-12-09:** Blowing sand only in non-rain, non-snow columns.
+- **User clarification — 2026-12-09:** Clouds matter: sand only stays put where it actually rains or snows.
+- **User clarification — 2026-12-09:** Blowing sand only happens under clouds (clouds are the storms), in non-rain,
+  non-snow columns.
+- **User requirement — 2026-12-09:** Add sand and dust like Particle Rain (https://github.com/PigCart/particle-rain,
+  MIT, cloned to /workspace/particle-rain) does, and credit it in the README. **Source:** its particles.json
+  `dust`, `skittering_dust` and `dust_haze` (block list, NONE precipitation, gravity/wind/bounce/size/lifetime, MAP
+  tint, IN_AND_OUT fading).
+- **User requirement — 2026-12-09:** Make the blowing sand look like Pretty Rain (Pretty Rain-1.21.1-NeoForge-1.1.4.jar
+  and prettyrain-client.toml in the repo root; MIT, NeoForge port of Particle Rain by Leclowndu93150 and PigCart).
+  **Source:** its DustParticle (size 2, dust.png, 1.5 + sin(age / 20) float, gravity 0.1), DustMoteParticle (size
+  0.1, gravity 0.2, hop 0.1), WeatherParticle fade-in (20 ticks), map-colour tint, `[sand]` config.
+- **User report — 2026-12-09 (screenshot):** Particle fountains that stand still. **Agent fix:** step height 1 and a
+  quick fade-out when a wall stops a particle (vanilla collision zeroes its motion).
 
