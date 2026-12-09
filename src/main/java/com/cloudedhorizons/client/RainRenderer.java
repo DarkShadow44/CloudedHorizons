@@ -17,6 +17,7 @@ import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
 import net.minecraftforge.client.IRenderHandler;
+import net.minecraftforge.client.event.EntityViewRenderEvent;
 import net.minecraftforge.event.world.WorldEvent;
 
 import org.lwjgl.opengl.GL11;
@@ -30,8 +31,6 @@ import org.lwjgl.opengl.GL33;
 
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
-
-import com.gtnewhorizons.angelica.api.glstate.GLState;
 
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 
@@ -92,6 +91,11 @@ public final class RainRenderer extends IRenderHandler {
      * over the long paths through the storm. Under a cloud rain_screen.fsh scales it down (VEIL_INSIDE).
      */
     private static final float HAZE_MAX = 0.05F;
+    /**
+     * Share of the way the fog colour moves to the storm veil's colour under a cloud, scaled by the storm mask at the
+     * camera; at 1 the distance fog matches the veil hanging in front of it.
+     */
+    private static final float FOG_DARKENING = 1.0F;
     /** Tile of the haze density field in blocks; must match HAZE_PERIOD in rain_screen.fsh. */
     private static final double HAZE_PERIOD = 1024.0D;
     private static final float LAYER_OPACITY = 0.9F;
@@ -180,7 +184,6 @@ public final class RainRenderer extends IRenderHandler {
     private static final FloatBuffer VIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
-    private static final FloatBuffer FOG = GLAllocation.createDirectFloatBuffer(4);
 
     /** Texture unit for the screen copy; unit 1 is Minecraft's lightmap. */
     private static final int SCENE_UNIT = 2;
@@ -309,6 +312,75 @@ public final class RainRenderer extends IRenderHandler {
         if (Config.enabled && world.isRemote && world.provider.isSurfaceWorld()) {
             world.provider.setWeatherRenderer(this);
         }
+    }
+
+    /**
+     * Under a cloud the fog takes the storm veil's colour, fading in with the storm mask at the camera; otherwise
+     * the distance fog stays bright behind the grey veil. The mask is the one from the last rendered frame.
+     */
+    @SubscribeEvent
+    public void onFogColours(EntityViewRenderEvent.FogColors event) {
+        World world = event.entity.worldObj;
+        if (!Config.enabled || world != stormWorld || world.provider.getWeatherRenderer() != this) {
+            return;
+        }
+        float partialTicks = (float) event.renderPartialTicks;
+        double camX = event.entity.lastTickPosX + (event.entity.posX - event.entity.lastTickPosX) * partialTicks;
+        double camZ = event.entity.lastTickPosZ + (event.entity.posZ - event.entity.lastTickPosZ) * partialTicks;
+        float storm = FOG_DARKENING * stormMaskAt(camX, camZ);
+        if (storm <= 0.0F) {
+            return;
+        }
+        Vec3 veil = RainCloud.baseColour(world, partialTicks);
+        event.red += ((float) veil.xCoord - event.red) * storm;
+        event.green += ((float) veil.yCoord - event.green) * storm;
+        event.blue += ((float) veil.zCoord - event.blue) * storm;
+    }
+
+    /**
+     * Vanilla's fog colour (EntityRenderer.updateFogColor) without the parts that depend on the view: no sunrise
+     * colour when looking towards the sun, which turned the rain red, and none of our storm darkening. Keeps the sky
+     * blend by render distance and the rain and thunder darkening.
+     */
+    private static Vec3 rainFogColour(World world, Minecraft mc, float partialTicks) {
+        float skyShare = 0.25F + 0.75F * mc.gameSettings.renderDistanceChunks / 16.0F;
+        skyShare = 1.0F - (float) Math.pow(skyShare, 0.25D);
+        Vec3 sky = world.getSkyColor(mc.renderViewEntity, partialTicks);
+        Vec3 fog = world.getFogColor(partialTicks);
+        float r = (float) (fog.xCoord + (sky.xCoord - fog.xCoord) * skyShare);
+        float g = (float) (fog.yCoord + (sky.yCoord - fog.yCoord) * skyShare);
+        float b = (float) (fog.zCoord + (sky.zCoord - fog.zCoord) * skyShare);
+        float rain = world.getRainStrength(partialTicks);
+        if (rain > 0.0F) {
+            r *= 1.0F - rain * 0.5F;
+            g *= 1.0F - rain * 0.5F;
+            b *= 1.0F - rain * 0.4F;
+        }
+        float thunder = world.getWeightedThunderStrength(partialTicks);
+        if (thunder > 0.0F) {
+            r *= 1.0F - thunder * 0.5F;
+            g *= 1.0F - thunder * 0.5F;
+            b *= 1.0F - thunder * 0.5F;
+        }
+        return Vec3.createVectorHelper(r, g, b);
+    }
+
+    /** The storm mask at a world X/Z, bilinear like the texture, 0 outside it. */
+    private static float stormMaskAt(double x, double z) {
+        double fx = (x - stormOriginX) / STORM_CELL - 0.5D;
+        double fz = (z - stormOriginZ) / STORM_CELL - 0.5D;
+        int ix = MathHelper.floor_double(fx);
+        int iz = MathHelper.floor_double(fz);
+        if (ix < 0 || iz < 0 || ix + 1 >= STORM_MAP_SIZE || iz + 1 >= STORM_MAP_SIZE) {
+            return 0.0F;
+        }
+        float tx = (float) (fx - ix);
+        float tz = (float) (fz - iz);
+        int i = iz * STORM_MAP_SIZE + ix;
+        float near = STORM_COVERAGE[i] + (STORM_COVERAGE[i + 1] - STORM_COVERAGE[i]) * tx;
+        float far = STORM_COVERAGE[i + STORM_MAP_SIZE]
+                + (STORM_COVERAGE[i + STORM_MAP_SIZE + 1] - STORM_COVERAGE[i + STORM_MAP_SIZE]) * tx;
+        return near + (far - near) * tz;
     }
 
     @Override
@@ -441,10 +513,10 @@ public final class RainRenderer extends IRenderHandler {
             GL30.glBindVertexArray(vao);
 
             // A drop refracts and reflects light from all around it, which averages out to about the fog colour.
-            GLState.getFogColor(FOG);
-            float r = FOG.get(0);
-            float g = FOG.get(1);
-            float b = FOG.get(2);
+            Vec3 fog = rainFogColour(world, mc, partialTicks);
+            float r = (float) fog.xCoord;
+            float g = (float) fog.yCoord;
+            float b = (float) fog.zCoord;
 
             // Haze and distant streak layers: premultiplied, tested against the depth copy in the shader.
             GL11.glDisable(GL11.GL_DEPTH_TEST);

@@ -372,6 +372,21 @@ Rendering code and mixins must be compatible with that environment.
     from outside; under a cloud x VEIL_INSIDE 0.1, by the storm mask at the camera (must work with multiple clouds).
     Colour = `RainCloud.baseColour` (getCloudColour x rain_cloud.fsh base shading 0.7 x 0.55 x 0.85, uniform
     `uVeilColour`; no storm darkening). Drops, splashes and gust spray no longer fade with the haze (uHaze 0).
+  - Fog and water (2026-12-09, user screenshot: distance fog turned white behind the grey veil, water unaffected;
+    user: darken the fog as soon as we are under a cloud; agent: by the storm mask at the camera, approved; not
+    built/run): `RainRenderer.onFogColours` (FogColors event; RainRenderer.INSTANCE is already on the event bus)
+    lerps the fog colour to `RainCloud.baseColour` by FOG_DARKENING 1 x the blurred storm mask at the camera (CPU
+    copy `STORM_COVERAGE`, bilinear, last frame's mask), so it fades in over the veil's ~64-block edge and works
+    with several clouds. This also darkens the clear colour. Rain colour (user: keep it undarkened; vanilla also
+    turns the fog red when looking towards the sun at sunrise/sunset, which reddened the rain): `uColour` for drops,
+    splashes and rain_screen streaks no longer reads the GL fog colour (Angelica `GLState.getFogColor` dropped);
+    `RainRenderer.rainFogColour` recomputes vanilla's updateFogColor without the view-dependent sunrise blend and
+    without our darkening: getFogColor, blended to getSkyColor by render distance, rain/thunder darkening. Not the
+    underwater/blindness/night vision/void parts.
+    Water: vanilla draws the weather before the water pass, so water covered the veil. `MixinEntityRenderer`
+    cancels `renderRainSnow` for our renderer and calls `RainRenderer.render` after the water pass's translucent
+    entities (`ForgeHooksClient.setRenderPass(-1)`, ordinal 3; skipped only in the debugViewDirection views).
+    1.7.10 water writes no depth, so the veil still integrates down to the sea floor behind it.
 - Weather test world (2026-12-09, not built/run): world type "CH Weather Test" (`world.WeatherTestWorldType`, name
   `chweather`, registered in `CommonProxy.preInit`) with `world.WeatherTestBiomes`, a `WorldChunkManager` that
   returns a fixed 3 x 3 grid of 256-block cells around X/Z 0 (borders at -128/128, outer cells extend outward):
@@ -554,8 +569,9 @@ cumulus clouds.
   darker/less foggy mist, radial stretch, along-travel blur, fly-by streak layer. User to pick values.
 - Gust height and block cut (2026-12-09, user: spawn higher too, cut out parts where they hit blocks, full blocks only,
   glass counts, leaves not; only spawn where they can see the sky; not built/run, gust_spray.fsh passes
-  glslangValidator): `Gusts.spawn` lifts the bottom by MAX_LIFT 24 x r^2 blocks above the ground at the camera
-  column (min with camera Y as before; most stay low) and drops the event unless `canBlockSeeTheSky` at the gust's
+  glslangValidator): the lift (MAX_LIFT 24 x r^2 above the ground) was removed again the same day (user: put gusts
+  back on the floor), so the bottom is the ground at the camera column (min with camera Y). `Gusts.spawn` drops the
+  event unless `canBlockSeeTheSky` at the gust's
   spawn point and bottom (heightmap, so leaves or glass overhead block it; unloaded chunks never see sky). The spray
   is cut by a solid height map (R32F, unit 7 `SOLID_UNIT`, same 128^2 area and rebuild as the height map): per column
   the top of the highest full block, scanning at most SOLID_SCAN 16 blocks down from the precipitation height (else

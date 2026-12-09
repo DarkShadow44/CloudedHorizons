@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.EntityRenderer;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
@@ -21,9 +22,15 @@ import com.cloudedhorizons.client.RainRenderer;
  * Also replaces vanilla's rain splash particles, which follow the world's weather instead of the rain intensity and
  * cloud, wherever {@link RainRenderer} renders the weather; splash.vsh draws the splashes and RainRenderer plays the
  * rain sound.
+ * <p>
+ * Vanilla draws the weather before the water, which then covers the storm veil. Where {@link RainRenderer} renders the
+ * weather, the weather pass moves to after the water and its entities.
  */
 @Mixin(EntityRenderer.class)
 public abstract class MixinEntityRenderer {
+
+    @Shadow
+    private Minecraft mc;
 
     @ModifyArg(
             method = "setupCameraTransform",
@@ -39,6 +46,27 @@ public abstract class MixinEntityRenderer {
         if (mc.theWorld != null && mc.theWorld.provider.getWeatherRenderer() == RainRenderer.INSTANCE) {
             RainRenderer.playRainSound(mc);
             ci.cancel();
+        }
+    }
+
+    @Inject(method = "renderRainSnow", at = @At("HEAD"), cancellable = true)
+    private void cloudedhorizons$deferWeather(float partialTicks, CallbackInfo ci) {
+        if (mc.theWorld.provider.getWeatherRenderer() == RainRenderer.INSTANCE) {
+            ci.cancel();
+        }
+    }
+
+    /** After the translucent entities, the last thing in the water pass (setRenderPass(-1)). */
+    @Inject(
+            method = "renderWorld",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraftforge/client/ForgeHooksClient;setRenderPass(I)V",
+                    ordinal = 3,
+                    shift = At.Shift.AFTER))
+    private void cloudedhorizons$renderWeatherAfterWater(float partialTicks, long finishTimeNano, CallbackInfo ci) {
+        if (mc.theWorld.provider.getWeatherRenderer() == RainRenderer.INSTANCE) {
+            RainRenderer.INSTANCE.render(partialTicks, mc.theWorld, mc);
         }
     }
 }

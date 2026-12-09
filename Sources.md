@@ -502,4 +502,11 @@ new external fact, user requirement, algorithm, visual reference, or substantial
 - **User requirement — 2026-12-09:** Gusts also spawn higher, cut out where they hit blocks (full blocks only; glass
   counts, leaves not), and only spawn where they can see the sky. **Agent proposal:** lift r^2 x 24 blocks, sky check
   at the spawn point, solid heightfield (not a 3D map) for the cut.
+- **User requirement — 2026-12-09 (screenshot):** Fog turned white and water was unaffected by the veil; darken the
+  fog as soon as we are under a cloud. **Agent proposal, user approved:** fog colour towards the veil colour by the
+  blurred storm mask at the camera (smooth edge, multi-cloud ready); weather pass moved after the water.
+- **User requirement — 2026-12-09:** Put the gusts back on the floor (lift removed; sky check and block cut stay).
+- **User requirement — 2026-12-09:** Keep the rain colour undarkened by the storm fog.
+- **User report — 2026-12-09:** Vanilla turns the fog red in sunlight (sunrise colour towards the sun), which messes
+  up the rain. **Agent fix:** rain colour from vanilla's fog formula without the sunrise term.
 
