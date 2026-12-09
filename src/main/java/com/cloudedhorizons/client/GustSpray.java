@@ -14,7 +14,7 @@ final class GustSpray {
 
     // Two vec4 arrays plus matrices fit the GL 3.3 minimum vertex uniform budget (1024 components).
     private static final int BATCH_SIZE = 96;
-    private static final int CAPACITY = 640;
+    private static final int CAPACITY = 1024;
     private static final Random RANDOM = new Random();
     private static final Patch[] PATCHES = new Patch[CAPACITY];
     private static final FloatBuffer POSITIONS = GLAllocation.createDirectFloatBuffer(BATCH_SIZE * 4);
@@ -30,30 +30,33 @@ final class GustSpray {
         next = 0;
     }
 
-    static void spawn(
-            double x, double ground, double z, float dirX, float dirZ, float strength, float speed, int patchCount,
-            float thickness, float halfDepth) {
-        for (int i = 0; i < patchCount; i++) {
+    static void spawn(Packet packet) {
+        for (int i = 0; i < packet.count; i++) {
             Patch p = new Patch();
-            float along = between(-halfDepth, halfDepth);
-            float across = between(-8.0F, 8.0F);
-            p.x = x + dirX * along - dirZ * across;
-            p.y = ground + between(0.5F, 3.8F);
-            p.z = z + dirZ * along + dirX * across;
-            p.dirX = dirX;
-            p.dirZ = dirZ;
-            p.speed = speed * between(0.94F, 1.06F);
-            p.delay = between(0.0F, 0.06F);
-            p.scale = thickness * between(0.45F, 1.55F);
+            float along = between(-packet.halfDepth, packet.halfDepth);
+            float across = between(-packet.halfWidth, packet.halfWidth);
+            p.x = packet.x + packet.dirX * along - packet.dirZ * across;
+            p.y = packet.y + packet.lowAltitude + between(0.0F, packet.heightSpread);
+            p.z = packet.z + packet.dirZ * along + packet.dirX * across;
+            p.dirX = packet.dirX;
+            p.dirZ = packet.dirZ;
+            p.speedFactor = packet.speedFactor;
+            p.delay = between(0.0F, packet.delay);
+            p.scale = packet.thickness * between(0.45F, 1.55F);
             p.seed = RANDOM.nextInt(20);
             p.phase = between(0.0F, (float) (Math.PI * 2.0));
-            p.strength = strength;
+            p.opacity = packet.opacity;
+            p.travelLimit = packet.travelLimit;
+            p.fadeIn = packet.fadeIn;
+            p.fadeOut = packet.fadeOut;
+            p.drift = packet.drift;
+            p.driftFrequency = packet.driftFrequency;
             PATCHES[next] = p;
             next = (next + 1) % CAPACITY;
         }
     }
 
-    static void update(float dt) {
+    static void update(float dt, float windDrivenSpeed) {
         for (int i = 0; i < CAPACITY; i++) {
             Patch p = PATCHES[i];
             if (p == null) {
@@ -63,12 +66,12 @@ final class GustSpray {
             float active = Math.max(0.0F, dt - p.delay);
             p.delay = Math.max(0.0F, p.delay - dt);
             p.age += active;
-            float distance = p.speed * active;
+            float distance = windDrivenSpeed * p.speedFactor * active;
             p.travel += distance;
             p.x += p.dirX * distance;
             p.z += p.dirZ * distance;
-            p.y += Math.sin(p.age * 0.7F + p.phase) * active * 0.04F;
-            if (p.travel >= 65.0F) {
+            p.y += Math.sin(p.age * p.driftFrequency + p.phase) * active * p.drift;
+            if (p.travel >= p.travelLimit) {
                 PATCHES[i] = null;
             }
         }
@@ -83,9 +86,10 @@ final class GustSpray {
             if (p == null || p.delay > 0.0F) {
                 continue;
             }
-            float fade = smooth(0.0F, 4.0F, p.travel) * (1.0F - smooth(52.0F, 65.0F, p.travel));
+            float fade = smooth(0.0F, p.fadeIn, p.travel)
+                    * (1.0F - smooth(p.travelLimit - p.fadeOut, p.travelLimit, p.travel));
             POSITIONS.put((float) (p.x - camX)).put((float) (p.y - camY)).put((float) (p.z - camZ)).put(p.scale);
-            DETAILS.put(p.dirX).put(p.dirZ).put(0.075F * p.strength * fade).put(p.seed);
+            DETAILS.put(p.dirX).put(p.dirZ).put(0.075F * p.opacity * fade).put(p.seed);
             count++;
             if (count == BATCH_SIZE) {
                 drawBatch(program, count);
@@ -118,8 +122,16 @@ final class GustSpray {
         return a + RANDOM.nextFloat() * (b - a);
     }
 
+    static final class Packet {
+        double x, y, z;
+        float dirX, dirZ, speedFactor, opacity, thickness, halfDepth, halfWidth;
+        float lowAltitude, heightSpread, delay, travelLimit, fadeIn, fadeOut, drift, driftFrequency;
+        int count;
+    }
+
     private static final class Patch {
         double x, y, z;
-        float dirX, dirZ, speed, delay, scale, seed, phase, strength, age, travel;
+        float dirX, dirZ, speedFactor, delay, scale, seed, phase, opacity, age, travel;
+        float travelLimit, fadeIn, fadeOut, drift, driftFrequency;
     }
 }

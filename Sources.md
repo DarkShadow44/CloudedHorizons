@@ -454,3 +454,10 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   over .4..5, full per-patch visibility at .5; speed 60..72, rate 120..360/min, count 16..32, size 1.1..1.4,
   depth 3..5, opacity .075..09 from wind .5 to 1. Event/patch caps expanded to support the new density.
   These numerical curves are agent tuning choices; require user's in-game visual review.
+- **User instruction — gust preview:** Disable gust-only mode. Set `RainRenderer.GUSTS_ONLY` to false so the
+  regular rain passes and sound render with the gust spray.
+- **User requirement — gust travel:** Gust speed should be directly affected by wind speed. **Agent choice:**
+  calculate travel as 36 + 3.2 times `Wind.speed` (blocks/s), giving 60 at wind setting 0.5 and 84 at 1.0;
+  recalculate each frame for live wind changes and advance lifetime/fade by distance. Apply the same speed to
+  the packet envelope and spray patches, preserving each patch's small speed variation. The maximum stays below
+  the earlier 136 blocks/s that the user found too fast. Visual tuning remains subject to in-game review.

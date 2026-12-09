@@ -500,3 +500,12 @@ cumulus clouds.
   so added headroom. One simulated hour at full wind, seed 12: peak 532 active patches, two events skipped
   at the 16-event limit. Source/interface, gate/monotonicity, medium-setting targets, and all 0..640 batch
   counts checked; no compilation, build, GPU timing or in-game verification performed.
+- User requested disabling the temporary gust-only preview. `RainRenderer.GUSTS_ONLY` is now false, restoring
+  rain sound, haze, distant streaks, drops and splashes alongside the spray. This change has not been built or
+  checked in game.
+- User requested gust travel speed directly follow wind speed. `Gusts.travelSpeed()` now reads `Wind.speed`
+  every frame: 36 + 3.2 times steady wind blocks/s. At wind settings 0.4/0.5/0.75/1.0, gust travel is
+  55.2/60/72/84 blocks/s. Active gust envelopes and spray patches share that current speed; their lifetime and
+  fade use distance travelled so changing the wind does not jump or reset them. Each patch keeps its existing
+  ±6% speed variation. Numerical speed and changing-wind distance checks plus `git diff --check` passed.
+  No build or in-game verification performed.

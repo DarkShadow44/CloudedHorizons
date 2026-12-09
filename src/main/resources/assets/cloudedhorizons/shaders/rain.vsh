@@ -83,7 +83,7 @@ float density(vec2 wrappedXZ) {
 
 // Gust events (Gusts.java), camera-relative: A = (centre x, bottom y, centre z, envelope), B = (direction x, z, half
 // depth, half width), C = (height, extra wind speed, 0, 0).
-const int MAX_GUSTS = 16;
+const int MAX_GUSTS = 24;
 uniform vec4 uGustA[MAX_GUSTS];
 uniform vec4 uGustB[MAX_GUSTS];
 uniform vec4 uGustC[MAX_GUSTS];

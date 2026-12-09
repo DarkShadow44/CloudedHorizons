@@ -58,8 +58,8 @@ public final class RainRenderer extends IRenderHandler {
 
     public static final RainRenderer INSTANCE = new RainRenderer();
 
-    /** Temporary preview: render only the wind spray while keeping rain intensity as its gust control. */
-    private static final boolean GUSTS_ONLY = true;
+    /** Temporary preview switch for isolating the wind spray. */
+    private static final boolean GUSTS_ONLY = false;
 
     /** Maximum populations at intensity 1; lighter rain submits proportionately fewer instances. */
     private static final int DROPS = 262144;

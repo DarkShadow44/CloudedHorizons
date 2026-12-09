@@ -19,7 +19,7 @@ import com.cloudedhorizons.Config;
 final class Gusts {
 
     /** Must match MAX_GUSTS in the shaders. */
-    static final int MAX_GUSTS = 16;
+    static final int MAX_GUSTS = 24;
     /** Visible at medium wind; full wind triples the number of short packets. */
     private static final float EVENT_RATE = 120.0F / 60.0F;
 
@@ -29,12 +29,15 @@ final class Gusts {
     private static final double[] BOTTOM = new double[MAX_GUSTS];
     private static final float[] DIR_X = new float[MAX_GUSTS];
     private static final float[] DIR_Z = new float[MAX_GUSTS];
-    private static final float[] SPEED = new float[MAX_GUSTS];
     private static final float[] HALF_DEPTH = new float[MAX_GUSTS];
     private static final float[] HALF_WIDTH = new float[MAX_GUSTS];
     private static final float[] HEIGHT = new float[MAX_GUSTS];
-    private static final float[] AGE = new float[MAX_GUSTS];
-    /** Seconds the gust lives; 0 for a free slot. */
+    private static final float[] SPEED_FACTOR = new float[MAX_GUSTS];
+    private static final float[] FORCE_FACTOR = new float[MAX_GUSTS];
+    private static final float[] TRAVEL_LIMIT = new float[MAX_GUSTS];
+    private static final float[] FADE_IN = new float[MAX_GUSTS];
+    private static final float[] FADE_OUT = new float[MAX_GUSTS];
+    /** Distance left before the gust ends; 0 for a free slot. */
     private static final float[] LIFE = new float[MAX_GUSTS];
     private static double lastTime = Double.NaN;
     private static World lastWorld;
@@ -73,17 +76,16 @@ final class Gusts {
             seconds = 0.0D;
         }
         float dt = (float) seconds;
-        GustSpray.update(dt);
+        float speed = travelSpeed();
+        GustSpray.update(dt, speed);
         for (int i = 0; i < MAX_GUSTS; i++) {
             if (LIFE[i] <= 0.0F) {
                 continue;
             }
-            X[i] += DIR_X[i] * SPEED[i] * dt;
-            Z[i] += DIR_Z[i] * SPEED[i] * dt;
-            AGE[i] += dt;
-            if (AGE[i] >= LIFE[i]) {
-                LIFE[i] = 0.0F;
-            }
+            float distance = Math.min(LIFE[i], speed * SPEED_FACTOR[i] * dt);
+            X[i] += DIR_X[i] * distance;
+            Z[i] += DIR_Z[i] * distance;
+            LIFE[i] -= distance;
         }
 
         // Visibility has its own single gate. Physical gust strength used to suppress both frequency and
@@ -95,7 +97,7 @@ final class Gusts {
             nextEvent -= rate * dt;
             while (nextEvent <= 0.0) {
                 spawn(world, camX, camY, camZ, severity);
-                nextEvent += Math.max(1.0e-6, -Math.log(1.0 - RANDOM.nextDouble()));
+                nextEvent += Math.max(1.0e-6, -Math.log(1.0 - RANDOM.nextDouble()) * variation());
             }
         }
 
@@ -109,15 +111,16 @@ final class Gusts {
             if (LIFE[i] <= 0.0F) {
                 continue;
             }
-            float travel = AGE[i] * SPEED[i];
-            float envelope = smoothstep(0.0F, 4.0F, travel) * (1.0F - smoothstep(52.0F, 65.0F, travel));
+            float travel = TRAVEL_LIMIT[i] - LIFE[i];
+            float envelope = smoothstep(0.0F, FADE_IN[i], travel)
+                    * (1.0F - smoothstep(TRAVEL_LIMIT[i] - FADE_OUT[i], TRAVEL_LIMIT[i], travel));
             float relX = (float) (X[i] - camX);
             float relZ = (float) (Z[i] - camZ);
             float bottom = (float) (BOTTOM[i] - camY);
             A.put(relX).put(bottom).put(relZ).put(envelope);
             B.put(DIR_X[i]).put(DIR_Z[i]).put(HALF_DEPTH[i]).put(HALF_WIDTH[i]);
             // Visual travel speed is separate from the extra physical wind on rain.
-            C.put(HEIGHT[i]).put(Wind.gustStrength).put(0.0F).put(0.0F);
+            C.put(HEIGHT[i]).put(Wind.gustStrength * FORCE_FACTOR[i]).put(0.0F).put(0.0F);
             float profile = profileAt(i, -relX, -bottom, -relZ, envelope);
             atCamera += profile;
             count++;
@@ -142,12 +145,28 @@ final class Gusts {
         return t * t * (3.0F - 2.0F * t);
     }
 
-    /** Increase coverage above wind 0.5, with only a modest increase in travel speed. */
+    /** Increase coverage above wind 0.5. */
     private static float windSeverity() {
         return Math.max(0.0F, Math.min(1.0F, (Wind.speed / 15.0F - 0.5F) / 0.5F));
     }
 
-    /** A short packet starts 30 blocks upwind, with up to five blocks of lateral offset. */
+    /** Wind.speed is 0..15 blocks/s. Base travel is 21 at wind 0.5 and 30 at wind 1. */
+    private static float travelSpeed() {
+        return 12.0F + 1.2F * Wind.speed;
+    }
+
+    /** Independent per-event variation, within 22 percent of the wind-scaled baseline. */
+    private static float variation() {
+        return 0.78F + 0.44F * RANDOM.nextFloat();
+    }
+
+    /** Opacity factor 0.25..1.2, skewed low: most gusts are faint, a few are strong. */
+    private static float opacityVariation() {
+        float r = RANDOM.nextFloat();
+        return 0.25F + 0.95F * r * r;
+    }
+
+    /** A short packet starts about 30 blocks upwind, with about five blocks of lateral offset, all varied per event. */
     private static void spawn(World world, double camX, double camY, double camZ, float severity) {
         int slot = -1;
         for (int i = 0; i < MAX_GUSTS; i++) {
@@ -159,13 +178,13 @@ final class Gusts {
         if (slot < 0) {
             return;
         }
-        double angle = Math.atan2(Wind.dirZ, Wind.dirX);
+        double angle = Math.atan2(Wind.dirZ, Wind.dirX) + Math.toRadians((RANDOM.nextFloat() * 2.0F - 1.0F) * 12.0F);
         float dirX = (float) Math.cos(angle);
         float dirZ = (float) Math.sin(angle);
-        float speed = 60.0F + 12.0F * severity;
-        float halfDepth = 1.5F + severity;
-        float upwind = 30.0F;
-        float lateral = (RANDOM.nextFloat() * 2.0F - 1.0F) * 5.0F;
+        float halfDepth = (1.5F + severity) * variation();
+        float halfWidth = 8.0F * variation();
+        float upwind = 30.0F * variation();
+        float lateral = (RANDOM.nextFloat() * 2.0F - 1.0F) * 5.0F * variation();
         X[slot] = camX - dirX * upwind - dirZ * lateral;
         Z[slot] = camZ - dirZ * upwind + dirX * lateral;
         // Spawn around terrain level. The spray shader clips each fragment to local roofs and ground.
@@ -174,17 +193,37 @@ final class Gusts {
         BOTTOM[slot] = Math.min(world.getPrecipitationHeight(groundX, groundZ), camY);
         DIR_X[slot] = dirX;
         DIR_Z[slot] = dirZ;
-        SPEED[slot] = speed;
         HALF_DEPTH[slot] = halfDepth;
-        HALF_WIDTH[slot] = 8.0F;
-        HEIGHT[slot] = 4.3F;
-        AGE[slot] = 0.0F;
-        // Long enough to cross the camera's surroundings and as far again.
-        LIFE[slot] = 65.0F / speed;
-        GustSpray.spawn(
-                X[slot], BOTTOM[slot], Z[slot], dirX, dirZ,
-                1.0F + 0.2F * severity, speed, 16 + Math.round(16.0F * severity),
-                1.1F + 0.3F * severity, halfDepth);
+        HALF_WIDTH[slot] = halfWidth;
+        HEIGHT[slot] = 4.3F * variation();
+        SPEED_FACTOR[slot] = variation();
+        FORCE_FACTOR[slot] = variation();
+        TRAVEL_LIMIT[slot] = 65.0F * variation();
+        FADE_IN[slot] = 4.0F * variation();
+        FADE_OUT[slot] = 13.0F * variation();
+        LIFE[slot] = TRAVEL_LIMIT[slot];
+
+        GustSpray.Packet packet = new GustSpray.Packet();
+        packet.x = X[slot];
+        packet.y = BOTTOM[slot];
+        packet.z = Z[slot];
+        packet.dirX = dirX;
+        packet.dirZ = dirZ;
+        packet.speedFactor = SPEED_FACTOR[slot];
+        packet.opacity = (1.0F + 0.2F * severity) * opacityVariation();
+        packet.thickness = (1.1F + 0.3F * severity) * variation();
+        packet.halfDepth = halfDepth;
+        packet.halfWidth = halfWidth;
+        packet.lowAltitude = 0.5F * variation();
+        packet.heightSpread = 3.3F * variation();
+        packet.delay = 0.06F * variation();
+        packet.travelLimit = TRAVEL_LIMIT[slot];
+        packet.fadeIn = FADE_IN[slot];
+        packet.fadeOut = FADE_OUT[slot];
+        packet.drift = 0.04F * variation();
+        packet.driftFrequency = 0.7F * variation();
+        packet.count = Math.max(1, Math.round((16.0F + 16.0F * severity) * variation()));
+        GustSpray.spawn(packet);
     }
 
     /** Uploads the live gusts to the given uniform locations (arrays A, B, C and the count); -1 locations are skipped. */

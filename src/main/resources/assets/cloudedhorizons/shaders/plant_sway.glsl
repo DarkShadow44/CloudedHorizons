@@ -15,7 +15,7 @@ uniform float cloudedhorizons_Time;        // seconds, wrapped hourly
 
 // The gust events (Gusts.java), as in rain.vsh: A = (centre x, bottom y, centre z, envelope), B = (direction x, z,
 // half depth, half width), C = (height, speed, extinction, 0), camera-relative.
-const int CLOUDEDHORIZONS_MAX_GUSTS = 16;
+const int CLOUDEDHORIZONS_MAX_GUSTS = 24;
 uniform vec4 cloudedhorizons_GustA[CLOUDEDHORIZONS_MAX_GUSTS];
 uniform vec4 cloudedhorizons_GustB[CLOUDEDHORIZONS_MAX_GUSTS];
 uniform vec4 cloudedhorizons_GustC[CLOUDEDHORIZONS_MAX_GUSTS];
