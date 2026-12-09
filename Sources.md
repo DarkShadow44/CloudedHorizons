@@ -499,4 +499,7 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   Implemented as an own storm mask texture (two box blurs, inset footprint) instead of the far map's alpha.
 - **User requirement — 2026-12-09:** After the precipitation step, take over only the storm fog that is visible from
   outside (the veil and its mask), across all biomes; not the stormy light, fog changes or other storm look parts.
+- **User requirement — 2026-12-09:** Gusts also spawn higher, cut out where they hit blocks (full blocks only; glass
+  counts, leaves not), and only spawn where they can see the sky. **Agent proposal:** lift r^2 x 24 blocks, sky check
+  at the spawn point, solid heightfield (not a 3D map) for the cut.
 

@@ -6,6 +6,7 @@ import java.nio.IntBuffer;
 import java.util.Random;
 
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockBreakable;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
@@ -119,6 +120,13 @@ public final class RainRenderer extends IRenderHandler {
      * under every cloud, whatever the precipitation below.
      */
     private static final int STORM_UNIT = 6;
+    /**
+     * Texture unit for the solid heights, on the height map's area: per column the top of the highest full block (see
+     * {@link #isFullBlock}) at most {@link #SOLID_SCAN} blocks below the precipitation height, else that depth. The
+     * gust spray is cut out below it.
+     */
+    private static final int SOLID_UNIT = 7;
+    private static final int SOLID_SCAN = 16;
     private static final int STORM_MAP_SIZE = 256;
     private static final int STORM_CELL = 16;
     private static final int STORM_BLUR = 2;
@@ -141,6 +149,7 @@ public final class RainRenderer extends IRenderHandler {
     private static int sprayProgram;
     private static int vao;
     private static int heightTexture;
+    private static int solidTexture;
     private static int mapOriginX;
     private static int mapOriginZ;
     private static long mapTime = Long.MIN_VALUE;
@@ -162,6 +171,8 @@ public final class RainRenderer extends IRenderHandler {
     /** Uploaded as bytes: Angelica's redirected glTexSubImage2D has no FloatBuffer overload. */
     private static final ByteBuffer HEIGHT_BYTES = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final FloatBuffer HEIGHTS = HEIGHT_BYTES.asFloatBuffer();
+    private static final ByteBuffer SOLID_BYTES = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
+    private static final FloatBuffer SOLIDS = SOLID_BYTES.asFloatBuffer();
     private static final ByteBuffer TINTS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final ByteBuffer PRECIPITATIONS = GLAllocation.createDirectByteBuffer(MAP_SIZE * MAP_SIZE * 4);
     private static final ByteBuffer STORM_BYTES = GLAllocation
@@ -387,6 +398,9 @@ public final class RainRenderer extends IRenderHandler {
         GL13.glActiveTexture(GL13.GL_TEXTURE0 + STORM_UNIT);
         int previousStormTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int previousStormSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, STORM_UNIT);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + SOLID_UNIT);
+        int previousSolidTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        int previousSolidSampler = GL30.glGetIntegeri(GL33.GL_SAMPLER_BINDING, SOLID_UNIT);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         int blendSrcRgb = GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB);
         int blendDstRgb = GL11.glGetInteger(GL14.GL_BLEND_DST_RGB);
@@ -411,6 +425,9 @@ public final class RainRenderer extends IRenderHandler {
             GL33.glBindSampler(STORM_UNIT, 0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, stormTexture);
             updateStormMask(world, blockX, blockZ);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SOLID_UNIT);
+            GL33.glBindSampler(SOLID_UNIT, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, solidTexture);
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, heightTexture);
             updateHeights(world, blockX, blockZ);
@@ -503,7 +520,7 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform2i(
                     GL20.glGetUniformLocation(sprayProgram, "uViewportOrigin"), VIEWPORT.get(0), VIEWPORT.get(1));
             GL20.glUniform1i(GL20.glGetUniformLocation(sprayProgram, "uDepth"), DEPTH_UNIT);
-            GL20.glUniform1i(GL20.glGetUniformLocation(sprayProgram, "uHeights"), 0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(sprayProgram, "uSolidHeights"), SOLID_UNIT);
             GL20.glUniform2i(
                     GL20.glGetUniformLocation(sprayProgram, "uMapOffset"), blockX - mapOriginX, blockZ - mapOriginZ);
             GL20.glUniform3f(
@@ -644,6 +661,9 @@ public final class RainRenderer extends IRenderHandler {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + STORM_UNIT);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousStormTexture);
             GL33.glBindSampler(STORM_UNIT, previousStormSampler);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + SOLID_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousSolidTexture);
+            GL33.glBindSampler(SOLID_UNIT, previousSolidSampler);
             GL13.glActiveTexture(activeTexture);
             GL14.glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
             GL20.glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
@@ -776,23 +796,9 @@ public final class RainRenderer extends IRenderHandler {
         splashProgram = CloudRenderer.createProgram("splash.vsh", "splash.fsh");
         sprayProgram = CloudRenderer.createProgram("gust_spray.vsh", "gust_spray.fsh");
         vao = GL30.glGenVertexArrays();
-        heightTexture = GL11.glGenTextures();
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, heightTexture);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-        GL11.glTexImage2D(
-                GL11.GL_TEXTURE_2D,
-                0,
-                GL30.GL_R32F,
-                MAP_SIZE,
-                MAP_SIZE,
-                0,
-                GL11.GL_RED,
-                GL11.GL_FLOAT,
-                (ByteBuffer) null);
+        heightTexture = createHeightTexture();
+        solidTexture = createHeightTexture();
         // Linear filtering blends the tint across biome borders, like vanilla's averaged water colour.
         tintTexture = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, tintTexture);
@@ -817,9 +823,9 @@ public final class RainRenderer extends IRenderHandler {
 
     /**
      * Refills the bound height texture when the camera moved {@link #MAP_REBUILD_DISTANCE} blocks from its centre, or
-     * every {@link #MAP_REBUILD_TICKS} ticks to pick up block changes. Also refills the tint and precipitation
-     * textures, which the caller has bound on {@link #TINT_UNIT} and {@link #PRECIPITATION_UNIT}; the height
-     * texture's unit 0 is active again on return.
+     * every {@link #MAP_REBUILD_TICKS} ticks to pick up block changes. Also refills the tint, precipitation and
+     * solid textures, which the caller has bound on {@link #TINT_UNIT}, {@link #PRECIPITATION_UNIT} and
+     * {@link #SOLID_UNIT}; the height texture's unit 0 is active again on return.
      */
     private static void updateHeights(World world, int blockX, int blockZ) {
         long now = world.getTotalWorldTime();
@@ -835,14 +841,28 @@ public final class RainRenderer extends IRenderHandler {
         mapOriginX = blockX - half;
         mapOriginZ = blockZ - half;
         HEIGHTS.clear();
+        SOLIDS.clear();
         for (int z = 0; z < MAP_SIZE; z++) {
             for (int x = 0; x < MAP_SIZE; x++) {
-                HEIGHTS.put(world.getPrecipitationHeight(mapOriginX + x, mapOriginZ + z));
+                int columnX = mapOriginX + x;
+                int columnZ = mapOriginZ + z;
+                int top = world.getPrecipitationHeight(columnX, columnZ);
+                HEIGHTS.put(top);
+                int solid = top;
+                while (solid > Math.max(0, top - SOLID_SCAN) && !isFullBlock(world, columnX, solid - 1, columnZ)) {
+                    solid--;
+                }
+                SOLIDS.put(solid);
             }
         }
         HEIGHT_BYTES.clear();
         GL11.glTexSubImage2D(
                 GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RED, GL11.GL_FLOAT, HEIGHT_BYTES);
+        SOLID_BYTES.clear();
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + SOLID_UNIT);
+        GL11.glTexSubImage2D(
+                GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RED, GL11.GL_FLOAT, SOLID_BYTES);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
 
         TINTS.clear();
         for (int z = 0; z < MAP_SIZE; z++) {
@@ -871,6 +891,34 @@ public final class RainRenderer extends IRenderHandler {
         GL11.glTexSubImage2D(
                 GL11.GL_TEXTURE_2D, 0, 0, 0, MAP_SIZE, MAP_SIZE, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, PRECIPITATIONS);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
+    }
+
+    /** Full blocks cut the gust spray: normal cubes and glass (BlockBreakable: glass, stained glass, ice), not leaves. */
+    private static boolean isFullBlock(World world, int x, int y, int z) {
+        Block block = world.getBlock(x, y, z);
+        Material material = block.getMaterial();
+        return material.blocksMovement() && material != Material.leaves
+                && (block.renderAsNormalBlock() || block instanceof BlockBreakable);
+    }
+
+    private static int createHeightTexture() {
+        int texture = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
+        GL11.glTexImage2D(
+                GL11.GL_TEXTURE_2D,
+                0,
+                GL30.GL_R32F,
+                MAP_SIZE,
+                MAP_SIZE,
+                0,
+                GL11.GL_RED,
+                GL11.GL_FLOAT,
+                (ByteBuffer) null);
+        return texture;
     }
 
     private static int createPrecipitationTexture(int size) {

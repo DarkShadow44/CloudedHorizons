@@ -185,12 +185,18 @@ final class Gusts {
         float halfWidth = 8.0F * variation();
         float upwind = 30.0F * variation();
         float lateral = (RANDOM.nextFloat() * 2.0F - 1.0F) * 5.0F * variation();
-        X[slot] = camX - dirX * upwind - dirZ * lateral;
-        Z[slot] = camZ - dirZ * upwind + dirX * lateral;
-        // Spawn around terrain level. The spray shader clips each fragment to local roofs and ground.
+        double x = camX - dirX * upwind - dirZ * lateral;
+        double z = camZ - dirZ * upwind + dirX * lateral;
+        // Spawn at terrain level, only under open sky. The spray shader cuts each fragment out of full blocks.
         int groundX = (int) Math.floor(camX);
         int groundZ = (int) Math.floor(camZ);
-        BOTTOM[slot] = Math.min(world.getPrecipitationHeight(groundX, groundZ), camY);
+        double bottom = Math.min(world.getPrecipitationHeight(groundX, groundZ), camY);
+        if (!world.canBlockSeeTheSky((int) Math.floor(x), (int) Math.floor(bottom), (int) Math.floor(z))) {
+            return;
+        }
+        X[slot] = x;
+        Z[slot] = z;
+        BOTTOM[slot] = bottom;
         DIR_X[slot] = dirX;
         DIR_Z[slot] = dirZ;
         HALF_DEPTH[slot] = halfDepth;

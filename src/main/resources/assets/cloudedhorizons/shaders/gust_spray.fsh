@@ -2,7 +2,7 @@
 // Stable six-lobe texture, with analytic Gaussian blur. No time-varying noise or volume fog.
 uniform mat4 uProj;
 uniform sampler2D uDepth;
-uniform sampler2D uHeights;
+uniform sampler2D uSolidHeights; // top of the highest full block per column (RainRenderer.SOLID_UNIT)
 uniform ivec2 uViewportOrigin;
 uniform ivec2 uMapOffset;
 uniform vec3 uCamFrac;
@@ -35,8 +35,8 @@ void main() {
     if (vOpacity <= 0.0 || vRel.y > uCloudMin.y || any(lessThan(vRel.xz, uCloudMin.xz))
             || any(greaterThan(vRel.xz, uCloudMax.xz))) discard;
     ivec2 cell = ivec2(floor(vRel.xz + uCamFrac.xz)) + uMapOffset;
-    if (all(greaterThanEqual(cell, ivec2(0))) && all(lessThan(cell, textureSize(uHeights, 0)))) {
-        float ground = texelFetch(uHeights, cell, 0).r;
+    if (all(greaterThanEqual(cell, ivec2(0))) && all(lessThan(cell, textureSize(uSolidHeights, 0)))) {
+        float ground = texelFetch(uSolidHeights, cell, 0).r;
         if (uCamY + vRel.y < ground) discard;
     }
     float ndcZ = texelFetch(uDepth, ivec2(gl_FragCoord.xy) - uViewportOrigin, 0).r * 2.0 - 1.0;

@@ -552,6 +552,17 @@ cumulus clouds.
   0.25 + 0.95 r^2. MAX_GUSTS 24, spray capacity 1024. `webdemo/gusts.html` is now a WebGL2 port of rain.vsh/fsh,
   Gusts/GustSpray and gust_spray shaders (defaults = game) with experiments for "rain blowing in your face":
   darker/less foggy mist, radial stretch, along-travel blur, fly-by streak layer. User to pick values.
+- Gust height and block cut (2026-12-09, user: spawn higher too, cut out parts where they hit blocks, full blocks only,
+  glass counts, leaves not; only spawn where they can see the sky; not built/run, gust_spray.fsh passes
+  glslangValidator): `Gusts.spawn` lifts the bottom by MAX_LIFT 24 x r^2 blocks above the ground at the camera
+  column (min with camera Y as before; most stay low) and drops the event unless `canBlockSeeTheSky` at the gust's
+  spawn point and bottom (heightmap, so leaves or glass overhead block it; unloaded chunks never see sky). The spray
+  is cut by a solid height map (R32F, unit 7 `SOLID_UNIT`, same 128^2 area and rebuild as the height map): per column
+  the top of the highest full block, scanning at most SOLID_SCAN 16 blocks down from the precipitation height (else
+  that depth). Full = material blocks movement, not leaves, and renderAsNormalBlock or BlockBreakable (glass, stained
+  glass, ice). Heightfield only: spray under a full-block overhang is cut too, and in a column whose canopy has more
+  than 16 blocks of air below the cut sits at that depth. The gust profile (rain wind, plant sway, sound) is not cut.
+  Spray beyond the 128^2 map is not cut (scene depth still occludes it).
 - Sandbox rain port 2026-12-09 (user: rain like `Voxel plains sandbox.html` shader style, that is the storm, scale
   down for lighter rain): `rain_screen.fsh` gained the sandbox's 11 near streak shells (radii 0.35 x 1.42^i,
   columns 0.07 + 0.022 r, speeds 7..9.5 at intensity 1 via uFall / 1.2, 10 % big drops, brightened to
