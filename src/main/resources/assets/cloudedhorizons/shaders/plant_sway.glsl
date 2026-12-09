@@ -6,38 +6,16 @@
 // 0 at a plant's roots and 1 at its top (0.5 at the top of a double plant's lower half). Only cutout materials are
 // considered, where vertex alpha is never blended; the alpha is restored to 1 here.
 //
-// Until the uniforms are set (PlantSway.applyUniforms) they are 0, and plants only sway gently (no gusts).
+// Until the uniforms are set (PlantSway.applyUniforms) they are 0, and plants only sway gently.
+//
+// The sway does not follow the gust events: fast, narrow gusts made plants bend and snap back. Instead plants sway
+// together in waves that roll downwind across the field, as hard as the steady wind is strong.
 
 uniform vec2 cloudedhorizons_WindDir;      // unit direction the wind blows towards
-uniform float cloudedhorizons_WindSpeed;   // blocks per second
+uniform float cloudedhorizons_WindSpeed;   // blocks per second, 0..15
 uniform vec2 cloudedhorizons_GustOffset;   // camera position in the wind's frame minus the gust front travel
 uniform float cloudedhorizons_Time;        // seconds, wrapped hourly
-
-// The gust events (Gusts.java), as in rain.vsh: A = (centre x, bottom y, centre z, envelope), B = (direction x, z,
-// half depth, half width), C = (height, speed, extinction, 0), camera-relative.
-const int CLOUDEDHORIZONS_MAX_GUSTS = 24;
-uniform vec4 cloudedhorizons_GustA[CLOUDEDHORIZONS_MAX_GUSTS];
-uniform vec4 cloudedhorizons_GustB[CLOUDEDHORIZONS_MAX_GUSTS];
-uniform vec4 cloudedhorizons_GustC[CLOUDEDHORIZONS_MAX_GUSTS];
-uniform int cloudedhorizons_GustCount;
 const float CLOUDEDHORIZONS_TAU = 6.2831853;
-
-// The gusts' wind at camera-relative p, blocks per second; the profile matches Gusts.profileAt.
-vec2 cloudedhorizons_gustWind(vec3 p) {
-    vec2 wind = vec2(0.0);
-    for (int i = 0; i < cloudedhorizons_GustCount; i++) {
-        vec2 d = p.xz - cloudedhorizons_GustA[i].xz;
-        vec2 dir = cloudedhorizons_GustB[i].xy;
-        float along = dot(d, dir) / cloudedhorizons_GustB[i].z;
-        float across = dot(d, vec2(-dir.y, dir.x)) / cloudedhorizons_GustB[i].w;
-        float h = p.y - cloudedhorizons_GustA[i].y;
-        float profile = cloudedhorizons_GustA[i].w * exp(-along * along - across * across)
-                * smoothstep(-1.0, 1.0, h) * (1.0 - smoothstep(cloudedhorizons_GustC[i].x - 3.0,
-                        cloudedhorizons_GustC[i].x, h));
-        wind += dir * (cloudedhorizons_GustC[i].y * profile);
-    }
-    return wind;
-}
 
 // Displacement of the current vertex at camera-relative position rel, or zero if it is not a swaying plant vertex.
 vec3 cloudedhorizons_sway(vec3 rel) {
@@ -55,24 +33,27 @@ vec3 cloudedhorizons_sway(vec3 rel) {
         dir = vec2(1.0, 0.0);
         across = vec2(0.0, 1.0);
     }
-    // World-anchored coordinates in the wind's frame; "along" moves downwind with the gust fronts, so the waves run
-    // across the field with them. The wave lengths divide the gust tiles, so the wrapped offset does not jump.
+    // World-anchored coordinates in the wind's frame, drifting downwind with the broad gust fronts. Every wavelength
+    // divides the 640 x 800 block gust tile, so the wrapped offset does not jump.
     float along = dot(rel.xz, dir) + cloudedhorizons_GustOffset.x;
     float side = dot(rel.xz, across) + cloudedhorizons_GustOffset.y;
-    // The gusts' wind adds to the steady wind, so a passing gust flattens the grass as it crosses.
-    vec2 windVector = dir * cloudedhorizons_WindSpeed + cloudedhorizons_gustWind(rel);
-    float wind = length(windVector);
-    vec2 leanDir = wind > 0.01 ? windVector / wind : dir;
+    float strength = clamp(cloudedhorizons_WindSpeed / 15.0, 0.0, 1.0);
 
-    // A lean with the wind, slow waves running downwind, and a quick flutter. Capped so that a full storm gust bends
-    // a plant's top by at most about 0.8 blocks.
-    float lean = min(0.018 * wind, 0.5);
-    float wave = min(0.03 + 0.008 * wind, 0.25)
-            * sin(along * (CLOUDEDHORIZONS_TAU / 16.0) + side * (CLOUDEDHORIZONS_TAU / 40.0));
-    float flutter = min(0.01 + 0.003 * wind, 0.08)
-            * sin(cloudedhorizons_Time * (4.0 + 0.2 * wind) + along * (CLOUDEDHORIZONS_TAU / 8.0)
-                    + side * (CLOUDEDHORIZONS_TAU / 20.0));
-    vec2 offset = leanDir * lean + dir * (wave + flutter) + across * (0.6 * flutter);
+    // Waves 16 blocks long roll downwind with a 1.6 s period, gently curved across the wind, so neighbours sway
+    // together band after band. Frequencies are constant: a wind-dependent frequency times the running time makes
+    // the phase race whenever the wind changes (vibration). The wind only sets the sizes: the plants lean with it
+    // and swing between almost upright and lean + swing, never far into the wind. Up to wind 0.4 the sway stays
+    // super gentle (tip ~0.08 blocks); above it rises smoothly to ~0.75 blocks at full wind.
+    float phase = CLOUDEDHORIZONS_TAU * (cloudedhorizons_Time / 1.6 - along / 16.0)
+            + 0.8 * sin(side * (CLOUDEDHORIZONS_TAU / 40.0));
+    float gentle = min(strength / 0.4, 1.0);
+    float hard = smoothstep(0.4, 1.0, strength);
+    float lean = 0.01 + 0.03 * gentle + 0.33 * hard;
+    float swing = 0.01 + 0.03 * gentle + 0.34 * hard;
+    float flutter = (0.004 + 0.022 * hard) * sin(cloudedhorizons_Time * 7.0
+            + along * (CLOUDEDHORIZONS_TAU / 8.0) + side * (CLOUDEDHORIZONS_TAU / 20.0));
+    vec2 offset = dir * (lean + swing * sin(phase) + flutter)
+            + across * (0.25 * swing * sin(0.5 * phase + 1.3) + 0.6 * flutter);
     // Bending also lowers the top a little.
     return vec3(offset.x, -0.3 * length(offset), offset.y) * bend;
 }

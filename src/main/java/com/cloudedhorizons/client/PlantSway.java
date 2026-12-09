@@ -50,8 +50,7 @@ public final class PlantSway {
     private static final String CALL = "\n    _vert_position += cloudedhorizons_sway("
             + "_vert_position + u_RegionOffset + _get_draw_translation(_draw_id));";
     private static final String[] UNIFORMS = { "cloudedhorizons_WindDir", "cloudedhorizons_WindSpeed",
-            "cloudedhorizons_GustOffset", "cloudedhorizons_Time", "cloudedhorizons_GustA", "cloudedhorizons_GustB",
-            "cloudedhorizons_GustC", "cloudedhorizons_GustCount" };
+            "cloudedhorizons_GustOffset", "cloudedhorizons_Time" };
     /** Uniform locations per terrain program handle; cleared when a terrain shader is compiled. */
     private static final Map<Integer, int[]> LOCATIONS = new HashMap<>();
     private static boolean warned;
@@ -144,7 +143,5 @@ public final class PlantSway {
         GL20.glUniform1f(locations[1], Wind.speed);
         GL20.glUniform2f(locations[2], Wind.gustAlong, Wind.gustAcross);
         GL20.glUniform1f(locations[3], Wind.time);
-        // The gusts bend the grass where they pass.
-        Gusts.upload(locations[4], locations[5], locations[6], locations[7]);
     }
 }

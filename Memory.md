@@ -536,3 +536,19 @@ cumulus clouds.
   density. Distant layers and particle drops unchanged.
 - 2026-12-09 (user: try killing the closest drops): rain_screen FIRST_NEAR_SHELL = 2 skips the 0.35/0.5-block
   shells (the nearK-widened ones); nearest streaks now at 0.71 blocks.
+- 2026-12-09 grass sway not working with updated Angelica (2.2.52, Celeritas 2.6.3): Celeritas moved
+  glShaderSourceSafe from GlShader.<init> into static compile(ShaderType, name, source), so MixinGlShader's
+  ModifyArg silently missed (require = 0) and the terrain shader was never patched. MixinGlShader now also captures
+  the name at compile HEAD and patches the source there; the <init> path stays for older Celeritas. Other hooks
+  (copyRawBuffer/push, vertices, blockRenderContext, setupState) still match 2.6.3; quad_relative (vertex pulling)
+  keeps vertex alpha. Not built.
+- 2026-12-09 grass vibrated: flutter phase was Time * (4 + 0.2 * wind) with per-vertex gust wind, so the phase
+  raced (Time up to 3600 s) whenever gusts changed the wind. Now Time * 5; wind only scales flutter amplitude.
+- 2026-12-09 plant sway rework (user: plants moved then snapped back like rubber; "they don't have to be aligned
+  with gusts, just make them sway hard, in sync, in a nice pattern with wind strength"): plant_sway.glsl no longer
+  reads the gust events (PlantSway stops uploading them). Waves 16 blocks long roll downwind with a 1.6 s period
+  (constant frequency), curved across the wind (0.8 sin(side 2pi/40)), anchored to the gust-front offset. strength =
+  wind / 15: lean 0.05 + 0.32 s, swing 0.04 + 0.34 s along the wind, 0.25 x swing across at half phase, flutter
+  0.006 + 0.02 s at 7 rad/s. Tip up to ~0.75 blocks. Not built.
+- 2026-12-09 (user: only a super gentle sway below 0.4, max is fine): lean/swing = 0.01 + 0.03 min(s/0.4, 1) +
+  0.33/0.34 smoothstep(0.4, 1, s), flutter 0.004 + 0.022 smoothstep: tip ~0.08 at 0.4, unchanged ~0.75 at 1.

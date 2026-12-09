@@ -461,3 +461,7 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   recalculate each frame for live wind changes and advance lifetime/fade by distance. Apply the same speed to
   the packet envelope and spray patches, preserving each patch's small speed variation. The maximum stays below
   the earlier 136 blocks/s that the user found too fast. Visual tuning remains subject to in-game review.
+- **User requirement — plant sway (2026-12-09):** plants moved with the gust events and then snapped back "like
+  tightly pulled rubber"; user: "they don't have to be aligned with gusts, just make them sway hard, in sync, in a
+  nice pattern with wind strength". **Agent choice:** travelling waves (16 blocks, 1.6 s) rolling downwind, lean and
+  swing amplitude scaled by steady wind strength, constant frequencies (a wind-dependent frequency caused vibration).
