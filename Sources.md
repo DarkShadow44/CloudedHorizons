@@ -518,4 +518,9 @@ new external fact, user requirement, algorithm, visual reference, or substantial
 - **User requirement — 2026-12-09:** Light darkness and fog depend linearly on the rain strength.
 - **User report — 2026-12-09 (screenshot):** Tree silhouettes inside the fog. **Agent proposal, user approved:** under
   a cloud the veil takes the fog colour (blend by the storm mask at the camera); draw order was not the cause.
+- **User requirement — 2026-12-09:** Do snow next. **Agent design (from the approved plan above):** own flake
+  program next to the rain, per-column snow weight, slow fall with wind drift and flutter, no accumulation.
+- **User requirement — 2026-12-09:** Snow strength at 1.0 suits 0.5; bring back the (vanilla) snowflakes. GLSL 4.0 may
+  be used. **Agent design:** vanilla snow.png's 3 x 3 flake shapes drawn procedurally on the flake particles.
+- **User requirement — 2026-12-09:** Double the snowflakes (vanilla fancy snow is ~9x denser near the player).
 

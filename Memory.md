@@ -92,7 +92,8 @@ Rendering code and mixins must be compatible with that environment.
      softness 0 = 14.3M.
      Face-count ideas, measurements and the suggested order are in `performance.md` (shared shell faces, shell near a
      core, no far shell, LOD; gradient shell and rounded-opacity merging measured and ruled out).
-  The shaders are in `assets/cloudedhorizons/shaders`: GLSL 330, and 430 for compute and `mesh.vsh`.
+  The shaders are in `assets/cloudedhorizons/shaders`: GLSL 330, and 430 for compute and `mesh.vsh`. GLSL 4.0 is
+  fine to use (user, 2026-12-09); `snow.vsh/.fsh` are 400 (bitCount).
 - Rain (branch `rain`, started 2026-12-08; latest rework has not been compiled or run in game):
   - `MixinRenderGlobal` draws `client.RainCloud` instead of `CloudRenderer`: one solid storm-coloured box,
     1000 x 1000 blocks centred on X/Z 0, from `Config.cloudHeight` up 64 blocks (`rain_cloud.vsh/.fsh`). Placeholder
@@ -341,7 +342,18 @@ Rendering code and mixins must be compatible with that environment.
     of the correction, and no build/shader compilation by the agent. Original wrap/velocity/roof checks still apply.
     Next in-game checks: `/clouds rain 0`, `0.1`, `0.5`, `1`; setting persistence; sky/terrain contrast; near/field
     transition; camera wrapping; roofs/ledges; night; resizing; Angelica state recovery.
-- Snow (planned 2026-12-09, not started): flakes as their own program next to rain, chosen per column by the vanilla
+- Snow flakes (2026-12-09, user: do snow next; not built/run, snow.vsh/.fsh pass glslangValidator): `snow.vsh/.fsh`,
+  `RainRenderer.snowProgram`, drawn after the splashes with the drop/splash uniforms (same loop). FLAKES 174762 x the
+  rain population curve (user: the first 32768 at 1.0 looked right for 0.5, so 32768 / 0.375; then doubled) in a 48 x 32 x 48 box wrapping around the camera (divides DRIFT_PERIOD); fall 1..2 blocks/s
+  on `time` (jumps once an hour like the rain), carried fully by the wind drift, flutter on a circle (period
+  1.5..3 s, radius 0.15..0.4); vanilla flake shapes (user: missed the snowflakes): 3 x 3 pixel masks from
+  snow.png (dot 40 %, ring 25 %, plus 20 %, cross 15 %), flake pixel 1/64..1/36 block, below 3..6 px on screen
+  blended to a soft dot carrying the shape's lit share; min 1.5 px (alpha scaled by the coverage); the rain's
+  density patches; hidden where a per-instance hash >= the snow weight (G of the precipitation map, so rain and snow
+  overlap over the border blend); cloud bounds and height-map clipping like rain.fsh. Colour min(1.6 x fog + 0.1, 1)
+  x mix(0.85, 1, light), opacity 0.8. No sound, no gusts (gusts need a RAIN camera column), no distant snow layers,
+  no ground accumulation. Fog/sky/light/veil already apply under any cloud.
+- Snow (planned 2026-12-09): flakes as their own program next to rain, chosen per column by the vanilla
   rule (canSpawnLightningBolt or getEnableSnow; snow where getFloatTemperature at the precipitation height < 0.15,
   which also gives snow lines on extreme hills ~y94 and taiga ~y124). Per column a snow fraction and a "can
   precipitate" flag (dry biomes: desert, savanna, mesa; the rain currently falls there too) in the tint texture.

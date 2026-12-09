@@ -76,6 +76,15 @@ public final class RainRenderer extends IRenderHandler {
     private static final float RAIN_SIZE_XZ = 80.0F;
     private static final float RAIN_SIZE_Y = 64.0F;
     private static final int SPLASHES = 12288;
+    /**
+     * Snowflakes at intensity 1 in a {@link #SNOW_SIZE_XZ} x {@link #SNOW_SIZE_Y} box around the camera; they only
+     * show in snow columns (snow.vsh). The box must divide {@link #DRIFT_PERIOD}. 2 x 32768 / 0.375: the earlier
+     * full amount came at intensity 0.5 (user: 1.0 looked right for 0.5), then doubled (user).
+     */
+    private static final int FLAKES = 174762;
+    private static final float SNOW_SIZE_XZ = 48.0F;
+    private static final float SNOW_SIZE_Y = 32.0F;
+    private static final float SNOW_OPACITY = 0.8F;
     /** Ground crown plus five airborne beads, six vertices each. */
     private static final int SPLASH_VERTICES = 36;
     /** Must divide {@link #RAIN_SIZE_XZ}: both wrap against the same camera offset. */
@@ -171,6 +180,7 @@ public final class RainRenderer extends IRenderHandler {
     private static int splashProgram;
     private static int screenProgram;
     private static int sprayProgram;
+    private static int snowProgram;
     private static int vao;
     private static int heightTexture;
     private static int solidTexture;
@@ -720,7 +730,7 @@ public final class RainRenderer extends IRenderHandler {
             GL14.glBlendFuncSeparate(
                     GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
 
-            for (int program : new int[] { dropProgram, splashProgram }) {
+            for (int program : new int[] { dropProgram, splashProgram, snowProgram }) {
                 GL20.glUseProgram(program);
                 GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "uProj"), false, PROJECTION);
                 GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "uView"), false, VIEW);
@@ -805,6 +815,18 @@ public final class RainRenderer extends IRenderHandler {
             GL20.glUniform1f(GL20.glGetUniformLocation(splashProgram, "uSplashSize"), SPLASH_SIZE);
             GL20.glUniform1f(GL20.glGetUniformLocation(splashProgram, "uPopulation"), SPLASHES * population);
             GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, SPLASH_VERTICES, (int) Math.ceil(SPLASHES * population));
+
+            GL20.glUseProgram(snowProgram);
+            GL20.glUniform1f(GL20.glGetUniformLocation(snowProgram, "uOpacity"), SNOW_OPACITY);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(snowProgram, "uSize"), SNOW_SIZE_XZ, SNOW_SIZE_Y, SNOW_SIZE_XZ);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(snowProgram, "uCamWrap"),
+                    (float) wrap(camX, SNOW_SIZE_XZ),
+                    (float) wrap(camY, SNOW_SIZE_Y),
+                    (float) wrap(camZ, SNOW_SIZE_XZ));
+            GL20.glUniform1f(GL20.glGetUniformLocation(snowProgram, "uPopulation"), FLAKES * population);
+            GL31.glDrawArraysInstanced(GL11.GL_TRIANGLES, 0, 6, (int) Math.ceil(FLAKES * population));
         } finally {
             GL30.glBindVertexArray(previousVao);
             GL20.glUseProgram(previousProgram);
@@ -960,6 +982,7 @@ public final class RainRenderer extends IRenderHandler {
         screenProgram = CloudRenderer.createProgram("rain_screen.vsh", "rain_screen.fsh");
         splashProgram = CloudRenderer.createProgram("splash.vsh", "splash.fsh");
         sprayProgram = CloudRenderer.createProgram("gust_spray.vsh", "gust_spray.fsh");
+        snowProgram = CloudRenderer.createProgram("snow.vsh", "snow.fsh");
         vao = GL30.glGenVertexArrays();
         int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         heightTexture = createHeightTexture();
