@@ -465,3 +465,16 @@ new external fact, user requirement, algorithm, visual reference, or substantial
   tightly pulled rubber"; user: "they don't have to be aligned with gusts, just make them sway hard, in sync, in a
   nice pattern with wind strength". **Agent choice:** travelling waves (16 blocks, 1.6 s) rolling downwind, lean and
   swing amplitude scaled by steady wind strength, constant frequencies (a wind-dependent frequency caused vibration).
+
+### Snow and weather test world (2026-12-09)
+
+- **User requirement — 2026-12-09:** Add snow next to the working rain; plan first.
+- **Local repository — 2026-12-09:** Vanilla 1.7.10 `EntityRenderer.renderRainSnow` picks snow where the biome can
+  precipitate and `getFloatTemperature` at the precipitation height is below 0.15; temperature drops above y64.
+  Desert, savanna and mesa disable rain (`setDisableRain`).
+- **Agent proposal, user approved — 2026-12-09:** Snow fraction per column in the tint texture, separate flake
+  program; blended rain/snow band at borders, no ground snow, implemented directly in the mod, distant snow layers
+  deferred.
+- **User requirement — 2026-12-09:** A test world with arid land, forest, desert, swamp and snow forest.
+  **Agent proposal, user approved:** a 3 x 3 grid of 256-block cells (adding ice plains, extreme hills for snow by
+  altitude, taiga, plains and a river), straight borders, no mesa.

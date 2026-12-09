@@ -5,10 +5,15 @@ import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import cpw.mods.fml.common.event.FMLServerStartingEvent;
 
+import com.cloudedhorizons.world.WeatherTestWorldType;
+
 public class CommonProxy {
+
+    public static WeatherTestWorldType weatherTestWorldType;
 
     public void preInit(FMLPreInitializationEvent event) {
         Config.synchronize(event.getSuggestedConfigurationFile());
+        weatherTestWorldType = new WeatherTestWorldType();
         CloudedHorizons.LOG.info("Initializing {} {}", CloudedHorizons.MOD_NAME, Tags.VERSION);
     }
 

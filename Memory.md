@@ -341,6 +341,19 @@ Rendering code and mixins must be compatible with that environment.
     of the correction, and no build/shader compilation by the agent. Original wrap/velocity/roof checks still apply.
     Next in-game checks: `/clouds rain 0`, `0.1`, `0.5`, `1`; setting persistence; sky/terrain contrast; near/field
     transition; camera wrapping; roofs/ledges; night; resizing; Angelica state recovery.
+- Snow (planned 2026-12-09, not started): flakes as their own program next to rain, chosen per column by the vanilla
+  rule (canSpawnLightningBolt or getEnableSnow; snow where getFloatTemperature at the precipitation height < 0.15,
+  which also gives snow lines on extreme hills ~y94 and taiga ~y124). Per column a snow fraction and a "can
+  precipitate" flag (dry biomes: desert, savanna, mesa; the rain currently falls there too) in the tint texture.
+  User decisions: blend rain and snow at borders (sleet-like band), no ground accumulation, implement directly in
+  the mod (no web demo), distant snow layers ignored for now. One intensity (`rain.intensity`) for flurries..blizzard.
+- Weather test world (2026-12-09, not built/run): world type "CH Weather Test" (`world.WeatherTestWorldType`, name
+  `chweather`, registered in `CommonProxy.preInit`) with `world.WeatherTestBiomes`, a `WorldChunkManager` that
+  returns a fixed 3 x 3 grid of 256-block cells around X/Z 0 (borders at -128/128, outer cells extend outward):
+  Cold Taiga / Ice Plains / Extreme Hills (north, z < -128), Forest / Plains / Taiga, Swamp / Savanna / Desert
+  (south). River at |x| < 8 through the upper two rows, frozen in the north row. Vanilla terrain and decoration;
+  spawn search returns the allowed cell nearest the centre (plains by the river). Straight borders and no mesa per
+  user.
 - The mod compiles against the LWJGL3 API through lwjgl3ify, so use LWJGL3 method names (`glGetFloatv`,
   `glUniformMatrix4fv`).
 - The clouds morph in place: `CloudRenderer` advances a noise time phase by game time multiplied by `morphSpeed`
