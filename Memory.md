@@ -670,3 +670,13 @@ cumulus clouds.
   0.006 + 0.02 s at 7 rad/s. Tip up to ~0.75 blocks. Not built.
 - 2026-12-09 (user: only a super gentle sway below 0.4, max is fine): lean/swing = 0.01 + 0.03 min(s/0.4, 1) +
   0.33/0.34 smoothstep(0.4, 1, s), flutter 0.004 + 0.022 smoothstep: tip ~0.08 at 0.4, unchanged ~0.75 at 1.
+- Configurable weather parameters (2026-12-09, user: note for the future, make all the parameters we just tuned
+  configurable; not started, see Todo.md). Currently constants:
+  - `RainRenderer`: FOG_DARKENING 1, SKY_DARKENING 1, LIGHT_DARKENING 0.53, FOG_PULL 0.5, FOG_EDGE 32,
+    HAZE_MAX 0.05 (veil), FLAKES 174762, SNOW_SIZE_XZ/Y 48/32, SNOW_OPACITY 0.8, SNOW_WIND 0.7, blizzard 0.5 + 0.5 I,
+    storm mask STORM_CELL/BLUR/INSET 16/2/80.
+  - `rain_screen.fsh`: VEIL_INSIDE 0.1, VEIL_GROUND 0.75, VEIL_FALLOFF 64.
+  - `snow.vsh/.fsh`: EDDY_SWIRL 3, EDDY_RISE 1.6, eddy waves, fall speed 1..2, flutter radius/period, flake pixel
+    size 1/64..1/36, shape mix, colour 1.6 x fog + 0.1.
+  - Gust spray cut: `RainRenderer` SOLID_SCAN 16.
+
