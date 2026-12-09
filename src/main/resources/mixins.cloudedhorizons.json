@@ -13,7 +13,8 @@
     "MixinEntityRenderer",
     "MixinGlShader",
     "MixinRenderBlocks",
-    "MixinRenderGlobal"
+    "MixinRenderGlobal",
+    "MixinWorld"
   ],
   "server": []
 }

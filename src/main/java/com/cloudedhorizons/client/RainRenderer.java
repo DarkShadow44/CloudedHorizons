@@ -11,6 +11,7 @@ import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.WorldClient;
 import net.minecraft.client.renderer.GLAllocation;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.util.MathHelper;
 import net.minecraft.util.Vec3;
@@ -96,6 +97,13 @@ public final class RainRenderer extends IRenderHandler {
      * camera; at 1 the distance fog matches the veil hanging in front of it.
      */
     private static final float FOG_DARKENING = 1.0F;
+    /** The same for the sky colour (sky dome, and the fog's blend towards the sky). */
+    private static final float SKY_DARKENING = 1.0F;
+    /**
+     * Share of the sun brightness (the lightmap's sky light, so blocks and entities) taken away under a cloud, by the
+     * storm mask at the camera. 0.53 = 1 - (11/16)^2, vanilla's rain and thunder at full strength together.
+     */
+    private static final float LIGHT_DARKENING = 0.53F;
     /** Tile of the haze density field in blocks; must match HAZE_PERIOD in rain_screen.fsh. */
     private static final double HAZE_PERIOD = 1024.0D;
     private static final float LAYER_OPACITY = 0.9F;
@@ -339,13 +347,14 @@ public final class RainRenderer extends IRenderHandler {
 
     /**
      * Vanilla's fog colour (EntityRenderer.updateFogColor) without the parts that depend on the view: no sunrise
-     * colour when looking towards the sun, which turned the rain red, and none of our storm darkening. Keeps the sky
+     * colour when looking towards the sun, which turned the rain red, and none of our storm darkening (also not the
+     * sky's: getSkyColorBody, not getSkyColor). Keeps the sky
      * blend by render distance and the rain and thunder darkening.
      */
     private static Vec3 rainFogColour(World world, Minecraft mc, float partialTicks) {
         float skyShare = 0.25F + 0.75F * mc.gameSettings.renderDistanceChunks / 16.0F;
         skyShare = 1.0F - (float) Math.pow(skyShare, 0.25D);
-        Vec3 sky = world.getSkyColor(mc.renderViewEntity, partialTicks);
+        Vec3 sky = world.getSkyColorBody(mc.renderViewEntity, partialTicks);
         Vec3 fog = world.getFogColor(partialTicks);
         float r = (float) (fog.xCoord + (sky.xCoord - fog.xCoord) * skyShare);
         float g = (float) (fog.yCoord + (sky.yCoord - fog.yCoord) * skyShare);
@@ -363,6 +372,42 @@ public final class RainRenderer extends IRenderHandler {
             b *= 1.0F - thunder * 0.5F;
         }
         return Vec3.createVectorHelper(r, g, b);
+    }
+
+    /**
+     * Under a cloud the sky takes the storm veil's colour too, by {@link #SKY_DARKENING} x the storm mask at the
+     * camera; called by MixinWorld on client worlds.
+     */
+    public static Vec3 darkenSky(World world, Entity camera, float partialTicks, Vec3 sky) {
+        if (!Config.enabled || camera == null || world != stormWorld
+                || world.provider.getWeatherRenderer() != INSTANCE) {
+            return sky;
+        }
+        double camX = camera.lastTickPosX + (camera.posX - camera.lastTickPosX) * partialTicks;
+        double camZ = camera.lastTickPosZ + (camera.posZ - camera.lastTickPosZ) * partialTicks;
+        float storm = SKY_DARKENING * stormMaskAt(camX, camZ);
+        if (storm <= 0.0F) {
+            return sky;
+        }
+        Vec3 veil = RainCloud.baseColour(world, partialTicks);
+        return Vec3.createVectorHelper(
+                sky.xCoord + (veil.xCoord - sky.xCoord) * storm,
+                sky.yCoord + (veil.yCoord - sky.yCoord) * storm,
+                sky.zCoord + (veil.zCoord - sky.zCoord) * storm);
+    }
+
+    /**
+     * Darker light under a cloud: scales the sun part of World.getSunBrightness (vanilla's f x 0.8 + 0.2) by
+     * 1 - {@link #LIGHT_DARKENING} x the storm mask at the view entity; called by MixinWorld on client worlds.
+     */
+    public static float darkenSunBrightness(World world, float brightness) {
+        Entity camera = Minecraft.getMinecraft().renderViewEntity;
+        if (!Config.enabled || camera == null || world != stormWorld
+                || world.provider.getWeatherRenderer() != INSTANCE) {
+            return brightness;
+        }
+        float storm = LIGHT_DARKENING * stormMaskAt(camera.posX, camera.posZ);
+        return 0.2F + (brightness - 0.2F) * (1.0F - storm);
     }
 
     /** The storm mask at a world X/Z, bilinear like the texture, 0 outside it. */
@@ -441,7 +486,8 @@ public final class RainRenderer extends IRenderHandler {
         advanceMotion(world, partialTicks, speedScale, Wind.dirX * Wind.speed, Wind.dirZ * Wind.speed);
         float fall = (float) fallPhase;
         // Rain is lit by the sky: darker at night and in bad weather.
-        float light = Math.max(0.15F, Math.min(1.0F, world.getSunBrightness(partialTicks)));
+        // Undarkened like the rain colour: getSunBrightnessBody skips MixinWorld's storm darkening.
+        float light = Math.max(0.15F, Math.min(1.0F, world.getSunBrightnessBody(partialTicks)));
         int cameraTint = tint(world.getBiomeGenForCoords(blockX, blockZ));
 
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);

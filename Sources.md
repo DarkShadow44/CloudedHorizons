@@ -509,4 +509,8 @@ new external fact, user requirement, algorithm, visual reference, or substantial
 - **User requirement — 2026-12-09:** Keep the rain colour undarkened by the storm fog.
 - **User report — 2026-12-09:** Vanilla turns the fog red in sunlight (sunrise colour towards the sun), which messes
   up the rain. **Agent fix:** rain colour from vanilla's fog formula without the sunrise term.
+- **User requirement — 2026-12-09:** Where the fog is darkened under a cloud, also darken the sky colour and the
+  lighting value, so the sky and everything under the cloud look darker; sky first.
+- **User requirement — 2026-12-09:** Make the light darker so blocks under a cloud look darker. **Agent proposal:**
+  sun brightness darkened to vanilla's full rain + thunder level (sun part x 0.47) under full cloud cover.
 

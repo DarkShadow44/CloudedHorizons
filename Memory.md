@@ -383,6 +383,15 @@ Rendering code and mixins must be compatible with that environment.
     `RainRenderer.rainFogColour` recomputes vanilla's updateFogColor without the view-dependent sunrise blend and
     without our darkening: getFogColor, blended to getSkyColor by render distance, rain/thunder darkening. Not the
     underwater/blindness/night vision/void parts.
+  - Sky (2026-12-09, user: where we darken the fog also darken the sky colour and the lighting, sky first; not
+    built/run): new client `MixinWorld` on `World.getSkyColor` (RETURN, isRemote) calls `RainRenderer.darkenSky`:
+    lerp to `RainCloud.baseColour` by SKY_DARKENING 1 x the storm mask at the camera entity. Reaches the sky dome and
+    vanilla's fog blend towards the sky. `rainFogColour` uses `getSkyColorBody` so the rain stays undarkened.
+  - Light (2026-12-09, user: make the light darker so blocks under a cloud look darker; not built/run): `MixinWorld`
+    also hooks `World.getSunBrightness` (RETURN, isRemote) -> `RainRenderer.darkenSunBrightness`: the sun part of
+    vanilla's f x 0.8 + 0.2 is scaled by 1 - LIGHT_DARKENING 0.53 x the storm mask at the view entity (0.53 = 1 -
+    (11/16)^2, vanilla's full rain + thunder). Vanilla's lightmap sky row uses getSunBrightness(1), so blocks and
+    entities darken. The rain's `light` uses getSunBrightnessBody (undarkened, like the rain colour).
     Water: vanilla draws the weather before the water pass, so water covered the veil. `MixinEntityRenderer`
     cancels `renderRainSnow` for our renderer and calls `RainRenderer.render` after the water pass's translucent
     entities (`ForgeHooksClient.setRenderPass(-1)`, ordinal 3; skipped only in the debugViewDirection views).
