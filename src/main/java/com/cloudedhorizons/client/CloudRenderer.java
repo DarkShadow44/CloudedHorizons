@@ -30,8 +30,8 @@ import com.cloudedhorizons.Config;
  * <ol>
  * <li>Generation: a compute shader writes the voxel field into a 3D texture.</li>
  * <li>Meshing: a compute shader turns the voxels into faces, one quad per cloud voxel side that is not covered by an
- * opaque neighbour, in two lists (opaque and translucent), and writes their vertex counts into two indirect draw
- * commands.</li>
+ * opaque neighbour, in two lists (opaque and translucent) with an indirect draw command each. It counts the faces
+ * first, places the lists after each other, then writes them.</li>
  * </ol>
  * Every frame, the opaque faces are drawn, then the translucent ones with alpha blending.
  */
@@ -50,18 +50,19 @@ public final class CloudRenderer {
     private static final double ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2.0D;
     private static final double ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2.0D;
     /**
-     * Faces per list. A voxel has at most 6 faces, so a list for all of them can never overflow (8 bytes per face).
+     * Faces in both lists together. A voxel has at most 6 faces and is in only one list, so the face buffer can never
+     * overflow (8 bytes per face).
      */
     private static final long MAX_FACES = (long) SIZE_X * SIZE_Z * LAYERS * 6L;
     /**
      * Two DrawArraysIndirectCommands (count, instanceCount, first, baseInstance), opaque and translucent faces, with
-     * zero counts. The translucent list starts after the opaque one. The mesher adds to the counts.
+     * zero counts. The mesher's count pass adds to the counts, and mesh_scan.comp sets the first vertices.
      */
     private static final IntBuffer COMMANDS = GLAllocation.createDirectIntBuffer(8);
 
     static {
         COMMANDS.put(0).put(1).put(0).put(0);
-        COMMANDS.put(0).put(1).put((int) (MAX_FACES * 6L)).put(0);
+        COMMANDS.put(0).put(1).put(0).put(0);
         COMMANDS.flip();
     }
 
@@ -72,13 +73,18 @@ public final class CloudRenderer {
 
     private static int generateProgram;
     private static int meshProgram;
+    private static int meshScanProgram;
     private static int drawProgram;
     private static int emptyVao;
     /** Voxel field, R8, layout (x, z, y). */
     private static int voxelTexture;
-    /** Faces (uvec2 each; opaque list, then translucent list) and their two indirect draw commands; see mesh.comp. */
+    /**
+     * Faces (uvec2 each; opaque list, then translucent list), their two indirect draw commands, and the mesher's write
+     * cursors (two uints); see mesh.comp.
+     */
     private static int faceBuffer;
     private static int drawBuffer;
+    private static int cursorBuffer;
 
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
@@ -138,12 +144,18 @@ public final class CloudRenderer {
         }
         generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
         meshProgram = Shaders.createComputeProgram("mesh.comp");
+        meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
         emptyVao = GL30.glGenVertexArrays();
         voxelTexture = createVoxelTexture();
         faceBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        // No initial data: mesh_scan.comp resets the cursors before every write pass.
+        cursorBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cursorBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * 4L, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
@@ -194,12 +206,29 @@ public final class CloudRenderer {
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, voxelTexture);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, cursorBuffer);
+        int count = GL20.glGetUniformLocation(meshProgram, "uCount");
+
+        // Count the faces of each list.
         GL20.glUseProgram(meshProgram);
+        GL20.glUniform1i(count, 1);
+        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
+        GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+
+        // Place the lists after each other and reset the cursors.
+        GL20.glUseProgram(meshScanProgram);
+        GL43.glDispatchCompute(1, 1, 1);
+        GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+
+        // Write the faces into their lists.
+        GL20.glUseProgram(meshProgram);
+        GL20.glUniform1i(count, 0);
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
         // The faces are read by the vertex shader, the draw commands by the indirect draws.
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 

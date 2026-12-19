@@ -2,9 +2,11 @@
 // Voxel mesher: one invocation per voxel. Voxels hold an opacity (0 = empty, 1 = opaque, between = translucent). Every
 // non-empty voxel gets a face on each side whose neighbour is not opaque: an opaque voxel shows through translucent
 // neighbours, and translucent voxels are full cubes, so the opacity adds up through translucent regions. Outside the
-// field counts as empty. Opaque and translucent faces go to separate lists, each with its own indirect draw command:
-// a face is appended to its command's region of the face buffer (starting at the command's first vertex), and the
-// command's vertex count grows by 6 per face, so drawing needs no readback.
+// field counts as empty. Opaque and translucent faces go to separate lists, each with its own indirect draw command,
+// and each list's faces are contiguous in the face buffer. Runs twice, with mesh_scan.comp in between: with uCount,
+// it only adds 6 vertices per face to its list's count; mesh_scan.comp then places the lists one after the other
+// (the commands' first vertices); without uCount, it writes every face into its list's range. Drawing needs no
+// readback.
 //
 // Face encoding (uvec2): x = voxel x | z << 12 | y << 24, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity
 // (0..255) << 8. Must match mesh.vsh.
@@ -24,6 +26,9 @@ struct Command {
     uint baseInstance;
 };
 layout(std430, binding = 1) buffer Commands { Command commands[2]; }; // 0 = opaque faces, 1 = translucent faces
+layout(std430, binding = 2) buffer Cursors { uint cursors[2]; };     // faces written per list, reset by mesh_scan.comp
+
+uniform bool uCount; // count pass: only count the faces
 
 const ivec3 DIRS[6] = ivec3[6](
     ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
@@ -55,7 +60,11 @@ void main() {
     if (n == 0u) return;
 
     uint list = alpha > OPAQUE ? 0u : 1u;
-    uint index = (commands[list].first + atomicAdd(commands[list].count, n * 6u)) / 6u;
+    if (uCount) {
+        atomicAdd(commands[list].count, n * 6u);
+        return;
+    }
+    uint index = commands[list].first / 6u + atomicAdd(cursors[list], n);
     uint pos = uint(voxel.x) | (uint(voxel.z) << 12) | (uint(voxel.y) << 24);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
     for (int d = 0; d < 6; d++) {

@@ -50,15 +50,18 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
    texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness`
    below it (translucent shell), 0 elsewhere. The noise is 4D simplex noise from webgl-noise (MIT, header kept in
    `noise.glsl`); the fourth axis is time, for morphing later (currently 0).
-2. Meshing (`mesh.comp`): one face per voxel side that is not covered by an opaque neighbour (outside the field
+2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour (outside the field
    counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are full cubes, so the
    opacity adds up through the shell. Faces are 8 bytes (`uvec2`): voxel position and direction plus the opacity
-   byte.
+   byte. Faces are stored, not rebuilt per frame: drawing then costs per visible face instead of per voxel, and
+   meshing only runs when the field changes.
    - Two lists, opaque and translucent faces, each with its own `DrawArraysIndirectCommand` in one draw buffer. The
-     face buffer holds both lists back to back, each sized for the worst case (6 faces per voxel), so it can never
-     overflow; the translucent command's first vertex points at the second half.
-   - Before meshing the commands are reset to zero counts. Each voxel reserves its faces with one `atomicAdd` on its
-     list's vertex count and writes them at the command's first vertex plus the old count. No readback.
+     face buffer holds both lists back to back, each contiguous. It is sized for 6 faces per voxel; a voxel is in
+     only one list, so it can never overflow.
+   - Meshing is count, scan, write, with no readback: `mesh.comp` with `uCount` adds each list's vertex count to its
+     command, `mesh_scan.comp` sets the commands' first vertices so the lists follow each other and resets the write
+     cursors, and `mesh.comp` without `uCount` reserves each voxel's faces with one `atomicAdd` on its list's cursor
+     and writes them into the list's range. With chunks, the scan becomes a prefix sum over all chunks' lists.
 3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling, no vertex attributes. `gl_VertexID` (which includes the
    command's first vertex) selects the face and the corner of its two triangles. Two `glDrawArraysIndirect` calls:
    the opaque faces with depth writes, then the translucent faces with unsorted alpha blending and no depth writes.
