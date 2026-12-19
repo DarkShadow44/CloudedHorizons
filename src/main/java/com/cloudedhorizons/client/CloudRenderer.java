@@ -96,6 +96,9 @@ public final class CloudRenderer {
     /** One {@link CloudChunk} record per chunk; see mesh.vsh. */
     private static int chunkBuffer;
 
+    private static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces");
+    private static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces");
+
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
 
@@ -303,7 +306,9 @@ public final class CloudRenderer {
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL30.glBindVertexArray(emptyVao);
         // The opaque commands, 16 bytes each.
+        OPAQUE_TIMER.begin();
         GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, CHUNKS, 16);
+        OPAQUE_TIMER.end();
 
         // Translucent faces: unsorted alpha blending, tested against the terrain and the opaque faces but not writing
         // depth. All clouds have one colour, so the result barely depends on the order (only through the light).
@@ -312,7 +317,9 @@ public final class CloudRenderer {
                 GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDepthMask(false);
         // The translucent commands, after the opaque ones.
+        TRANSLUCENT_TIMER.begin();
         GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, CHUNKS * 16L, CHUNKS, 16);
+        TRANSLUCENT_TIMER.end();
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);

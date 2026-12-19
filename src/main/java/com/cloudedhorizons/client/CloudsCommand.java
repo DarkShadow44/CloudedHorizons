@@ -14,7 +14,7 @@ import net.minecraft.util.ChatComponentText;
 /** Client-side {@code /clouds} command for dev helpers at runtime. */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed]>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | profile>";
 
     @Override
     public String getCommandName() {
@@ -53,6 +53,10 @@ public final class CloudsCommand extends CommandBase {
             } else {
                 reply(sender, "Fly speed: " + capabilities.getFlySpeed());
             }
+        } else if ("profile".equalsIgnoreCase(args[0]) && args.length == 1) {
+            // Dev helper: logs the GPU time of the cloud passes every 2 seconds (see GpuTimer).
+            GpuTimer.enabled = !GpuTimer.enabled;
+            reply(sender, "Cloud GPU profiling " + (GpuTimer.enabled ? "on, see the log" : "off"));
         } else {
             throw new WrongUsageException(USAGE);
         }
@@ -83,6 +87,6 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "flyspeed") : null;
+        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "flyspeed", "profile") : null;
     }
 }

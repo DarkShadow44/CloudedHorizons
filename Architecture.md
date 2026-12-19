@@ -24,8 +24,10 @@ same change. Details that only matter inside one file belong in that file's comm
 - `mixin/MixinGuiOptions`: adds a 20x20 "CH" button to the vanilla options screen, right of the first row
   (`width / 2 + 160`). Distant Horizons puts its button left of that row (`width / 2 - 180`, id 99), so both fit.
 - `client/KeyBindings`: "Open Config" key, unbound by default.
-- `client/CloudsCommand`: client-side `/clouds flyspeed [speed]` dev helper. Sets the creative fly speed on the client
-  and, in singleplayer, on the integrated server's player so it is saved in level.dat.
+- `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
+  client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `profile` toggles
+  `client/GpuTimer`: `GL_TIME_ELAPSED` queries around the opaque and the translucent draw, read back a few frames
+  later from a ring of queries (no stall), average and maximum logged every 2 seconds. Off by default.
 - `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
   flySpeed / 0.05, so fly speed also affects vertical flight.
 
