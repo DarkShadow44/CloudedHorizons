@@ -57,9 +57,9 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
    `noise.glsl`); the fourth axis is time, for morphing later (currently 0).
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
    (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
-   full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): voxel position and direction
-   plus the opacity byte. Faces are stored, not rebuilt per frame: drawing then costs per visible face instead of per
-   voxel, and meshing only runs when the field changes.
+   full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
+   inside the chunk, direction and the opacity byte. Faces are stored, not rebuilt per frame: drawing then costs per
+   visible face instead of per voxel, and meshing only runs when the field changes.
    - The field is split into chunks of 32 x 32 voxel columns (`CHUNK_SIZE`). Each chunk has two lists, opaque and
      translucent faces, each with its own `DrawArraysIndirectCommand`; the draw buffer holds all chunks' opaque
      commands, then all translucent ones. The face buffer holds the lists back to back in that order, each
@@ -70,7 +70,11 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
      voxel's faces with one `atomicAdd` on its list's cursor and writes them into the list's range. All passes are
      one dispatch over the whole field.
 3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling, no vertex attributes. `gl_VertexID` (which includes the
-   command's first vertex) selects the face and the corner of its two triangles. Two `glMultiDrawArraysIndirect`
+   command's first vertex) selects the face and the corner of its two triangles. A chunk table (one `ivec4` per
+   chunk, written once by `CloudRenderer`) gives each chunk's origin in blocks and its voxel size. Positions are
+   computed relative to the camera in field coordinates (Y from the field bottom, so moving the field only changes
+   the camera uniforms): chunk origin minus the camera's whole blocks in integers, then the camera's fraction in
+   floats, so they stay exact far from the world origin. Two `glMultiDrawArraysIndirect`
    calls over all chunks: the opaque faces with depth writes, then the translucent faces with unsorted alpha blending
    and no depth writes. Because all clouds have one colour, the blended result does not depend on the order (only
    slightly through the height light). Back-face culling; inside a cloud its faces are culled, so it is invisible

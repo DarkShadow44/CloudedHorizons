@@ -1,19 +1,25 @@
 #version 430 core
 // Builds the cloud quads directly from the face buffer written by mesh.comp; there are no vertex attributes.
 // Each face is 6 vertices (two triangles), and gl_VertexID selects the face and the corner. gl_VertexID includes the
-// draw command's first vertex, so it also selects the opaque or translucent region of the buffer.
+// draw command's first vertex, so it also selects the command's range of the buffer. The face's chunk record gives
+// its world position and voxel size.
+//
+// Positions are computed relative to the camera in field coordinates (world X and Z, Y from the bottom of the cloud
+// field). The chunk origin and the camera's whole blocks are subtracted as integers, so the result stays exact far
+// from the world origin; floats only hold the small offset from the camera.
 
 layout(std430, binding = 0) readonly buffer Faces { uvec2 faces[]; };
+// Per chunk: origin in blocks (x, y, z; y from the bottom of the cloud field) and voxel size in blocks.
+layout(std430, binding = 1) readonly buffer Chunks { ivec4 chunks[]; };
 
 uniform mat4 uProj;
 uniform mat4 uView;
-uniform vec3 uBoxMin;       // field minimum corner relative to the render origin
+uniform ivec3 uCameraBlock;   // camera position in field coordinates, whole blocks (floor)
+uniform vec3 uCameraFraction; // and the remainder, 0..1
+uniform float uFieldHeight;   // in blocks, for the height-based lighting
 
 out float vHeight;
 flat out float vAlpha;
-
-const float VOXEL_SIZE = 8.0;    // in blocks; must match CloudRenderer
-const float FIELD_HEIGHT = 16.0; // in voxels, for the height-based lighting; must match CloudRenderer
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
 // cross(U, W) = N, which makes the quad counter-clockwise when seen from outside.
@@ -26,7 +32,8 @@ const vec2 CORNERS[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), 
 void main() {
     uint vertex = uint(gl_VertexID);
     uvec2 face = faces[vertex / 6u];
-    vec3 voxel = vec3(float(face.x & 0xfffu), float(face.x >> 24), float((face.x >> 12) & 0xfffu));
+    vec3 voxel = vec3(float(face.x & 31u), float((face.x >> 10) & 255u), float((face.x >> 5) & 31u));
+    ivec4 chunk = chunks[face.x >> 18];
     uint d = face.y & 7u;
     uint alpha = (face.y >> 8) & 0xffu;
 
@@ -34,7 +41,9 @@ void main() {
     // Faces on the positive side lie on the voxel's far plane.
     vec3 p = voxel + max(N[d], vec3(0.0)) + U[d] * corner.x + W[d] * corner.y;
 
-    vHeight = p.y / FIELD_HEIGHT;
+    vec3 local = p * float(chunk.w);
+    vHeight = (float(chunk.y) + local.y) / uFieldHeight;
     vAlpha = float(alpha) / 255.0;
-    gl_Position = uProj * uView * vec4(uBoxMin + p * VOXEL_SIZE, 1.0);
+    vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;
+    gl_Position = uProj * uView * vec4(position, 1.0);
 }

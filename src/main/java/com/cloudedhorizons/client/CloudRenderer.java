@@ -7,6 +7,7 @@ import java.nio.IntBuffer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GLAllocation;
 import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.util.MathHelper;
 import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 
@@ -37,11 +38,11 @@ import com.cloudedhorizons.Config;
  */
 public final class CloudRenderer {
 
-    /** Voxel size in blocks; must match mesh.vsh. */
+    /** Voxel size in blocks. */
     private static final int VOXEL_SIZE = 8;
     /**
-     * Field size in voxels; must match the shaders (generate.comp, mesh.comp, mesh.vsh). X and Z must be multiples of
-     * 8 and the layers a multiple of 4 (mesher workgroup).
+     * Field size in voxels; must match the shaders (generate.comp, mesh.comp). X and Z must be multiples of
+     * {@link #CHUNK_SIZE}, the layers a multiple of 4 (mesher workgroup) and at most 256 (face encoding).
      */
     private static final int SIZE_X = 256;
     private static final int SIZE_Z = 256;
@@ -49,9 +50,9 @@ public final class CloudRenderer {
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
     private static final int CHUNK_SIZE = 32;
     private static final int CHUNKS = (SIZE_X / CHUNK_SIZE) * (SIZE_Z / CHUNK_SIZE);
-    /** World position of the field's minimum corner, centred on the world origin. */
-    private static final double ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2.0D;
-    private static final double ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2.0D;
+    /** World position of the field's minimum corner in blocks, centred on the world origin. */
+    private static final int ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2;
+    private static final int ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2;
     /**
      * Faces in both lists together. A voxel has at most 6 faces and is in only one list, so the face buffer can never
      * overflow (8 bytes per face).
@@ -90,6 +91,8 @@ public final class CloudRenderer {
     private static int faceBuffer;
     private static int drawBuffer;
     private static int cursorBuffer;
+    /** Per chunk: origin in blocks (x, y, z; y from the field bottom) and voxel size (ivec4); see mesh.vsh. */
+    private static int chunkBuffer;
 
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
@@ -166,6 +169,25 @@ public final class CloudRenderer {
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, COMMANDS, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+        chunkBuffer = createChunkBuffer();
+    }
+
+    /** Chunk records in the mesher's chunk order (row by row along X). */
+    private static int createChunkBuffer() {
+        int chunksX = SIZE_X / CHUNK_SIZE;
+        IntBuffer records = GLAllocation.createDirectIntBuffer(CHUNKS * 4);
+        for (int chunk = 0; chunk < CHUNKS; chunk++) {
+            records.put(ORIGIN_X + chunk % chunksX * CHUNK_SIZE * VOXEL_SIZE);
+            records.put(0);
+            records.put(ORIGIN_Z + chunk / chunksX * CHUNK_SIZE * VOXEL_SIZE);
+            records.put(VOXEL_SIZE);
+        }
+        records.flip();
+        int buffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, buffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, records, GL15.GL_STATIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        return buffer;
     }
 
     private static int createVoxelTexture() {
@@ -250,17 +272,25 @@ public final class CloudRenderer {
         GL20.glUseProgram(drawProgram);
         GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(drawProgram, "uProj"), false, PROJECTION);
         GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(drawProgram, "uView"), false, MODELVIEW);
+        // The camera in field coordinates (Y from the field bottom), split into whole blocks and the remainder.
+        double fieldY = cameraY - Config.cloudHeight;
+        int blockX = MathHelper.floor_double(cameraX);
+        int blockY = MathHelper.floor_double(fieldY);
+        int blockZ = MathHelper.floor_double(cameraZ);
+        GL20.glUniform3i(GL20.glGetUniformLocation(drawProgram, "uCameraBlock"), blockX, blockY, blockZ);
         GL20.glUniform3f(
-                GL20.glGetUniformLocation(drawProgram, "uBoxMin"),
-                (float) (ORIGIN_X - cameraX),
-                (float) (Config.cloudHeight - cameraY),
-                (float) (ORIGIN_Z - cameraZ));
+                GL20.glGetUniformLocation(drawProgram, "uCameraFraction"),
+                (float) (cameraX - blockX),
+                (float) (fieldY - blockY),
+                (float) (cameraZ - blockZ));
+        GL20.glUniform1f(GL20.glGetUniformLocation(drawProgram, "uFieldHeight"), LAYERS * VOXEL_SIZE);
         GL20.glUniform3f(
                 GL20.glGetUniformLocation(drawProgram, "uColour"),
                 (float) colour.xCoord,
                 (float) colour.yCoord,
                 (float) colour.zCoord);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL30.glBindVertexArray(emptyVao);
         // The opaque commands, 16 bytes each.
@@ -275,6 +305,7 @@ public final class CloudRenderer {
         // The translucent commands, after the opaque ones.
         GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, CHUNKS * 16L, CHUNKS, 16);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
     }
 }

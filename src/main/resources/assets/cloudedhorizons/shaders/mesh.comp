@@ -8,8 +8,9 @@
 // its list's count; mesh_scan.comp then places the lists one after the other (the commands' first vertices); without
 // uCount, it writes every face into its list's range. Drawing needs no readback.
 //
-// Face encoding (uvec2): x = voxel x | z << 12 | y << 24, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity
-// (0..255) << 8. Must match mesh.vsh.
+// Face encoding (uvec2): x = voxel x | z << 5 | y << 10 | chunk << 18, with x and z inside the chunk (0..31), y the
+// layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8. Must
+// match mesh.vsh.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
 
@@ -70,7 +71,8 @@ void main() {
         return;
     }
     uint index = commands[command].first / 6u + atomicAdd(cursors[command], n);
-    uint pos = uint(voxel.x) | (uint(voxel.z) << 12) | (uint(voxel.y) << 24);
+    uint pos = uint(voxel.x % CHUNK_SIZE) | (uint(voxel.z % CHUNK_SIZE) << 5) | (uint(voxel.y) << 10)
+            | (uint(chunk) << 18);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
     for (int d = 0; d < 6; d++) {
         if ((mask & (1u << d)) != 0u) {
