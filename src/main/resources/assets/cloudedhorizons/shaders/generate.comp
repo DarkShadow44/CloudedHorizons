@@ -1,0 +1,20 @@
+#version 430 core
+// Writes the voxel field, one invocation per voxel: 1 = cloud, 0 = empty. A voxel is cloud where the noise is above
+// CUTOFF. Linked together with noise.glsl.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
+layout(binding = 0, r8) uniform writeonly image3D uVoxels; // layout (x, z, y)
+
+float snoise(vec4 v); // noise.glsl
+
+const vec2 ORIGIN_XZ = vec2(-128.0); // field's minimum corner in voxels, centred on the world origin; must match CloudRenderer
+const float SCALE = 32.0;            // noise feature size in voxels
+const float CUTOFF = 0.3;            // voxel is cloud where the noise is above this
+
+void main() {
+    ivec3 texel = ivec3(gl_GlobalInvocationID); // (x, z, y)
+    // Voxel centre in world voxel coordinates (x, y, z); the field origin is a whole number of voxels.
+    vec3 centre = vec3(ORIGIN_XZ.x + float(texel.x), float(texel.z), ORIGIN_XZ.y + float(texel.y)) + 0.5;
+    float noise = snoise(vec4(centre / SCALE, 0.0));
+    imageStore(uVoxels, texel, vec4(noise > CUTOFF ? 1.0 : 0.0));
+}

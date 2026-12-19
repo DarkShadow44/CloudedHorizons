@@ -1,0 +1,54 @@
+#version 430 core
+// Voxel mesher: one invocation per voxel. A cloud voxel gets a face on every side whose neighbour is empty; outside
+// the field counts as empty. The faces are appended to the face buffer, and the vertex count of the indirect draw
+// command grows by 6 per face, so drawing needs no readback.
+//
+// Face encoding (uvec2): x = voxel x | z << 12 | y << 24, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z).
+// Must match mesh.vsh.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
+
+layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
+
+const ivec3 DIMS = ivec3(256, 16, 256); // voxel counts (x, y, z); must match CloudRenderer
+
+layout(std430, binding = 0) writeonly buffer Faces { uvec2 faces[]; };
+// DrawArraysIndirectCommand; only the vertex count is written here.
+layout(std430, binding = 1) buffer Command {
+    uint count;
+    uint instanceCount;
+    uint first;
+    uint baseInstance;
+};
+
+const ivec3 DIRS[6] = ivec3[6](
+    ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
+
+bool solid(ivec3 voxel) {
+    // Out side of field counds as empty
+    if (any(lessThan(voxel, ivec3(0))) || any(greaterThanEqual(voxel, DIMS))) return false;
+
+    return texelFetch(uVoxels, voxel.xzy, 0).r > 0.5;
+}
+
+void main() {
+    ivec3 voxel = ivec3(gl_GlobalInvocationID).xzy; // (x, y, z)
+
+    if (!solid(voxel)) return;  // Cube empty
+
+    uint mask = 0u;
+    for (int d = 0; d < 6; d++) {
+        if (!solid(voxel + DIRS[d])) mask |= 1u << d;
+    }
+    uint n = uint(bitCount(mask));
+    if (n == 0u) return;
+
+    uint index = atomicAdd(count, n * 6u) / 6u;
+    uint pos = uint(voxel.x) | (uint(voxel.z) << 12) | (uint(voxel.y) << 24);
+    for (int d = 0; d < 6; d++) {
+        if ((mask & (1u << d)) != 0u) {
+            faces[index] = uvec2(pos, uint(d));
+            index++;
+        }
+    }
+}

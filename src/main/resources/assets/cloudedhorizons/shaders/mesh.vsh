@@ -1,9 +1,6 @@
 #version 430 core
-// Builds the cloud quads directly from the face buffer; there are no vertex attributes.
+// Builds the cloud quads directly from the face buffer written by mesh.comp; there are no vertex attributes.
 // Each face is 6 vertices (two triangles), and gl_VertexID selects the face and the corner.
-//
-// Face encoding (uvec2): x = voxel x | z << 12 | y << 24, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z).
-// Must match CloudRenderer.
 
 layout(std430, binding = 0) readonly buffer Faces { uvec2 faces[]; };
 
@@ -14,7 +11,7 @@ uniform vec3 uBoxMin;       // field minimum corner relative to the render origi
 out float vHeight;
 
 const float VOXEL_SIZE = 8.0;    // in blocks; must match CloudRenderer
-const float FIELD_HEIGHT = 16.0; // in voxels, for the height-based lighting
+const float FIELD_HEIGHT = 16.0; // in voxels, for the height-based lighting; must match CloudRenderer
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
 // cross(U, W) = N, which makes the quad counter-clockwise when seen from outside.

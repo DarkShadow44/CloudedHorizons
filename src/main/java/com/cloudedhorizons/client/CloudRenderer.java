@@ -2,6 +2,7 @@ package com.cloudedhorizons.client;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
@@ -14,10 +15,13 @@ import net.minecraft.world.World;
 
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import org.apache.commons.io.IOUtils;
@@ -25,30 +29,43 @@ import org.apache.commons.io.IOUtils;
 import com.cloudedhorizons.CloudedHorizons;
 
 /**
- * GPU cloud renderer (needs OpenGL 4.3). The clouds are a field of voxels, drawn as faces (one quad per cloud voxel
- * side) from a face buffer with one indirect draw. For now the face buffer holds a few test cubes written on the CPU.
+ * GPU cloud renderer (needs OpenGL 4.3). On the first frame:
+ * <ol>
+ * <li>Generation: a compute shader writes the voxel field into a 3D texture.</li>
+ * <li>Meshing: a compute shader turns the voxels into faces, one quad per cloud voxel side next to empty space, and
+ * writes the vertex count into an indirect draw command.</li>
+ * </ol>
+ * Every frame, the faces are drawn with one indirect draw.
  */
 public final class CloudRenderer {
 
     /** Voxel size in blocks; must match mesh.vsh. */
     private static final int VOXEL_SIZE = 8;
-    /** Horizontal field size in voxels. */
+    /**
+     * Field size in voxels; must match the shaders (generate.comp, mesh.comp, mesh.vsh). X and Z must be multiples of
+     * 8 and the layers a multiple of 4 (mesher workgroup).
+     */
     private static final int SIZE_X = 256;
     private static final int SIZE_Z = 256;
+    private static final int LAYERS = 16;
     /** World Y of the field's bottom face. */
     private static final double BASE_Y = 160.0D;
     /** World position of the field's minimum corner, centred on the world origin. */
     private static final double ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2.0D;
     private static final double ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2.0D;
-    /** Test cubes as voxel (x, y, z): one at world X/Z 0 on the field's bottom, one beside and above it. */
-    private static final int[][] TEST_CUBES = { { 128, 0, 128 }, { 130, 2, 128 } };
+    /** A voxel has at most 6 faces, so a buffer for all of them can never overflow (8 bytes per face). */
+    private static final long MAX_FACES = (long) SIZE_X * SIZE_Z * LAYERS * 6L;
 
     private static boolean initialized;
     private static boolean failed;
 
+    private static int generateProgram;
+    private static int meshProgram;
     private static int drawProgram;
     private static int emptyVao;
-    /** Faces (uvec2 each, see mesh.vsh) and the indirect draw command. */
+    /** Voxel field, R8, layout (x, z, y). */
+    private static int voxelTexture;
+    /** Faces (uvec2 each) and the indirect draw command; see mesh.comp. */
     private static int faceBuffer;
     private static int drawBuffer;
 
@@ -63,7 +80,7 @@ public final class CloudRenderer {
         }
         // Initialisation also changes state, so protect the complete render operation. Angelica tracks this state and
         // emulates the attribute stack; the program and vertex array are not part of it.
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_TEXTURE_BIT);
         int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         try {
@@ -95,30 +112,73 @@ public final class CloudRenderer {
     private static void initialize() {
         initialized = true;
         if (!GL.getCapabilities().OpenGL43) {
-            throw new IllegalStateException("OpenGL 4.3 is required (storage buffers, indirect draws)");
+            throw new IllegalStateException("OpenGL 4.3 is required (compute shaders, storage buffers, indirect draws)");
         }
+        generateProgram = createComputeProgram("generate.comp", "noise.glsl");
+        meshProgram = createComputeProgram("mesh.comp");
         drawProgram = createProgram("mesh.vsh", "mesh.fsh");
         emptyVao = GL30.glGenVertexArrays();
-        // All 6 faces of every test cube.
-        IntBuffer faces = GLAllocation.createDirectIntBuffer(TEST_CUBES.length * 6 * 2);
-        for (int[] cube : TEST_CUBES) {
-            int pos = cube[0] | (cube[2] << 12) | (cube[1] << 24);
-            for (int direction = 0; direction < 6; direction++) {
-                faces.put(pos).put(direction);
-            }
-        }
-        faces.flip();
+        voxelTexture = createVoxelTexture();
         faceBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, faces, GL15.GL_STATIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
-        // DrawArraysIndirectCommand: count (6 vertices per face), instanceCount, first, baseInstance.
+        // DrawArraysIndirectCommand: count, instanceCount, first, baseInstance. The mesher adds to the count.
         IntBuffer command = GLAllocation.createDirectIntBuffer(4);
-        command.put(TEST_CUBES.length * 6 * 6).put(1).put(0).put(0).flip();
+        command.put(0).put(1).put(0).put(0).flip();
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, command, GL15.GL_STATIC_DRAW);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+        generate();
+        buildMesh();
+    }
+
+    private static int createVoxelTexture() {
+        int texture = GL11.glGenTextures();
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+        GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL12.GL_TEXTURE_MAX_LEVEL, 0);
+        GL12.glTexImage3D(
+                GL12.GL_TEXTURE_3D,
+                0,
+                GL30.GL_R8,
+                SIZE_X,
+                SIZE_Z,
+                LAYERS,
+                0,
+                GL11.GL_RED,
+                GL11.GL_UNSIGNED_BYTE,
+                (ByteBuffer) null);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+        return texture;
+    }
+
+    /** Fills the voxel texture (see generate.comp). */
+    private static void generate() {
+        // Layered: bind the whole 3D texture, not a single 2D layer, so one dispatch writes every voxel.
+        GL42.glBindImageTexture(0, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
+        GL20.glUseProgram(generateProgram);
+        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
+        // The voxels are read by the mesher through texelFetch.
+        GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+        GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
+    }
+
+    /** Builds the face buffer and the draw command from the voxel texture (see mesh.comp). */
+    private static void buildMesh() {
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, voxelTexture);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
+        GL20.glUseProgram(meshProgram);
+        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
+        // The faces are read by the vertex shader, the draw command by the indirect draw.
+        GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
+        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 
     private static void draw(Vec3 colour, double cameraX, double cameraY, double cameraZ) {
@@ -150,6 +210,18 @@ public final class CloudRenderer {
         GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES, 0L);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+    }
+
+    /**
+     * Links a program from one or more compute shader objects. Extra shaders hold shared functions (e.g. noise.glsl)
+     * that the main one declares as prototypes.
+     */
+    private static int createComputeProgram(String... names) {
+        int[] shaders = new int[names.length];
+        for (int i = 0; i < names.length; i++) {
+            shaders[i] = compileShader(GL43.GL_COMPUTE_SHADER, names[i]);
+        }
+        return link(String.join(", ", names), shaders);
     }
 
     private static int createProgram(String vertexName, String fragmentName) {
