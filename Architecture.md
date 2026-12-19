@@ -70,15 +70,15 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
      voxel's faces with one `atomicAdd` on its list's cursor and writes them into the list's range. All passes are
      one dispatch over the whole field.
 3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling, no vertex attributes. `gl_VertexID` (which includes the
-   command's first vertex) selects the face and the corner of its two triangles. A chunk table (one `ivec4` per
-   chunk, written once by `CloudRenderer`) gives each chunk's origin in blocks and its voxel size. Positions are
-   computed relative to the camera in field coordinates (Y from the field bottom, so moving the field only changes
-   the camera uniforms): chunk origin minus the camera's whole blocks in integers, then the camera's fraction in
-   floats, so they stay exact far from the world origin. Two `glMultiDrawArraysIndirect`
-   calls over all chunks: the opaque faces with depth writes, then the translucent faces with unsorted alpha blending
-   and no depth writes. Because all clouds have one colour, the blended result does not depend on the order (only
-   slightly through the height light). Back-face culling; inside a cloud its faces are culled, so it is invisible
-   from within.
+   command's first vertex) selects the face and the corner of its two triangles. A chunk buffer (one `ivec4` per
+   `CloudChunk`, written once by `CloudRenderer`) gives each chunk's origin in blocks and its voxel size. Positions
+   are computed relative to the camera in field coordinates (Y from the field bottom, so moving the field only
+   changes the camera uniforms): chunk origin minus the camera's whole blocks in integers, then the camera's
+   fraction in floats, so they stay exact far from the world origin. Two `glMultiDrawArraysIndirect` calls over all
+   chunks: the opaque faces with depth writes, then the translucent faces with unsorted alpha blending and no depth
+   writes. Because all clouds have one colour, the blended result does not depend on the order (only slightly
+   through the height light). Back-face culling; inside a cloud its faces are culled, so it is invisible from
+   within.
 4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. With morphing
    the whole field changes anyway, so there are no partial updates.
 
