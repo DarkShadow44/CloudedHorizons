@@ -17,6 +17,7 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
@@ -32,10 +33,11 @@ import com.cloudedhorizons.CloudedHorizons;
  * GPU cloud renderer (needs OpenGL 4.3). On the first frame:
  * <ol>
  * <li>Generation: a compute shader writes the voxel field into a 3D texture.</li>
- * <li>Meshing: a compute shader turns the voxels into faces, one quad per cloud voxel side next to empty space, and
- * writes the vertex count into an indirect draw command.</li>
+ * <li>Meshing: a compute shader turns the voxels into faces, one quad per cloud voxel side that is not covered by an
+ * opaque neighbour, in two lists (opaque and translucent), and writes their vertex counts into two indirect draw
+ * commands.</li>
  * </ol>
- * Every frame, the faces are drawn with one indirect draw.
+ * Every frame, the opaque faces are drawn, then the translucent ones with alpha blending.
  */
 public final class CloudRenderer {
 
@@ -53,7 +55,9 @@ public final class CloudRenderer {
     /** World position of the field's minimum corner, centred on the world origin. */
     private static final double ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2.0D;
     private static final double ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2.0D;
-    /** A voxel has at most 6 faces, so a buffer for all of them can never overflow (8 bytes per face). */
+    /**
+     * Faces per list. A voxel has at most 6 faces, so a list for all of them can never overflow (8 bytes per face).
+     */
     private static final long MAX_FACES = (long) SIZE_X * SIZE_Z * LAYERS * 6L;
 
     private static boolean initialized;
@@ -65,7 +69,7 @@ public final class CloudRenderer {
     private static int emptyVao;
     /** Voxel field, R8, layout (x, z, y). */
     private static int voxelTexture;
-    /** Faces (uvec2 each) and the indirect draw command; see mesh.comp. */
+    /** Faces (uvec2 each; opaque list, then translucent list) and their two indirect draw commands; see mesh.comp. */
     private static int faceBuffer;
     private static int drawBuffer;
 
@@ -80,7 +84,8 @@ public final class CloudRenderer {
         }
         // Initialisation also changes state, so protect the complete render operation. Angelica tracks this state and
         // emulates the attribute stack; the program and vertex array are not part of it.
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_TEXTURE_BIT);
+        GL11.glPushAttrib(
+                GL11.GL_ENABLE_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_TEXTURE_BIT);
         int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         try {
@@ -121,11 +126,14 @@ public final class CloudRenderer {
         voxelTexture = createVoxelTexture();
         faceBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
-        // DrawArraysIndirectCommand: count, instanceCount, first, baseInstance. The mesher adds to the count.
-        IntBuffer command = GLAllocation.createDirectIntBuffer(4);
-        command.put(0).put(1).put(0).put(0).flip();
+        // Two DrawArraysIndirectCommands (count, instanceCount, first, baseInstance), opaque and translucent faces.
+        // The translucent list starts after the opaque one. The mesher adds to the counts.
+        IntBuffer command = GLAllocation.createDirectIntBuffer(8);
+        command.put(0).put(1).put(0).put(0);
+        command.put(0).put(1).put((int) (MAX_FACES * 6L)).put(0);
+        command.flip();
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, command, GL15.GL_STATIC_DRAW);
@@ -166,7 +174,7 @@ public final class CloudRenderer {
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
     }
 
-    /** Builds the face buffer and the draw command from the voxel texture (see mesh.comp). */
+    /** Builds the face buffer and the draw commands from the voxel texture (see mesh.comp). */
     private static void buildMesh() {
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, voxelTexture);
@@ -174,7 +182,7 @@ public final class CloudRenderer {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
         GL20.glUseProgram(meshProgram);
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
-        // The faces are read by the vertex shader, the draw command by the indirect draw.
+        // The faces are read by the vertex shader, the draw commands by the indirect draws.
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
@@ -208,6 +216,15 @@ public final class CloudRenderer {
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL30.glBindVertexArray(emptyVao);
         GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES, 0L);
+
+        // Translucent faces: unsorted alpha blending, tested against the terrain and the opaque faces but not writing
+        // depth. All clouds have one colour, so the result barely depends on the order (only through the light).
+        GL11.glEnable(GL11.GL_BLEND);
+        GL14.glBlendFuncSeparate(
+                GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDepthMask(false);
+        // The second command, 16 bytes in.
+        GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES, 16L);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
     }
