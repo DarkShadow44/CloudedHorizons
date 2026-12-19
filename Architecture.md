@@ -1,0 +1,76 @@
+# Architecture
+
+High-level overview of Clouded Horizons. Keep this file up to date: when a change adds, removes or reshapes a part
+described here (classes, shaders, passes, buffers, data flow, design decisions), update the matching section in the
+same change. Details that only matter inside one file belong in that file's comments, not here. Planned work is in
+`Todo.md`.
+
+## Environment
+
+- Minecraft 1.7.10 (Forge), client side only for now.
+- Runs with Angelica, LWJGL3ify and modern OpenGL; the clouds need OpenGL 4.3 (compute shaders, storage buffers,
+  indirect draws). Without it the renderer logs an error and stays off.
+- Angelica redirects every GL call of the mod through its `GLStateManager`. Getters are answered from its cache, and
+  the attribute stack (`glPushAttrib`/`glPopAttrib`) is emulated there; the mod relies on that instead of saving and
+  restoring state by hand. The mod's own programs never use fixed-function state.
+- ModularUI2 for the config screen.
+
+## Entry points
+
+- `CloudedHorizons`: the Forge mod; `CommonProxy` loads `Config`, `ClientProxy` registers the key bindings.
+- `mixin/MixinRenderGlobal`: cancels `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on and
+  calls `CloudRenderer.render` instead.
+- `mixin/MixinGuiOptions`: adds a 20x20 "CH" button to the vanilla options screen, right of the first row
+  (`width / 2 + 160`). Distant Horizons puts its button left of that row (`width / 2 - 180`, id 99), so both fit.
+- `client/KeyBindings`: "Open Config" key, unbound by default.
+
+## Config
+
+- `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the
+  cloud field's bottom) and `clouds.softness` (width of the translucent shell). `Config.save()` writes them back.
+- `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
+  Changes apply right away (softness regenerates the field through `CloudRenderer.fieldChanged()`, height only moves
+  it) and are saved at most once per second and when the screen closes.
+- The noise scale and cutoff are still constants in `generate.comp`.
+
+## Rendering
+
+`client/CloudRenderer` is the entry from the mixin and owns everything: the programs (compiled by `client/Shaders`),
+one voxel field and its mesh. On the first frame it checks for OpenGL 4.3, compiles the programs and creates the GL
+objects; any failure disables the clouds for the session. Every frame it pushes the GL state, rebuilds the field if
+it is dirty, and draws it with the camera position (interpolated from `mc.renderViewEntity`, because
+`RenderManager.renderPos*` is not set yet when the clouds are drawn below Y 128) and Minecraft's matrices and cloud
+colour. Afterwards it restores the state (program and vertex array by hand, they are not in the attribute stack) and
+leaves the current colour white like vanilla.
+
+The field is 256 x 16 x 256 voxels of 8 blocks, centred on the world origin, its bottom at `Config.cloudHeight`. The
+sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must match").
+
+1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
+   texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness`
+   below it (translucent shell), 0 elsewhere. The noise is 4D simplex noise from webgl-noise (MIT, header kept in
+   `noise.glsl`); the fourth axis is time, for morphing later (currently 0).
+2. Meshing (`mesh.comp`): one face per voxel side that is not covered by an opaque neighbour (outside the field
+   counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are full cubes, so the
+   opacity adds up through the shell. Faces are 8 bytes (`uvec2`): voxel position and direction plus the opacity
+   byte.
+   - Two lists, opaque and translucent faces, each with its own `DrawArraysIndirectCommand` in one draw buffer. The
+     face buffer holds both lists back to back, each sized for the worst case (6 faces per voxel), so it can never
+     overflow; the translucent command's first vertex points at the second half.
+   - Before meshing the commands are reset to zero counts. Each voxel reserves its faces with one `atomicAdd` on its
+     list's vertex count and writes them at the command's first vertex plus the old count. No readback.
+3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling, no vertex attributes. `gl_VertexID` (which includes the
+   command's first vertex) selects the face and the corner of its two triangles. Two `glDrawArraysIndirect` calls:
+   the opaque faces with depth writes, then the translucent faces with unsorted alpha blending and no depth writes.
+   Because all clouds have one colour, the blended result does not depend on the order (only slightly through the
+   height light). Back-face culling; inside a cloud its faces are culled, so it is invisible from within.
+4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. With morphing
+   the whole field changes anyway, so there are no partial updates.
+
+Lighting is a height ramp only: `0.88 + 0.12 * smoothstep(height)` times Minecraft's cloud colour.
+
+## Code conventions
+
+- Shaders: GLSL 330 for vertex/fragment, 430 for compute and `mesh.vsh`. Shared shader code is linked in as a
+  separate shader object with a prototype in the main file (e.g. `noise.glsl`, see `Shaders.createComputeProgram`).
+- Javadoc `/** */` comments with `{@link}` / `{@code}`; comments explain the why.
