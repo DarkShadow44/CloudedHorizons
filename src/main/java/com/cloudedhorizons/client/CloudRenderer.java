@@ -83,7 +83,9 @@ public final class CloudRenderer {
     private static boolean failed;
     /** Set when a setting of the field changes; the field is regenerated and remeshed on the next frame. */
     private static boolean fieldDirty = true;
-    /** Position on the noise's time axis, advanced by {@link Config#morphSpeed} / 100 per second of game time. */
+    /** Noise time units per second of game time at morph speed 1, so the speed reads as 1 by default. */
+    private static final double MORPH_UNITS_PER_SECOND = 0.005D;
+    /** Position on the noise's time axis, advanced by morph speed * MORPH_UNITS_PER_SECOND per second of game time. */
     private static double morphTime;
     /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
     private static final double MAX_NOISE_TIME = 1000.0D;
@@ -300,8 +302,7 @@ public final class CloudRenderer {
      */
     static void tick() {
         if (Config.morphSpeed != 0.0D) {
-            // The speed is in hundredths of a noise time unit per second, so it reads as 1 by default.
-            morphTime += Config.morphSpeed / 100.0D / 20.0D;
+            morphTime += Config.morphSpeed * MORPH_UNITS_PER_SECOND / 20.0D;
             fieldDirty = true;
         }
     }
@@ -309,7 +310,7 @@ public final class CloudRenderer {
     /**
      * The morph time folded into 0..{@link #MAX_NOISE_TIME}, so the float in the shader keeps its precision over long
      * sessions: it runs up and down (a triangle wave) instead of wrapping, so the clouds never jump; every
-     * MAX_NOISE_TIME units they just morph backwards for a while (28 hours of play at the default speed).
+     * MAX_NOISE_TIME units they just morph backwards for a while (56 hours of play at the default speed).
      */
     private static double noiseTime() {
         // Floor-based modulo: also in 0..2 * MAX_NOISE_TIME for negative speeds, where % would go negative.

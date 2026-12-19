@@ -43,8 +43,8 @@ same change. Details that only matter inside one file belong in that file's comm
 ## Config
 
 - `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the
-  cloud field's bottom), `clouds.softness` (width of the translucent shell) and `clouds.morphSpeed` (hundredths of
-  a noise time unit per second of game time, default 1, 0 = still; set with `/clouds morph`). `Config.save()`
+  cloud field's bottom), `clouds.softness` (width of the translucent shell) and `clouds.morphSpeed` (1 = 0.005
+  noise time units per second of game time, default 1, 0 = still; set with `/clouds morph`). `Config.save()`
   writes them back.
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness regenerates the field through `CloudRenderer.fieldChanged()`, height only moves
@@ -108,10 +108,10 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
      empty; command i has `baseInstance` i + 1, past the reserved mirror entry.
 4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. Morphing:
    `client/CloudTicker` (FML client tick, registered by `ClientProxy`) calls `CloudRenderer.tick()` once per tick
-   while a world is loaded and the game is not paused; it advances the morph time by `Config.morphSpeed / 100` per
-   second of game time (0.0005 per tick at the default speed 1). The time goes to `generate.comp` as the noise's
+   while a world is loaded and the game is not paused; it advances the morph time by `Config.morphSpeed * 0.005` per
+   second of game time (0.00025 per tick at the default speed 1). The time goes to `generate.comp` as the noise's
    time axis, folded into 0..1000 for float precision as a triangle wave (up, then down), so it never jumps; every
-   1000 units (28 hours of play at the default speed) the clouds just morph backwards for a while.
+   1000 units (56 hours of play at the default speed) the clouds just morph backwards for a while.
    While the speed is not 0, the whole field is regenerated and remeshed once per tick (20 per second, independent
    of the frame rate; the change per tick is far below one opacity step); the whole field changes anyway, so there
    are no partial updates.

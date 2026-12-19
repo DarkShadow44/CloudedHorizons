@@ -15,7 +15,7 @@ public final class Config {
     public static double cloudHeight = 160.0D;
     /** Noise range below the cutoff over which the translucent shell around the clouds fades out; 0 = no shell. */
     public static double softness = 0.1D;
-    /** How fast the clouds morph, in hundredths of a noise time unit per second of game time; 0 = still. */
+    /** How fast the clouds morph; 1 = 0.005 noise time units per second of game time, 0 = still. */
     public static double morphSpeed = 1.0D;
 
     private static Configuration configuration;
@@ -71,6 +71,6 @@ public final class Config {
                 CATEGORY_CLOUDS,
                 "morphSpeed",
                 1.0D,
-                "How fast the clouds morph: 1 reshapes them in about 100 seconds, 0 keeps them still.");
+                "How fast the clouds morph: 1 reshapes them in about 200 seconds, 0 keeps them still.");
     }
 }
