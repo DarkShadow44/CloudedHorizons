@@ -1,11 +1,8 @@
 package com.cloudedhorizons.client;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.nio.charset.StandardCharsets;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GLAllocation;
@@ -24,8 +21,6 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
-
-import org.apache.commons.io.IOUtils;
 
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
@@ -141,9 +136,9 @@ public final class CloudRenderer {
         if (!GL.getCapabilities().OpenGL43) {
             throw new IllegalStateException("OpenGL 4.3 is required (compute shaders, storage buffers, indirect draws)");
         }
-        generateProgram = createComputeProgram("generate.comp", "noise.glsl");
-        meshProgram = createComputeProgram("mesh.comp");
-        drawProgram = createProgram("mesh.vsh", "mesh.fsh");
+        generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
+        meshProgram = Shaders.createComputeProgram("mesh.comp");
+        drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
         emptyVao = GL30.glGenVertexArrays();
         voxelTexture = createVoxelTexture();
         faceBuffer = GL15.glGenBuffers();
@@ -246,60 +241,5 @@ public final class CloudRenderer {
         GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES, 16L);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
-    }
-
-    /**
-     * Links a program from one or more compute shader objects. Extra shaders hold shared functions (e.g. noise.glsl)
-     * that the main one declares as prototypes.
-     */
-    private static int createComputeProgram(String... names) {
-        int[] shaders = new int[names.length];
-        for (int i = 0; i < names.length; i++) {
-            shaders[i] = compileShader(GL43.GL_COMPUTE_SHADER, names[i]);
-        }
-        return link(String.join(", ", names), shaders);
-    }
-
-    private static int createProgram(String vertexName, String fragmentName) {
-        int vertex = compileShader(GL20.GL_VERTEX_SHADER, vertexName);
-        int fragment = compileShader(GL20.GL_FRAGMENT_SHADER, fragmentName);
-        return link(vertexName + ", " + fragmentName, vertex, fragment);
-    }
-
-    private static int link(String names, int... shaders) {
-        int program = GL20.glCreateProgram();
-        for (int shader : shaders) {
-            GL20.glAttachShader(program, shader);
-        }
-        GL20.glLinkProgram(program);
-        for (int shader : shaders) {
-            GL20.glDeleteShader(shader);
-        }
-        if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
-            throw new IllegalStateException("Link failed (" + names + "): " + GL20.glGetProgramInfoLog(program, 8192));
-        }
-        return program;
-    }
-
-    private static int compileShader(int type, String name) {
-        int shader = GL20.glCreateShader(type);
-        GL20.glShaderSource(shader, readShader(name));
-        GL20.glCompileShader(shader);
-        if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
-            throw new IllegalStateException("Compile failed (" + name + "): " + GL20.glGetShaderInfoLog(shader, 8192));
-        }
-        return shader;
-    }
-
-    private static String readShader(String name) {
-        String path = "/assets/cloudedhorizons/shaders/" + name;
-        try (InputStream in = CloudRenderer.class.getResourceAsStream(path)) {
-            if (in == null) {
-                throw new IllegalStateException("Missing shader " + path);
-            }
-            return IOUtils.toString(in, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new IllegalStateException("Could not read shader " + path, e);
-        }
     }
 }
