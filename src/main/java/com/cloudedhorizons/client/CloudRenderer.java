@@ -48,7 +48,7 @@ public final class CloudRenderer {
     private static final int SIZE_Z = 256;
     private static final int LAYERS = 16;
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
-    private static final int CHUNK_SIZE = 32;
+    static final int CHUNK_SIZE = 32;
     private static final int CHUNKS = (SIZE_X / CHUNK_SIZE) * (SIZE_Z / CHUNK_SIZE);
     /** World position of the field's minimum corner in blocks, centred on the world origin. */
     private static final int ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2;
@@ -91,7 +91,9 @@ public final class CloudRenderer {
     private static int faceBuffer;
     private static int drawBuffer;
     private static int cursorBuffer;
-    /** Per chunk: origin in blocks (x, y, z; y from the field bottom) and voxel size (ivec4); see mesh.vsh. */
+    /** The field's chunks, in the mesher's chunk order (row by row along X). */
+    private static CloudChunk[] chunks;
+    /** One {@link CloudChunk} record per chunk; see mesh.vsh. */
     private static int chunkBuffer;
 
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
@@ -169,18 +171,25 @@ public final class CloudRenderer {
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, COMMANDS, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+        chunks = createChunks();
         chunkBuffer = createChunkBuffer();
     }
 
-    /** Chunk records in the mesher's chunk order (row by row along X). */
-    private static int createChunkBuffer() {
+    private static CloudChunk[] createChunks() {
         int chunksX = SIZE_X / CHUNK_SIZE;
-        IntBuffer records = GLAllocation.createDirectIntBuffer(CHUNKS * 4);
-        for (int chunk = 0; chunk < CHUNKS; chunk++) {
-            records.put(ORIGIN_X + chunk % chunksX * CHUNK_SIZE * VOXEL_SIZE);
-            records.put(0);
-            records.put(ORIGIN_Z + chunk / chunksX * CHUNK_SIZE * VOXEL_SIZE);
-            records.put(VOXEL_SIZE);
+        CloudChunk[] result = new CloudChunk[CHUNKS];
+        for (int i = 0; i < CHUNKS; i++) {
+            int x = ORIGIN_X + i % chunksX * CHUNK_SIZE * VOXEL_SIZE;
+            int z = ORIGIN_Z + i / chunksX * CHUNK_SIZE * VOXEL_SIZE;
+            result[i] = new CloudChunk(x, 0, z, VOXEL_SIZE);
+        }
+        return result;
+    }
+
+    private static int createChunkBuffer() {
+        IntBuffer records = GLAllocation.createDirectIntBuffer(CHUNKS * CloudChunk.RECORD_BYTES / 4);
+        for (CloudChunk chunk : chunks) {
+            chunk.writeRecord(records);
         }
         records.flip();
         int buffer = GL15.glGenBuffers();
