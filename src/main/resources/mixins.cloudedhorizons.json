@@ -8,6 +8,7 @@
   "mixins": [],
   "client": [
     "MixinEntityPlayerSP",
+    "MixinEntityRenderer",
     "MixinGuiOptions",
     "MixinRenderGlobal"
   ],

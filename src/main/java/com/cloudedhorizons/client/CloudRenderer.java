@@ -104,6 +104,23 @@ public final class CloudRenderer {
 
     private CloudRenderer() {}
 
+    /**
+     * The far plane the world projection needs so that no cloud is clipped: the distance from the camera to the
+     * field's farthest corner, plus a margin for the camera's movement within the frame (the projection is set up
+     * from the entity's tick position, not the interpolated one). 0 when the clouds are off.
+     */
+    public static float getRequiredFarPlane() {
+        EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
+        if (!Config.enabled || failed || camera == null) {
+            return 0.0F;
+        }
+        double dx = Math.max(Math.abs(camera.posX - ORIGIN_X), Math.abs(camera.posX - ORIGIN_X - SIZE_X * VOXEL_SIZE));
+        double dz = Math.max(Math.abs(camera.posZ - ORIGIN_Z), Math.abs(camera.posZ - ORIGIN_Z - SIZE_Z * VOXEL_SIZE));
+        double fieldY = camera.posY - Config.cloudHeight;
+        double dy = Math.max(Math.abs(fieldY), Math.abs(fieldY - LAYERS * VOXEL_SIZE));
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz) + 2.0F * VOXEL_SIZE;
+    }
+
     /** Call after changing a setting that affects the voxel field. */
     public static void fieldChanged() {
         fieldDirty = true;

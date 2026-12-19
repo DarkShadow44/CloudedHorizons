@@ -21,6 +21,12 @@ same change. Details that only matter inside one file belong in that file's comm
   `/clouds` command.
 - `mixin/MixinRenderGlobal`: cancels `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on and
   calls `CloudRenderer.render` instead.
+- `mixin/MixinEntityRenderer`: moves the world projection's far plane (vanilla: twice the render distance) out to
+  `CloudRenderer.getRequiredFarPlane()`, the distance to the field's farthest corner, so no cloud is clipped. It
+  must be the world's projection: the far plane is part of the depth mapping, so only the same one keeps the clouds'
+  depths matching the terrain's (precision comes almost entirely from the near plane). Angelica's NotFine raises it
+  the same way for its clouds; both take the maximum. Shader packs that linearise depth with their own `far`
+  uniform may disagree with the moved plane.
 - `mixin/MixinGuiOptions`: adds a 20x20 "CH" button to the vanilla options screen, right of the first row
   (`width / 2 + 160`). Distant Horizons puts its button left of that row (`width / 2 - 180`, id 99), so both fit.
 - `client/KeyBindings`: "Open Config" key, unbound by default.
