@@ -1,6 +1,7 @@
 #version 430 core
 // Runs between the count and write passes of mesh.comp, as a single invocation. Places the face lists one after the
-// other in the face buffer by setting the commands' first vertices from the counts, and resets the write cursors.
+// other in the face buffer, in command order (all opaque lists, then all translucent lists), by setting the commands'
+// first vertices from the counts, and resets the write cursors.
 
 layout(local_size_x = 1) in;
 
@@ -11,12 +12,14 @@ struct Command {
     uint first;
     uint baseInstance;
 };
-layout(std430, binding = 1) buffer Commands { Command commands[2]; }; // 0 = opaque faces, 1 = translucent faces
-layout(std430, binding = 2) writeonly buffer Cursors { uint cursors[2]; };
+layout(std430, binding = 1) buffer Commands { Command commands[]; };
+layout(std430, binding = 2) writeonly buffer Cursors { uint cursors[]; };
 
 void main() {
-    commands[0].first = 0u;
-    commands[1].first = commands[0].count;
-    cursors[0] = 0u;
-    cursors[1] = 0u;
+    uint first = 0u;
+    for (int i = 0; i < commands.length(); i++) {
+        commands[i].first = first;
+        first += commands[i].count;
+        cursors[i] = 0u;
+    }
 }

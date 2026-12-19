@@ -2,11 +2,11 @@
 // Voxel mesher: one invocation per voxel. Voxels hold an opacity (0 = empty, 1 = opaque, between = translucent). Every
 // non-empty voxel gets a face on each side whose neighbour is not opaque: an opaque voxel shows through translucent
 // neighbours, and translucent voxels are full cubes, so the opacity adds up through translucent regions. Outside the
-// field counts as empty. Opaque and translucent faces go to separate lists, each with its own indirect draw command,
-// and each list's faces are contiguous in the face buffer. Runs twice, with mesh_scan.comp in between: with uCount,
-// it only adds 6 vertices per face to its list's count; mesh_scan.comp then places the lists one after the other
-// (the commands' first vertices); without uCount, it writes every face into its list's range. Drawing needs no
-// readback.
+// field counts as empty. The field is split into chunks of CHUNK_SIZE x CHUNK_SIZE voxel columns, and each chunk has
+// two lists, opaque and translucent faces, each with its own indirect draw command; each list's faces are contiguous
+// in the face buffer. Runs twice, with mesh_scan.comp in between: with uCount, it only adds 6 vertices per face to
+// its list's count; mesh_scan.comp then places the lists one after the other (the commands' first vertices); without
+// uCount, it writes every face into its list's range. Drawing needs no readback.
 //
 // Face encoding (uvec2): x = voxel x | z << 12 | y << 24, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity
 // (0..255) << 8. Must match mesh.vsh.
@@ -16,6 +16,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), l
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
 
 const ivec3 DIMS = ivec3(256, 16, 256); // voxel counts (x, y, z); must match CloudRenderer
+const int CHUNK_SIZE = 32;              // chunk size in voxels along X and Z; must match CloudRenderer
+const int CHUNKS_X = DIMS.x / CHUNK_SIZE;
+const int CHUNKS = CHUNKS_X * (DIMS.z / CHUNK_SIZE);
 
 layout(std430, binding = 0) writeonly buffer Faces { uvec2 faces[]; };
 // DrawArraysIndirectCommand; only the vertex count is written here.
@@ -25,8 +28,9 @@ struct Command {
     uint first;
     uint baseInstance;
 };
-layout(std430, binding = 1) buffer Commands { Command commands[2]; }; // 0 = opaque faces, 1 = translucent faces
-layout(std430, binding = 2) buffer Cursors { uint cursors[2]; };     // faces written per list, reset by mesh_scan.comp
+// All chunks' opaque commands, then all chunks' translucent commands: list * CHUNKS + chunk.
+layout(std430, binding = 1) buffer Commands { Command commands[]; };
+layout(std430, binding = 2) buffer Cursors { uint cursors[]; }; // faces written per command, reset by mesh_scan.comp
 
 uniform bool uCount; // count pass: only count the faces
 
@@ -59,12 +63,13 @@ void main() {
     uint n = uint(bitCount(mask));
     if (n == 0u) return;
 
-    uint list = alpha > OPAQUE ? 0u : 1u;
+    int chunk = voxel.z / CHUNK_SIZE * CHUNKS_X + voxel.x / CHUNK_SIZE;
+    int command = (alpha > OPAQUE ? 0 : CHUNKS) + chunk;
     if (uCount) {
-        atomicAdd(commands[list].count, n * 6u);
+        atomicAdd(commands[command].count, n * 6u);
         return;
     }
-    uint index = commands[list].first / 6u + atomicAdd(cursors[list], n);
+    uint index = commands[command].first / 6u + atomicAdd(cursors[command], n);
     uint pos = uint(voxel.x) | (uint(voxel.z) << 12) | (uint(voxel.y) << 24);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
     for (int d = 0; d < 6; d++) {

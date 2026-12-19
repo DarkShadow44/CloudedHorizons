@@ -30,8 +30,8 @@ import com.cloudedhorizons.Config;
  * <ol>
  * <li>Generation: a compute shader writes the voxel field into a 3D texture.</li>
  * <li>Meshing: a compute shader turns the voxels into faces, one quad per cloud voxel side that is not covered by an
- * opaque neighbour, in two lists (opaque and translucent) with an indirect draw command each. It counts the faces
- * first, places the lists after each other, then writes them.</li>
+ * opaque neighbour, in two lists (opaque and translucent) per chunk with an indirect draw command each. It counts
+ * the faces first, places the lists after each other, then writes them.</li>
  * </ol>
  * Every frame, the opaque faces are drawn, then the translucent ones with alpha blending.
  */
@@ -46,6 +46,9 @@ public final class CloudRenderer {
     private static final int SIZE_X = 256;
     private static final int SIZE_Z = 256;
     private static final int LAYERS = 16;
+    /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
+    private static final int CHUNK_SIZE = 32;
+    private static final int CHUNKS = (SIZE_X / CHUNK_SIZE) * (SIZE_Z / CHUNK_SIZE);
     /** World position of the field's minimum corner, centred on the world origin. */
     private static final double ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2.0D;
     private static final double ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2.0D;
@@ -55,14 +58,16 @@ public final class CloudRenderer {
      */
     private static final long MAX_FACES = (long) SIZE_X * SIZE_Z * LAYERS * 6L;
     /**
-     * Two DrawArraysIndirectCommands (count, instanceCount, first, baseInstance), opaque and translucent faces, with
-     * zero counts. The mesher's count pass adds to the counts, and mesh_scan.comp sets the first vertices.
+     * DrawArraysIndirectCommands (count, instanceCount, first, baseInstance) with zero counts: all chunks' opaque
+     * commands, then all chunks' translucent commands. The mesher's count pass adds to the counts, and mesh_scan.comp
+     * sets the first vertices.
      */
-    private static final IntBuffer COMMANDS = GLAllocation.createDirectIntBuffer(8);
+    private static final IntBuffer COMMANDS = GLAllocation.createDirectIntBuffer(2 * CHUNKS * 4);
 
     static {
-        COMMANDS.put(0).put(1).put(0).put(0);
-        COMMANDS.put(0).put(1).put(0).put(0);
+        for (int i = 0; i < 2 * CHUNKS; i++) {
+            COMMANDS.put(0).put(1).put(0).put(0);
+        }
         COMMANDS.flip();
     }
 
@@ -79,8 +84,8 @@ public final class CloudRenderer {
     /** Voxel field, R8, layout (x, z, y). */
     private static int voxelTexture;
     /**
-     * Faces (uvec2 each; opaque list, then translucent list), their two indirect draw commands, and the mesher's write
-     * cursors (two uints); see mesh.comp.
+     * Faces (uvec2 each; all opaque lists, then all translucent lists), their indirect draw commands, and the mesher's
+     * write cursors (one uint per command); see mesh.comp.
      */
     private static int faceBuffer;
     private static int drawBuffer;
@@ -155,7 +160,7 @@ public final class CloudRenderer {
         // No initial data: mesh_scan.comp resets the cursors before every write pass.
         cursorBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cursorBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * 4L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * CHUNKS * 4L, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
@@ -258,7 +263,8 @@ public final class CloudRenderer {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL30.glBindVertexArray(emptyVao);
-        GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES, 0L);
+        // The opaque commands, 16 bytes each.
+        GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, CHUNKS, 16);
 
         // Translucent faces: unsorted alpha blending, tested against the terrain and the opaque faces but not writing
         // depth. All clouds have one colour, so the result barely depends on the order (only through the light).
@@ -266,8 +272,8 @@ public final class CloudRenderer {
         GL14.glBlendFuncSeparate(
                 GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDepthMask(false);
-        // The second command, 16 bytes in.
-        GL40.glDrawArraysIndirect(GL11.GL_TRIANGLES, 16L);
+        // The translucent commands, after the opaque ones.
+        GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, CHUNKS * 16L, CHUNKS, 16);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
     }
