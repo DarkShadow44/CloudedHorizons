@@ -19,6 +19,7 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
@@ -31,10 +32,11 @@ import com.cloudedhorizons.Config;
  * <ol>
  * <li>Generation: a compute shader writes the voxel field into a 3D texture.</li>
  * <li>Meshing: a compute shader turns the voxels into faces, one quad per cloud voxel side that is not covered by an
- * opaque neighbour, in two lists (opaque and translucent) per chunk with an indirect draw command each. It counts
- * the faces first, places the lists after each other, then writes them.</li>
+ * opaque neighbour, in an opaque list per chunk and a translucent list per row of voxels (in X order), with an
+ * indirect draw command each. It counts the faces first, places the lists after each other, then writes them.</li>
  * </ol>
- * Every frame, the opaque faces are drawn, then the translucent ones with alpha blending.
+ * Every frame, the opaque faces are drawn, then the translucent ones back to front with alpha blending: a compute
+ * shader writes their draw commands in an order that follows from the camera's voxel (see order.comp).
  */
 public final class CloudRenderer {
 
@@ -42,7 +44,8 @@ public final class CloudRenderer {
     private static final int VOXEL_SIZE = 8;
     /**
      * Field size in voxels; must match the shaders (generate.comp, mesh.comp). X and Z must be multiples of
-     * {@link #CHUNK_SIZE}, the layers a multiple of 4 (mesher workgroup) and at most 256 (face encoding).
+     * {@link #CHUNK_SIZE}, X must be 256 (the mesher's workgroup is one row), the layers a multiple of 4 (generator
+     * workgroup) and at most 256 (face encoding).
      */
     private static final int SIZE_X = 256;
     private static final int SIZE_Z = 256;
@@ -50,6 +53,10 @@ public final class CloudRenderer {
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
     static final int CHUNK_SIZE = 32;
     private static final int CHUNKS = (SIZE_X / CHUNK_SIZE) * (SIZE_Z / CHUNK_SIZE);
+    /** Rows of voxels along X (one per layer and Z); each has its own translucent list. */
+    private static final int ROWS = LAYERS * SIZE_Z;
+    /** Mirror values: entry 0 (always forward), then two per row for the back-to-front order. */
+    private static final int MIRRORS = 1 + 2 * ROWS;
     /** World position of the field's minimum corner in blocks, centred on the world origin. */
     private static final int ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2;
     private static final int ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2;
@@ -60,13 +67,13 @@ public final class CloudRenderer {
     private static final long MAX_FACES = (long) SIZE_X * SIZE_Z * LAYERS * 6L;
     /**
      * DrawArraysIndirectCommands (count, instanceCount, first, baseInstance) with zero counts: all chunks' opaque
-     * commands, then all chunks' translucent commands. The mesher's count pass adds to the counts, and mesh_scan.comp
+     * commands, then all rows' translucent commands. The mesher's count pass adds to the counts, and mesh_scan.comp
      * sets the first vertices.
      */
-    private static final IntBuffer COMMANDS = GLAllocation.createDirectIntBuffer(2 * CHUNKS * 4);
+    private static final IntBuffer COMMANDS = GLAllocation.createDirectIntBuffer((CHUNKS + ROWS) * 4);
 
     static {
-        for (int i = 0; i < 2 * CHUNKS; i++) {
+        for (int i = 0; i < CHUNKS + ROWS; i++) {
             COMMANDS.put(0).put(1).put(0).put(0);
         }
         COMMANDS.flip();
@@ -80,23 +87,34 @@ public final class CloudRenderer {
     private static int generateProgram;
     private static int meshProgram;
     private static int meshScanProgram;
+    private static int orderProgram;
     private static int drawProgram;
-    private static int emptyVao;
+    /** The vertex array of the face draws: only the instanced mirror attribute (see mesh.vsh). */
+    private static int faceVao;
     /** Voxel field, R8, layout (x, z, y). */
     private static int voxelTexture;
     /**
-     * Faces (uvec2 each; all opaque lists, then all translucent lists), their indirect draw commands, and the mesher's
-     * write cursors (one uint per command); see mesh.comp.
+     * Faces (uvec2 each; all opaque lists, then all translucent lists), their indirect draw commands, the mesher's
+     * write cursors (one uint per command), and per voxel the translucent faces before it in its row; see mesh.comp.
      */
     private static int faceBuffer;
     private static int drawBuffer;
     private static int cursorBuffer;
+    private static int rowOffsetBuffer;
+    /**
+     * The translucent draw commands in back-to-front order (two per row), written every frame by order.comp, and the
+     * mirror value per draw command, read by mesh.vsh at the command's baseInstance. Entry 0 of the mirror values is
+     * always 0 (forward), for the commands with baseInstance 0; order.comp writes the others.
+     */
+    private static int orderedBuffer;
+    private static int mirrorBuffer;
     /** The field's chunks, in the mesher's chunk order (row by row along X). */
     private static CloudChunk[] chunks;
     /** One {@link CloudChunk} record per chunk; see mesh.vsh. */
     private static int chunkBuffer;
 
     private static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces");
+    private static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order");
     private static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces");
 
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
@@ -175,8 +193,8 @@ public final class CloudRenderer {
         generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
         meshProgram = Shaders.createComputeProgram("mesh.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
+        orderProgram = Shaders.createComputeProgram("order.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
-        emptyVao = GL30.glGenVertexArrays();
         voxelTexture = createVoxelTexture();
         faceBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
@@ -185,7 +203,10 @@ public final class CloudRenderer {
         // No initial data: mesh_scan.comp resets the cursors before every write pass.
         cursorBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cursorBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * CHUNKS * 4L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (CHUNKS + ROWS) * 4L, GL15.GL_DYNAMIC_DRAW);
+        rowOffsetBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, rowOffsetBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) ROWS * SIZE_X * 4L, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
@@ -193,6 +214,31 @@ public final class CloudRenderer {
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
         chunks = createChunks();
         chunkBuffer = createChunkBuffer();
+        orderedBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, orderedBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * ROWS * 16L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        mirrorBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, mirrorBuffer);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, GLAllocation.createDirectIntBuffer(MIRRORS), GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        faceVao = createFaceVao();
+    }
+
+    /**
+     * A vertex array with one attribute: the command's mirror value, instanced, so each command reads the value at its
+     * baseInstance (see mesh.vsh).
+     */
+    private static int createFaceVao() {
+        int vao = GL30.glGenVertexArrays();
+        GL30.glBindVertexArray(vao);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, mirrorBuffer);
+        GL30.glVertexAttribIPointer(0, 1, GL11.GL_UNSIGNED_INT, 4, 0L);
+        GL33.glVertexAttribDivisor(0, 1);
+        GL20.glEnableVertexAttribArray(0);
+        GL30.glBindVertexArray(0);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        return vao;
     }
 
     private static CloudChunk[] createChunks() {
@@ -263,12 +309,13 @@ public final class CloudRenderer {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, cursorBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, rowOffsetBuffer);
         int count = GL20.glGetUniformLocation(meshProgram, "uCount");
 
-        // Count the faces of each list.
+        // Count the faces of each list. One workgroup per row.
         GL20.glUseProgram(meshProgram);
         GL20.glUniform1i(count, 1);
-        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
+        GL43.glDispatchCompute(1, SIZE_Z, LAYERS);
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
 
         // Place the lists after each other and reset the cursors.
@@ -279,12 +326,13 @@ public final class CloudRenderer {
         // Write the faces into their lists.
         GL20.glUseProgram(meshProgram);
         GL20.glUniform1i(count, 0);
-        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
+        GL43.glDispatchCompute(1, SIZE_Z, LAYERS);
         // The faces are read by the vertex shader, the draw commands by the indirect draws.
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, 0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 
@@ -321,24 +369,49 @@ public final class CloudRenderer {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
-        GL30.glBindVertexArray(emptyVao);
+        GL30.glBindVertexArray(faceVao);
         // The opaque commands, 16 bytes each.
         OPAQUE_TIMER.begin();
         GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, CHUNKS, 16);
         OPAQUE_TIMER.end();
 
-        // Translucent faces: unsorted alpha blending, tested against the terrain and the opaque faces but not writing
-        // depth. All clouds have one colour, so the result barely depends on the order (only through the light).
+        // Translucent faces: back to front (see order.comp), alpha blending, tested against the terrain and the opaque
+        // faces but not writing depth.
+        ORDER_TIMER.begin();
+        writeOrderedCommands(cameraX, fieldY, cameraZ);
+        ORDER_TIMER.end();
+        GL20.glUseProgram(drawProgram);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
         GL11.glEnable(GL11.GL_BLEND);
         GL14.glBlendFuncSeparate(
                 GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDepthMask(false);
-        // The translucent commands, after the opaque ones.
+        GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, orderedBuffer);
         TRANSLUCENT_TIMER.begin();
-        GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, CHUNKS * 16L, CHUNKS, 16);
+        GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, 2 * ROWS, 16);
         TRANSLUCENT_TIMER.end();
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+    }
+
+    /** Writes the translucent draw commands in back-to-front order for the camera (see order.comp). */
+    private static void writeOrderedCommands(double cameraX, double fieldY, double cameraZ) {
+        GL20.glUseProgram(orderProgram);
+        GL20.glUniform3i(
+                GL20.glGetUniformLocation(orderProgram, "uCameraVoxel"),
+                MathHelper.floor_double((cameraX - ORIGIN_X) / VOXEL_SIZE),
+                MathHelper.floor_double(fieldY / VOXEL_SIZE),
+                MathHelper.floor_double((cameraZ - ORIGIN_Z) / VOXEL_SIZE));
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, rowOffsetBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, orderedBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, mirrorBuffer);
+        GL43.glDispatchCompute((ROWS + 63) / 64, 1, 1);
+        // The commands are read by the indirect draw, the mirror values as a vertex attribute.
+        GL42.glMemoryBarrier(GL42.GL_COMMAND_BARRIER_BIT | GL42.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, 0);
     }
 }

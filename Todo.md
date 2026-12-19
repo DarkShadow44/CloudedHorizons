@@ -24,8 +24,8 @@ Decided design, to be built in the steps below. Move each part to `Architecture.
 - One global face buffer for both lists and all levels, sized by a budget (not the worst case). Meshing is count,
   scan, write: the scan places all opaque chunk ranges first, then all translucent ones, so both lists share the
   budget. Faces past the budget are dropped and reported.
-- Commands: one array of opaque and one of translucent `DrawArraysIndirectCommand`s, one record per chunk in each;
-  drawing stays two `glMultiDrawArraysIndirect` calls.
+- Commands: one array of opaque `DrawArraysIndirectCommand`s, one record per chunk; the translucent ones become one
+  per row (see Transparency); drawing stays two `glMultiDrawArraysIndirect` calls.
 
 Steps:
 
@@ -40,6 +40,41 @@ Steps:
   commands, draw the finished set while the other is built, swap when complete.
 - [ ] Frustum culling: a compute pass sets `instanceCount` to 0 for chunks outside the view.
 
+## Transparency: back-to-front grid order
+
+Decided: draw the translucent faces exactly back to front, with plain alpha blending, so the height light can stay
+on every face. WBOIT (any weight: dark faces bleed through or faint near faces take over), one light for the shell
+(the core shows through as patches) and accumulating the opaque faces too were tried and dropped. Ray traversal of
+the grid (branch `test`) is exact but costs per pixel and cell (1.4 ms at 4K on a fast GPU) and gets hard with LOD
+levels; older GPUs must be supported.
+
+- Order without sorting: along each axis a ray from the camera moves one way, so a voxel can only cover voxels at
+  least as far from the camera's voxel along every axis. Rank each axis towards the camera (indices below the
+  camera's rising, above it falling, the camera's own index last) and draw by layer rank, then Z rank, then X rank.
+- Translucent faces in one list per row of voxels along X (layer and Z), stored in X order. Each row gets two
+  commands at its rank: the faces before the camera's X forward, the rest reversed.
+- Reversed ranges in the vertex shader: each command's `baseInstance` is its own index, and an instanced vertex
+  attribute reads a per-command mirror value (0 = forward, else face f is drawn as mirror - 1 - f). GL 4.2, no
+  draw parameters extension.
+- LOD levels: the levels are nested windows around the camera and a ray never re-enters an inner window, so draw the
+  outer levels first, each in grid order.
+- A first version is on the commit `5cfc000 test22` (not on main); rebuild it in small steps.
+
+Steps, one commit each:
+
+- [x] Mesher: one workgroup per row along X (needs X = 256), translucent faces in one list per row in X order via a
+  prefix sum in shared memory, and per voxel the translucent faces before it in its row (row offsets). Still drawn
+  unordered with the row commands.
+- [x] Vertex shader: the mirror attribute and its vertex array, all forward for now. Entry 0 of the mirror buffer
+  is reserved as 0 for the commands with baseInstance 0, so `order.comp` writes from entry 1.
+- [x] `order.comp` and the ordered translucent draw: two commands per row at its rank, from the camera's voxel and
+  the row offsets.
+- [ ] Measure with `/clouds profile` against the unordered draw; the translucent cost is mostly fill (2.5 ms at
+  softness 0.31, 0.44 ms at 0.1 at 4K), the order should add little.
+- [ ] If the command count hurts (8192 now, ~28k with 3 levels, ~140k with tall clouds): skip empty rows while
+  keeping the order, and parallelise `mesh_scan.comp` (one invocation over all commands).
+- [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
+
 ## Later
 
 - [ ] Tall clouds (towers): each cloud field decides how tall it is. To keep tall fields cheap, give each chunk a
@@ -47,10 +82,9 @@ Steps:
   it, as one indirect dispatch over (chunk, layer slab) items. Textures stay dense (memory is not the problem: 128
   layers at level 0 is 8 MB). If memory gets tight later: vertical sections in a brick atlas. Faces already hold
   up to 256 layers.
-- [ ] Weighted blended order-independent transparency for the translucent cloud faces (needed, but later), as on
-  `origin/main`: RGBA32F accumulation target, depth copy, composite pass. The plain unsorted alpha blending used now
-  does not depend on the order because all clouds have one colour, but the 8-bit framebuffer may band the faintest
-  edges.
+- [ ] Distant Horizons: the far plane now covers the cloud field (`MixinEntityRenderer`), but DH draws its LOD terrain
+  with its own projections and depth; check how clouds and DH terrain occlude each other. Shader packs that
+  linearise depth with their own `far` uniform may also disagree with the moved far plane.
 - [ ] Test the seams between LOD levels once there are levels. The level's edge and its hole count as empty, so at a
   level border the face culling ignores the neighbouring level: check for gaps, walls showing through, and
   translucent faces stacking up into a visible line along the border.

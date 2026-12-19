@@ -32,8 +32,9 @@ same change. Details that only matter inside one file belong in that file's comm
 - `client/KeyBindings`: "Open Config" key, unbound by default.
 - `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
   client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `profile` toggles
-  `client/GpuTimer`: `GL_TIME_ELAPSED` queries around the opaque and the translucent draw, read back a few frames
-  later from a ring of queries (no stall), average and maximum logged every 2 seconds. Off by default.
+  `client/GpuTimer`: `GL_TIME_ELAPSED` queries around the opaque draw, the translucent order pass and the
+  translucent draw, read back a few frames later from a ring of queries (no stall), average and maximum logged every
+  2 seconds. Off by default.
 - `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
   flySpeed / 0.05, so fly speed also affects vertical flight.
 
@@ -68,23 +69,39 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
    full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
    inside the chunk, direction and the opacity byte. Faces are stored, not rebuilt per frame: drawing then costs per
    visible face instead of per voxel, and meshing only runs when the field changes.
-   - The field is split into chunks of 32 x 32 voxel columns (`CHUNK_SIZE`). Each chunk has two lists, opaque and
-     translucent faces, each with its own `DrawArraysIndirectCommand`; the draw buffer holds all chunks' opaque
-     commands, then all translucent ones. The face buffer holds the lists back to back in that order, each
-     contiguous. It is sized for 6 faces per voxel; a voxel is in only one list, so it can never overflow.
-   - Meshing is count, scan, write, with no readback: `mesh.comp` with `uCount` adds each list's vertex count to its
-     command, `mesh_scan.comp` sets the commands' first vertices so the lists follow each other (a running sum over
-     all commands in one invocation) and resets the write cursors, and `mesh.comp` without `uCount` reserves each
-     voxel's faces with one `atomicAdd` on its list's cursor and writes them into the list's range. All passes are
-     one dispatch over the whole field.
-3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling, no vertex attributes. `gl_VertexID` (which includes the
-   command's first vertex) selects the face and the corner of its two triangles. A chunk buffer (one `ivec4` per
+   - The field is split into chunks of 32 x 32 voxel columns (`CHUNK_SIZE`). Opaque faces go into one list per
+     chunk, in any order. Translucent faces go into one list per row of voxels along X (one per layer and Z, 4096),
+     in X order, so they can be drawn back to front (step 3). Each list has its own
+     `DrawArraysIndirectCommand`; the draw buffer holds all chunks' opaque commands, then all rows' translucent
+     ones. The face buffer holds the lists back to back in that order, each contiguous. It is sized for 6 faces per
+     voxel; a voxel is in only one list, so it can never overflow.
+   - Meshing is count, scan, write, with no readback, one workgroup per row (`mesh.comp` needs X = 256):
+     `mesh.comp` with `uCount` adds each list's vertex count to its command, `mesh_scan.comp` sets the commands'
+     first vertices so the lists follow each other (a running sum over all commands in one invocation) and resets
+     the write cursors, and `mesh.comp` without `uCount` writes the faces into the lists' ranges: opaque voxels
+     reserve their faces with one `atomicAdd` on their list's cursor, translucent voxels take their place in the row
+     from a prefix sum over the row in shared memory. The write pass also stores, per voxel, the translucent faces
+     before it in its row (row offsets, to split rows for the back-to-front order).
+3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling. `gl_VertexID` (which includes the command's first vertex)
+   selects the face and the corner of its two triangles. The only vertex attribute, `aMirror`, is instanced and read
+   at the command's `baseInstance`, so it is a value per command: 0 draws the range forward, otherwise face f is
+   drawn as `aMirror - 1 - f` (reversed ranges for the back-to-front order; GL 4.2, no draw parameters
+   extension). Entry 0 of the mirror buffer is always 0, so the commands with `baseInstance` 0 (the opaque ones)
+   are drawn forward. A chunk buffer (one `ivec4` per
    `CloudChunk`, written once by `CloudRenderer`) gives each chunk's origin in blocks and its voxel size. Positions
    are computed relative to the camera in field coordinates (Y from the field bottom, so moving the field only
    changes the camera uniforms): chunk origin minus the camera's whole blocks in integers, then the camera's
-   fraction in floats, so they stay exact far from the world origin. Two `glMultiDrawArraysIndirect` calls over all
-   chunks: the opaque faces with depth writes, then the translucent faces with unsorted alpha blending and no depth
-   writes. Because all clouds have one colour, the blended result does not depend on the order (only slightly
+   fraction in floats, so they stay exact far from the world origin. Two `glMultiDrawArraysIndirect` calls: the
+   opaque faces of all chunks with depth writes, then the translucent faces back to front with alpha blending and
+   no depth writes.
+   - Back to front without sorting (`order.comp`, every frame before the translucent draw): along each axis, a ray
+     from the camera moves in one direction, so a voxel can only cover voxels at least as far from the camera's
+     voxel along every axis. Ranking each axis towards the camera (indices below the camera's rising, above it
+     falling, the camera's own index last) and drawing by layer rank, then Z rank, then X rank is back to front, so
+     plain alpha blending is exact with any light per face. One invocation per row writes two commands at the
+     row's rank into the ordered command buffer: the faces before the camera's X forward, then the rest reversed
+     (the split comes from the row offsets; the reversed command gets its mirror value). 8192 commands, many
+     empty; command i has `baseInstance` i + 1, past the reserved mirror entry. Because all clouds have one colour, the blended result does not depend on the order (only slightly
    through the height light). Back-face culling; inside a cloud its faces are culled, so it is invisible from
    within.
 4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. With morphing

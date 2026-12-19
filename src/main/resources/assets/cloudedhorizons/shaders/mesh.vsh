@@ -1,8 +1,12 @@
 #version 430 core
-// Builds the cloud quads directly from the face buffer written by mesh.comp; there are no vertex attributes.
-// Each face is 6 vertices (two triangles), and gl_VertexID selects the face and the corner. gl_VertexID includes the
-// draw command's first vertex, so it also selects the command's range of the buffer. The face's chunk record gives
-// its world position and voxel size.
+// Builds the cloud quads directly from the face buffer written by mesh.comp. Each face is 6 vertices (two triangles),
+// and gl_VertexID selects the face and the corner. gl_VertexID includes the draw command's first vertex, so it also
+// selects the command's range of the buffer. The face's chunk record gives its world position and voxel size.
+//
+// The back-to-front order of the translucent faces (see Todo.md) needs some ranges drawn in reverse. The only vertex
+// attribute, aMirror, is instanced and read at the command's baseInstance, so it is a value per command: 0 draws the
+// range forward, otherwise face f is drawn as aMirror - 1 - f. Entry 0 of the mirror buffer is always 0, so commands
+// with baseInstance 0 are drawn forward.
 //
 // Positions are computed relative to the camera in field coordinates (world X and Z, Y from the bottom of the cloud
 // field). The chunk origin and the camera's whole blocks are subtracted as integers, so the result stays exact far
@@ -11,6 +15,8 @@
 layout(std430, binding = 0) readonly buffer Faces { uvec2 faces[]; };
 // Per chunk: origin in blocks (x, y, z; y from the bottom of the cloud field) and voxel size in blocks.
 layout(std430, binding = 1) readonly buffer Chunks { ivec4 chunks[]; };
+
+layout(location = 0) in uint aMirror;
 
 uniform mat4 uProj;
 uniform mat4 uView;
@@ -31,7 +37,9 @@ const vec2 CORNERS[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), 
 
 void main() {
     uint vertex = uint(gl_VertexID);
-    uvec2 face = faces[vertex / 6u];
+    uint index = vertex / 6u;
+    if (aMirror != 0u) index = aMirror - 1u - index;
+    uvec2 face = faces[index];
     vec3 voxel = vec3(float(face.x & 31u), float((face.x >> 10) & 255u), float((face.x >> 5) & 31u));
     ivec4 chunk = chunks[face.x >> 18];
     uint d = face.y & 7u;

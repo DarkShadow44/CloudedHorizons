@@ -1,0 +1,76 @@
+#version 430 core
+// Runs every frame, one invocation per row: writes the draw commands for the translucent faces in back-to-front
+// order, so plain alpha blending is exact. No sorting: the voxels form a regular grid, and the order follows from the
+// camera's voxel alone.
+//
+// A ray from the camera moves in one direction along each axis. So if voxel A covers voxel B on screen, B is at least
+// as far from the camera's voxel as A along every axis. Ranking each axis so that the rank rises towards the camera
+// (the camera's own index last) and drawing in rank order, layer by layer, then Z, then X, is therefore back to
+// front. Voxels on different sides of the camera along an axis never cover each other, so the two sides can come in
+// any order. The faces of one voxel never cover each other (a convex cube with back faces culled).
+//
+// Each row gets two commands, at the rank of its layer and Z: the voxels before the camera's X, drawn forward
+// (X rising towards the camera), then the voxels from the camera's X on, drawn in reverse (X falling towards it, the
+// camera's own voxel last). mesh.vsh reverses a command when its mirror value is not 0.
+
+layout(local_size_x = 64) in;
+
+const ivec3 DIMS = ivec3(256, 16, 256); // voxel counts (x, y, z); must match CloudRenderer
+const int CHUNKS = (DIMS.x / 32) * (DIMS.z / 32); // must match mesh.comp
+const int ROWS = DIMS.y * DIMS.z;
+
+// DrawArraysIndirectCommand; see mesh.comp.
+struct Command {
+    uint count;
+    uint instanceCount;
+    uint first;
+    uint baseInstance;
+};
+// The mesher's commands: all chunks' opaque lists, then all rows' translucent lists.
+layout(std430, binding = 1) readonly buffer Commands { Command commands[]; };
+// Per voxel (row * DIMS.x + x): translucent faces before it in its row; see mesh.comp.
+layout(std430, binding = 2) readonly buffer RowOffsets { uint rowOffsets[]; };
+// Output: two commands per row in drawing order, and per command its mirror value, read by mesh.vsh as an instanced
+// vertex attribute at the command's baseInstance. Entry 0 of the mirrors is reserved (always 0, forward), so command
+// i uses entry i + 1.
+layout(std430, binding = 3) writeonly buffer Ordered { Command ordered[]; };
+layout(std430, binding = 4) writeonly buffer Mirrors { uint mirrors[]; };
+
+uniform ivec3 uCameraVoxel; // (x, y, z); may be outside the field
+
+// Position of index i among n in drawing order, with the camera at index c: the indices below c rising, then the ones
+// above c falling, then c itself.
+int rank(int i, int c, int n) {
+    if (i < c) return i;
+    if (i > c) return clamp(c, 0, n) + (n - 1 - i);
+    return n - 1;
+}
+
+void main() {
+    int row = int(gl_GlobalInvocationID.x);
+    if (row >= ROWS) return;
+    int y = row / DIMS.z;
+    int z = row % DIMS.z;
+    int slot = 2 * (rank(y, uCameraVoxel.y, DIMS.y) * DIMS.z + rank(z, uCameraVoxel.z, DIMS.z));
+
+    Command list = commands[CHUNKS + row];
+    uint first = list.first / 6u;
+    uint count = list.count / 6u;
+    // Faces of the voxels before the camera's X.
+    uint split;
+    if (uCameraVoxel.x <= 0) {
+        split = 0u;
+    } else if (uCameraVoxel.x >= DIMS.x) {
+        split = count;
+    } else {
+        split = rowOffsets[row * DIMS.x + uCameraVoxel.x];
+    }
+
+    ordered[slot] = Command(split * 6u, 1u, first * 6u, uint(slot + 1));
+    mirrors[slot + 1] = 0u;
+    uint reversed = count - split;
+    ordered[slot + 1] = Command(reversed * 6u, 1u, (first + split) * 6u, uint(slot + 2));
+    // Face f of the range [first + split, first + count) is drawn as 2 * (first + split) + reversed - 1 - f; stored
+    // plus 1, so 0 stays "forward".
+    mirrors[slot + 2] = 2u * (first + split) + reversed;
+}
