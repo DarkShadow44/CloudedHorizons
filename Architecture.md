@@ -30,18 +30,22 @@ same change. Details that only matter inside one file belong in that file's comm
 - `mixin/MixinGuiOptions`: adds a 20x20 "CH" button to the vanilla options screen, right of the first row
   (`width / 2 + 160`). Distant Horizons puts its button left of that row (`width / 2 - 180`, id 99), so both fit.
 - `client/KeyBindings`: "Open Config" key, unbound by default.
+- `client/CloudTicker`: FML client tick handler for the per-tick cloud updates (morphing, see Rendering).
 - `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
-  client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `profile` toggles
-  `client/GpuTimer`: `GL_TIME_ELAPSED` queries around the opaque draw, the translucent order pass and the
-  translucent draw, read back a few frames later from a ring of queries (no stall), average and maximum logged every
-  2 seconds. Off by default.
+  client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `morph [speed]` shows
+  or sets `Config.morphSpeed` and saves it. `profile` toggles `client/GpuTimer`: `GL_TIME_ELAPSED` queries around
+  the field update (generate + mesh), the opaque draw, the translucent order pass and the translucent draw, read
+  back a few frames later from a ring of queries (no stall), average and maximum logged every 2 seconds. Off by
+  default.
 - `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
   flySpeed / 0.05, so fly speed also affects vertical flight.
 
 ## Config
 
 - `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the
-  cloud field's bottom) and `clouds.softness` (width of the translucent shell). `Config.save()` writes them back.
+  cloud field's bottom), `clouds.softness` (width of the translucent shell) and `clouds.morphSpeed` (hundredths of
+  a noise time unit per second of game time, default 1, 0 = still; set with `/clouds morph`). `Config.save()`
+  writes them back.
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness regenerates the field through `CloudRenderer.fieldChanged()`, height only moves
   it) and are saved at most once per second and when the screen closes.
@@ -63,7 +67,7 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
 1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
    texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness`
    below it (translucent shell), 0 elsewhere. The noise is 4D simplex noise from webgl-noise (MIT, header kept in
-   `noise.glsl`); the fourth axis is time, for morphing later (currently 0).
+   `noise.glsl`); the fourth axis is time (`uTime`, see Updates).
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
    (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
    full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
@@ -87,13 +91,13 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
    at the command's `baseInstance`, so it is a value per command: 0 draws the range forward, otherwise face f is
    drawn as `aMirror - 1 - f` (reversed ranges for the back-to-front order; GL 4.2, no draw parameters
    extension). Entry 0 of the mirror buffer is always 0, so the commands with `baseInstance` 0 (the opaque ones)
-   are drawn forward. A chunk buffer (one `ivec4` per
-   `CloudChunk`, written once by `CloudRenderer`) gives each chunk's origin in blocks and its voxel size. Positions
-   are computed relative to the camera in field coordinates (Y from the field bottom, so moving the field only
-   changes the camera uniforms): chunk origin minus the camera's whole blocks in integers, then the camera's
-   fraction in floats, so they stay exact far from the world origin. Two `glMultiDrawArraysIndirect` calls: the
-   opaque faces of all chunks with depth writes, then the translucent faces back to front with alpha blending and
-   no depth writes.
+   are drawn forward. A chunk buffer (one `ivec4` per `CloudChunk`, written once by `CloudRenderer`) gives each
+   chunk's origin in blocks and its voxel size. Positions are computed relative to the camera in field coordinates
+   (Y from the field bottom, so moving the field only changes the camera uniforms): chunk origin minus the camera's
+   whole blocks in integers, then the camera's fraction in floats, so they stay exact far from the world origin. Two
+   `glMultiDrawArraysIndirect` calls: the opaque faces of all chunks with depth writes, then the translucent faces
+   back to front with alpha blending and no depth writes. Back-face culling; inside a cloud its faces are culled, so
+   it is invisible from within.
    - Back to front without sorting (`order.comp`, every frame before the translucent draw): along each axis, a ray
      from the camera moves in one direction, so a voxel can only cover voxels at least as far from the camera's
      voxel along every axis. Ranking each axis towards the camera (indices below the camera's rising, above it
@@ -101,11 +105,16 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
      plain alpha blending is exact with any light per face. One invocation per row writes two commands at the
      row's rank into the ordered command buffer: the faces before the camera's X forward, then the rest reversed
      (the split comes from the row offsets; the reversed command gets its mirror value). 8192 commands, many
-     empty; command i has `baseInstance` i + 1, past the reserved mirror entry. Because all clouds have one colour, the blended result does not depend on the order (only slightly
-   through the height light). Back-face culling; inside a cloud its faces are culled, so it is invisible from
-   within.
-4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. With morphing
-   the whole field changes anyway, so there are no partial updates.
+     empty; command i has `baseInstance` i + 1, past the reserved mirror entry.
+4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. Morphing:
+   `client/CloudTicker` (FML client tick, registered by `ClientProxy`) calls `CloudRenderer.tick()` once per tick
+   while a world is loaded and the game is not paused; it advances the morph time by `Config.morphSpeed / 100` per
+   second of game time (0.0005 per tick at the default speed 1). The time goes to `generate.comp` as the noise's
+   time axis, folded into 0..1000 for float precision as a triangle wave (up, then down), so it never jumps; every
+   1000 units (28 hours of play at the default speed) the clouds just morph backwards for a while.
+   While the speed is not 0, the whole field is regenerated and remeshed once per tick (20 per second, independent
+   of the frame rate; the change per tick is far below one opacity step); the whole field changes anyway, so there
+   are no partial updates.
 
 Lighting is a height ramp only: `0.88 + 0.12 * smoothstep(height)` times Minecraft's cloud colour.
 

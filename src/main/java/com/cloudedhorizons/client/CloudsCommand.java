@@ -11,10 +11,12 @@ import net.minecraft.entity.player.PlayerCapabilities;
 import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.util.ChatComponentText;
 
+import com.cloudedhorizons.Config;
+
 /** Client-side {@code /clouds} command for dev helpers at runtime. */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | profile>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | morph [speed] | profile>";
 
     @Override
     public String getCommandName() {
@@ -53,6 +55,15 @@ public final class CloudsCommand extends CommandBase {
             } else {
                 reply(sender, "Fly speed: " + capabilities.getFlySpeed());
             }
+        } else if ("morph".equalsIgnoreCase(args[0])) {
+            // Morph speed of the clouds in noise time units per second; 0 keeps them still. Saved in the config.
+            if (args.length == 2) {
+                Config.morphSpeed = parseDouble(sender, args[1]);
+                Config.save();
+                reply(sender, "Morph speed set to " + Config.morphSpeed);
+            } else {
+                reply(sender, "Morph speed: " + Config.morphSpeed);
+            }
         } else if ("profile".equalsIgnoreCase(args[0]) && args.length == 1) {
             // Dev helper: logs the GPU time of the cloud passes every 2 seconds (see GpuTimer).
             GpuTimer.enabled = !GpuTimer.enabled;
@@ -87,6 +98,6 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "flyspeed", "profile") : null;
+        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "profile") : null;
     }
 }

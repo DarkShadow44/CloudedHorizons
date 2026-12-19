@@ -83,6 +83,10 @@ public final class CloudRenderer {
     private static boolean failed;
     /** Set when a setting of the field changes; the field is regenerated and remeshed on the next frame. */
     private static boolean fieldDirty = true;
+    /** Position on the noise's time axis, advanced by {@link Config#morphSpeed} / 100 per second of game time. */
+    private static double morphTime;
+    /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
+    private static final double MAX_NOISE_TIME = 1000.0D;
 
     private static int generateProgram;
     private static int meshProgram;
@@ -113,6 +117,7 @@ public final class CloudRenderer {
     /** One {@link CloudChunk} record per chunk; see mesh.vsh. */
     private static int chunkBuffer;
 
+    private static final GpuTimer FIELD_TIMER = new GpuTimer("field update (generate + mesh)");
     private static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces");
     private static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order");
     private static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces");
@@ -166,8 +171,10 @@ public final class CloudRenderer {
             }
             if (fieldDirty) {
                 fieldDirty = false;
+                FIELD_TIMER.begin();
                 generate();
                 buildMesh();
+                FIELD_TIMER.end();
             }
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
             // below Y 128 (before the entities).
@@ -286,12 +293,38 @@ public final class CloudRenderer {
         return texture;
     }
 
+    /**
+     * Called once per unpaused client tick (see {@link CloudTicker}): advances the morph time by one tick. While the
+     * clouds morph, the whole field is regenerated and remeshed on the next frame, so once per tick, not per frame:
+     * the changes per tick are far below one opacity step, so the steps do not show.
+     */
+    static void tick() {
+        if (Config.morphSpeed != 0.0D) {
+            // The speed is in hundredths of a noise time unit per second, so it reads as 1 by default.
+            morphTime += Config.morphSpeed / 100.0D / 20.0D;
+            fieldDirty = true;
+        }
+    }
+
+    /**
+     * The morph time folded into 0..{@link #MAX_NOISE_TIME}, so the float in the shader keeps its precision over long
+     * sessions: it runs up and down (a triangle wave) instead of wrapping, so the clouds never jump; every
+     * MAX_NOISE_TIME units they just morph backwards for a while (28 hours of play at the default speed).
+     */
+    private static double noiseTime() {
+        // Floor-based modulo: also in 0..2 * MAX_NOISE_TIME for negative speeds, where % would go negative.
+        double period = 2.0D * MAX_NOISE_TIME;
+        double folded = morphTime - Math.floor(morphTime / period) * period;
+        return MAX_NOISE_TIME - Math.abs(MAX_NOISE_TIME - folded);
+    }
+
     /** Fills the voxel texture (see generate.comp). */
     private static void generate() {
         // Layered: bind the whole 3D texture, not a single 2D layer, so one dispatch writes every voxel.
         GL42.glBindImageTexture(0, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL20.glUseProgram(generateProgram);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uSoftness"), (float) Config.softness);
+        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime());
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);

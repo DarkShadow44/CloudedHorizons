@@ -9,6 +9,7 @@ layout(binding = 0, r8) uniform writeonly image3D uVoxels; // layout (x, z, y)
 float snoise(vec4 v); // noise.glsl
 
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
+uniform float uTime;     // the noise's fourth axis, advanced to morph the clouds
 
 const vec2 ORIGIN_XZ = vec2(-128.0); // field's minimum corner in voxels, centred on the world origin; must match CloudRenderer
 const float SCALE = 32.0;            // noise feature size in voxels
@@ -18,7 +19,7 @@ void main() {
     ivec3 texel = ivec3(gl_GlobalInvocationID); // (x, z, y)
     // Voxel centre in world voxel coordinates (x, y, z); the field origin is a whole number of voxels.
     vec3 centre = vec3(ORIGIN_XZ.x + float(texel.x), float(texel.z), ORIGIN_XZ.y + float(texel.y)) + 0.5;
-    float noise = snoise(vec4(centre / SCALE, 0.0));
+    float noise = snoise(vec4(centre / SCALE, uTime));
     float opacity = 0.0;
     if (noise > CUTOFF) {
         opacity = 1.0;
