@@ -1,5 +1,5 @@
-#version 330 core
-// 4D simplex noise, compiled as a separate fragment shader object and linked into the programs that declare
+#version 430 core
+// 4D simplex noise, compiled as a separate compute shader object and linked into the programs that declare
 //
 //   float snoise(vec4 v); // about -1..1, repeats every 289 units on each axis
 //
