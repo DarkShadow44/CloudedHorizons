@@ -17,12 +17,17 @@ same change. Details that only matter inside one file belong in that file's comm
 
 ## Entry points
 
-- `CloudedHorizons`: the Forge mod; `CommonProxy` loads `Config`, `ClientProxy` registers the key bindings.
+- `CloudedHorizons`: the Forge mod; `CommonProxy` loads `Config`, `ClientProxy` registers the key bindings and the
+  `/clouds` command.
 - `mixin/MixinRenderGlobal`: cancels `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on and
   calls `CloudRenderer.render` instead.
 - `mixin/MixinGuiOptions`: adds a 20x20 "CH" button to the vanilla options screen, right of the first row
   (`width / 2 + 160`). Distant Horizons puts its button left of that row (`width / 2 - 180`, id 99), so both fit.
 - `client/KeyBindings`: "Open Config" key, unbound by default.
+- `client/CloudsCommand`: client-side `/clouds flyspeed [speed]` dev helper. Sets the creative fly speed on the client
+  and, in singleplayer, on the integrated server's player so it is saved in level.dat.
+- `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
+  flySpeed / 0.05, so fly speed also affects vertical flight.
 
 ## Config
 
