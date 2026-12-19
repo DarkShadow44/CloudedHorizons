@@ -28,6 +28,7 @@ import org.lwjgl.opengl.GL43;
 import org.apache.commons.io.IOUtils;
 
 import com.cloudedhorizons.CloudedHorizons;
+import com.cloudedhorizons.Config;
 
 /**
  * GPU cloud renderer (needs OpenGL 4.3). On the first frame:
@@ -50,8 +51,6 @@ public final class CloudRenderer {
     private static final int SIZE_X = 256;
     private static final int SIZE_Z = 256;
     private static final int LAYERS = 16;
-    /** World Y of the field's bottom face. */
-    private static final double BASE_Y = 160.0D;
     /** World position of the field's minimum corner, centred on the world origin. */
     private static final double ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2.0D;
     private static final double ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2.0D;
@@ -59,9 +58,22 @@ public final class CloudRenderer {
      * Faces per list. A voxel has at most 6 faces, so a list for all of them can never overflow (8 bytes per face).
      */
     private static final long MAX_FACES = (long) SIZE_X * SIZE_Z * LAYERS * 6L;
+    /**
+     * Two DrawArraysIndirectCommands (count, instanceCount, first, baseInstance), opaque and translucent faces, with
+     * zero counts. The translucent list starts after the opaque one. The mesher adds to the counts.
+     */
+    private static final IntBuffer COMMANDS = GLAllocation.createDirectIntBuffer(8);
+
+    static {
+        COMMANDS.put(0).put(1).put(0).put(0);
+        COMMANDS.put(0).put(1).put((int) (MAX_FACES * 6L)).put(0);
+        COMMANDS.flip();
+    }
 
     private static boolean initialized;
     private static boolean failed;
+    /** Set when a setting of the field changes; the field is regenerated and remeshed on the next frame. */
+    private static boolean fieldDirty = true;
 
     private static int generateProgram;
     private static int meshProgram;
@@ -77,6 +89,11 @@ public final class CloudRenderer {
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
 
     private CloudRenderer() {}
+
+    /** Call after changing a setting that affects the voxel field. */
+    public static void fieldChanged() {
+        fieldDirty = true;
+    }
 
     public static void render(Minecraft mc, World world, float partialTicks) {
         if (failed) {
@@ -97,6 +114,11 @@ public final class CloudRenderer {
                     CloudedHorizons.LOG.error("GPU cloud initialisation failed, clouds disabled", e);
                     return;
                 }
+            }
+            if (fieldDirty) {
+                fieldDirty = false;
+                generate();
+                buildMesh();
             }
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
             // below Y 128 (before the entities).
@@ -128,18 +150,10 @@ public final class CloudRenderer {
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
-        // Two DrawArraysIndirectCommands (count, instanceCount, first, baseInstance), opaque and translucent faces.
-        // The translucent list starts after the opaque one. The mesher adds to the counts.
-        IntBuffer command = GLAllocation.createDirectIntBuffer(8);
-        command.put(0).put(1).put(0).put(0);
-        command.put(0).put(1).put((int) (MAX_FACES * 6L)).put(0);
-        command.flip();
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
-        GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, command, GL15.GL_STATIC_DRAW);
+        GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, COMMANDS, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
-        generate();
-        buildMesh();
     }
 
     private static int createVoxelTexture() {
@@ -168,6 +182,7 @@ public final class CloudRenderer {
         // Layered: bind the whole 3D texture, not a single 2D layer, so one dispatch writes every voxel.
         GL42.glBindImageTexture(0, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL20.glUseProgram(generateProgram);
+        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uSoftness"), (float) Config.softness);
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
@@ -176,6 +191,10 @@ public final class CloudRenderer {
 
     /** Builds the face buffer and the draw commands from the voxel texture (see mesh.comp). */
     private static void buildMesh() {
+        // Start both lists empty again.
+        GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
+        GL15.glBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0L, COMMANDS);
+        GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, voxelTexture);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
@@ -205,7 +224,7 @@ public final class CloudRenderer {
         GL20.glUniform3f(
                 GL20.glGetUniformLocation(drawProgram, "uBoxMin"),
                 (float) (ORIGIN_X - cameraX),
-                (float) (BASE_Y - cameraY),
+                (float) (Config.cloudHeight - cameraY),
                 (float) (ORIGIN_Z - cameraZ));
         GL20.glUniform3f(
                 GL20.glGetUniformLocation(drawProgram, "uColour"),

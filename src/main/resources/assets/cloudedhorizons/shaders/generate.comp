@@ -1,6 +1,6 @@
 #version 430 core
 // Writes the voxel field as opacity, one invocation per voxel: 0 = empty, 1 = opaque, between = translucent. A voxel
-// is opaque where the noise is above CUTOFF, and a translucent shell whose opacity falls to 0 over SOFTNESS below the
+// is opaque where the noise is above CUTOFF, and a translucent shell whose opacity falls to 0 over uSoftness below the
 // cutoff rounds off the cloud surfaces. Linked together with noise.glsl.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
@@ -8,10 +8,11 @@ layout(binding = 0, r8) uniform writeonly image3D uVoxels; // layout (x, z, y)
 
 float snoise(vec4 v); // noise.glsl
 
+uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
+
 const vec2 ORIGIN_XZ = vec2(-128.0); // field's minimum corner in voxels, centred on the world origin; must match CloudRenderer
 const float SCALE = 32.0;            // noise feature size in voxels
 const float CUTOFF = 0.3;            // voxel is opaque where the noise is above this
-const float SOFTNESS = 0.1;          // noise range below the cutoff over which the shell fades out
 
 void main() {
     ivec3 texel = ivec3(gl_GlobalInvocationID); // (x, z, y)
@@ -21,8 +22,8 @@ void main() {
     float opacity = 0.0;
     if (noise > CUTOFF) {
         opacity = 1.0;
-    } else if (noise > CUTOFF - SOFTNESS) {
-        opacity = (noise - (CUTOFF - SOFTNESS)) / SOFTNESS;
+    } else if (noise > CUTOFF - uSoftness) {
+        opacity = (noise - (CUTOFF - uSoftness)) / uSoftness;
     }
     imageStore(uVoxels, texel, vec4(opacity));
 }
