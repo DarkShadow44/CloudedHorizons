@@ -80,7 +80,10 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
    texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness`
    below it (translucent shell), 0 elsewhere. The noise is the sum of the noise layers, each
    `snoise(position / scale, time) * multiplier + offset` with the voxel centre in units. `snoise` is 4D simplex
-   noise from webgl-noise (MIT, header kept in `noise.glsl`); the fourth axis is time (`uTime`, see Updates).
+   noise from webgl-noise (MIT, header kept in `noise.glsl`), with spatial frequency and output contrast calibrated
+   to the original 3D noise so existing scales and cutoffs give similar feature sizes and coverage. The fourth axis
+   is time (`uTime`, see Updates); calibration leaves that coordinate unchanged and remains smooth through morphing.
+   Cloud placement differs from the original 3D field.
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
    (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
    full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position

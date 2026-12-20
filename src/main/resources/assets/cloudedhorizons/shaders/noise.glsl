@@ -1,9 +1,11 @@
 #version 430 core
-// 4D simplex noise, compiled as a separate compute shader object and linked into the programs that declare
+// 4D simplex noise calibrated to the contrast and feature size of the original 3D noise. Compiled as a separate
+// compute shader object and linked into the programs that declare
 //
-//   float snoise(vec4 v); // about -1..1, repeats every 289 units on each axis
+//   float snoise(vec4 v); // about -1..1; xyz = position, w = morph time
 //
-// From webgl-noise (noise4D.glsl), unchanged apart from formatting and removed commented-out code:
+// simplex4D below is from webgl-noise (noise4D.glsl), with formatting, removed commented-out code and a renamed
+// entry point. The snoise wrapper applies the cloud calibration.
 //
 //      Author : Ian McEwan, Ashima Arts.
 //  Maintainer : stegu
@@ -52,7 +54,7 @@ vec4 grad4(float j, vec4 ip) {
 // (sqrt(5) - 1)/4 = F4, used once below
 #define F4 0.309016994374947451
 
-float snoise(vec4 v) {
+float simplex4D(vec4 v) {
     const vec4 C = vec4(0.138196601125011,   // (5 - sqrt(5))/20  G4
                         0.276393202250021,   // 2 * G4
                         0.414589803375032,   // 3 * G4
@@ -124,4 +126,14 @@ float snoise(vec4 v) {
     m1 = m1 * m1;
     return 60.1 * (dot(m0 * m0, vec3(dot(p0, x0), dot(p1, x1), dot(p2, x2)))
                  + dot(m1 * m1, vec2(dot(p3, x3), dot(p4, x4))));
+}
+
+float snoise(vec4 v) {
+    // A spatial slice of 4D noise has broader features and more values near zero than the original 3D noise.
+    // Match its spatial variation without changing the speed along the morph axis.
+    float n = simplex4D(vec4(v.xyz * 1.15, v.w));
+    // Boost the middle of the distribution while preserving zero and +/-1. A uniform gain would over-amplify
+    // the peaks. This smooth, monotonic curve brings coverage at cutoff 0.3 from about 12% back to 20%, like 3D,
+    // and closely matches coverage at cutoffs 0.1..0.7 as well. Apply before layer multipliers and offsets.
+    return 1.8 * n / (1.0 + 0.8 * abs(n));
 }

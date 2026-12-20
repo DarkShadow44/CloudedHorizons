@@ -1,0 +1,685 @@
+<title>Cloud Noise Blind Test</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+  :root {
+    color-scheme: dark;
+    --ground: #11151d;
+    --panel: #1a202b;
+    --line: #2b3342;
+    --text: #e3e8f2;
+    --muted: #8e99ad;
+    --sky: #bbd1ff;
+    --accent: #8fb4ff;
+    --good: #6fd39a;
+    --bad: #ff8a7a;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  html, body { background: var(--ground); color: var(--text); }
+  body { font-family: var(--body); font-size: 15px; line-height: 1.5; padding-inline: 16px; padding-block: 20px 40px; }
+  .wrap { max-width: 1280px; margin: 0 auto; display: grid; gap: 16px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; }
+  h1 { font-size: 22px; margin: 0; text-wrap: balance; letter-spacing: 0.01em; }
+  h1 span { color: var(--muted); font-weight: 400; }
+  .score { font-family: var(--mono); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .score b { color: var(--text); font-weight: 600; }
+
+  .stage { position: relative; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--sky); aspect-ratio: 3840 / 2004; max-width: 100%; touch-action: none; cursor: grab; }
+  .stage:active { cursor: grabbing; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .tag { position: absolute; left: 12px; top: 12px; font-family: var(--mono); font-size: 13px; padding: 4px 10px; border-radius: 4px; background: rgba(17, 21, 29, 0.78); color: var(--text); }
+  .tag.busy { color: var(--muted); }
+  .crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); pointer-events: none; opacity: 0.6; }
+  .crosshair::before, .crosshair::after { content: ""; position: absolute; background: #3b3b3b; }
+  .crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+  .crosshair::after { top: 8px; left: 0; height: 2px; width: 18px; }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  button { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 8px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button.primary { background: var(--accent); color: #0d1320; border-color: var(--accent); font-weight: 700; }
+  button.guess { min-width: 96px; font-family: var(--mono); font-weight: 600; }
+  .verdict { font-family: var(--mono); font-size: 14px; }
+  .verdict.good { color: var(--good); }
+  .verdict.bad { color: var(--bad); }
+  .hint { color: var(--muted); font-size: 13px; }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 760px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+  section, details { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; }
+  h2, summary { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 10px; font-weight: 700; }
+  summary { cursor: pointer; margin: 0; }
+  details[open] summary { margin-bottom: 12px; }
+
+  table { border-collapse: collapse; font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 4px 12px 4px 0; text-align: left; }
+  th { color: var(--muted); font-weight: 400; }
+  .matrix td { text-align: right; min-width: 64px; }
+  .history { max-height: 220px; overflow: auto; margin-top: 12px; }
+  .history table { width: 100%; }
+  .history tr { cursor: pointer; }
+  .history tr:hover td { color: var(--accent); }
+  .ok { color: var(--good); }
+  .no { color: var(--bad); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 16px; }
+  label { display: grid; gap: 3px; font-size: 13px; color: var(--muted); }
+  input, textarea { font-family: var(--mono); font-size: 13px; color: var(--text); background: var(--ground); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 260px; resize: vertical; }
+  .settings { display: grid; gap: 12px; }
+  .err { color: var(--bad); font-family: var(--mono); font-size: 13px; }
+  code { font-family: var(--mono); font-size: 13px; }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Cloud Noise Blind Test <span>3D simplex vs calibrated 4D</span></h1>
+    <div class="score" id="score"></div>
+  </header>
+
+  <div class="stage" id="stage">
+    <canvas id="view"></canvas>
+    <div class="crosshair"></div>
+    <div class="tag" id="tag" hidden></div>
+  </div>
+
+  <div class="bar">
+    <button class="primary" id="next">Generate screenshot</button>
+    <button class="guess" id="guess3" disabled>3D</button>
+    <button class="guess" id="guess4" disabled>4D</button>
+    <span class="verdict" id="verdict"></span>
+    <button id="other" hidden>Show the other noise</button>
+  </div>
+  <div class="hint">Each screenshot uses a random seed and randomly picks one noise. Drag the picture to look around.</div>
+
+  <div class="cols">
+    <section>
+      <h2>Your guesses</h2>
+      <table class="matrix">
+        <tr><th></th><th>said 3D</th><th>said 4D</th></tr>
+        <tr><th>was 3D</th><td id="m33">0</td><td id="m34">0</td></tr>
+        <tr><th>was 4D</th><td id="m43">0</td><td id="m44">0</td></tr>
+      </table>
+      <div class="history"><table id="history"></table></div>
+      <div class="bar" style="margin-top: 10px"><button id="reset">Reset score</button></div>
+    </section>
+
+    <details id="settingsBox">
+      <summary>Settings</summary>
+      <div class="settings">
+        <div class="grid">
+          <label>Camera below cloud bottom (blocks)<input id="dist" type="number" step="50" value="2000"></label>
+          <label>Field of view (vertical, °)<input id="fov" type="number" step="1" value="70"></label>
+          <label>Softness<input id="softness" type="number" step="0.01" value="0.1"></label>
+        </div>
+        <label>Cloud type (<code>types/default.json</code>)<textarea id="type" spellcheck="false"></textarea></label>
+        <div class="bar"><button id="apply">Apply and redraw</button><span class="err" id="err"></span></div>
+        <div class="hint">Field 512 × 32 × 512 voxels of 8 blocks, centred on the camera. Same generate and mesh rules as the mod: opaque above the cutoff, translucent shell over the softness, translucent voxels drawn as full cubes, height ramp 0.88 to 1.</div>
+      </div>
+    </details>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const DEFAULT_TYPE = {
+  cutoff: 0.0,
+  edgeFade: 0.0,
+  noiseLayers: [
+    { scaleX: 50.0, scaleY: 100.0, scaleZ: 50.0, multiplier: 1.0, offset: -0.5 },
+    { scaleX: 10.0, scaleY: 10.0, scaleZ: 10.0, multiplier: 0.5, offset: 0.0 }
+  ]
+};
+const SIZE_X = 512, SIZE_Z = 512, LAYERS = 32, VOXEL_SIZE = 8;
+const SKY = [187 / 255, 209 / 255, 255 / 255];
+
+// ---------- shaders ----------
+
+const VS = `#version 300 es
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// 3D noise: main's noise.glsl. 4D noise: this branch's noise.glsl (simplex4D + calibrated snoise wrapper).
+const NOISE = `
+vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+float mod289(float x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec4 permute(vec4 x) { return mod289(((x * 34.0) + 10.0) * x); }
+float permute(float x) { return mod289(((x * 34.0) + 10.0) * x); }
+vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
+float taylorInvSqrt(float r) { return 1.79284291400159 - 0.85373472095314 * r; }
+
+float snoise3(vec3 v) {
+    const vec2 C = vec2(1.0 / 6.0, 1.0 / 3.0);
+    const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+    vec3 i = floor(v + dot(v, C.yyy));
+    vec3 x0 = v - i + dot(i, C.xxx);
+    vec3 g = step(x0.yzx, x0.xyz);
+    vec3 l = 1.0 - g;
+    vec3 i1 = min(g.xyz, l.zxy);
+    vec3 i2 = max(g.xyz, l.zxy);
+    vec3 x1 = x0 - i1 + C.xxx;
+    vec3 x2 = x0 - i2 + C.yyy;
+    vec3 x3 = x0 - D.yyy;
+    i = mod289(i);
+    vec4 p = permute(permute(permute(
+                     i.z + vec4(0.0, i1.z, i2.z, 1.0))
+                   + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+                   + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+    float n_ = 0.142857142857;
+    vec3 ns = n_ * D.wyz - D.xzx;
+    vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+    vec4 x_ = floor(j * ns.z);
+    vec4 y_ = floor(j - 7.0 * x_);
+    vec4 x = x_ * ns.x + ns.yyyy;
+    vec4 y = y_ * ns.x + ns.yyyy;
+    vec4 h = 1.0 - abs(x) - abs(y);
+    vec4 b0 = vec4(x.xy, y.xy);
+    vec4 b1 = vec4(x.zw, y.zw);
+    vec4 s0 = floor(b0) * 2.0 + 1.0;
+    vec4 s1 = floor(b1) * 2.0 + 1.0;
+    vec4 sh = -step(h, vec4(0.0));
+    vec4 a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+    vec4 a1 = b1.xzyw + s1.xzyw * sh.zzww;
+    vec3 p0 = vec3(a0.xy, h.x);
+    vec3 p1 = vec3(a0.zw, h.y);
+    vec3 p2 = vec3(a1.xy, h.z);
+    vec3 p3 = vec3(a1.zw, h.w);
+    vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+    p0 *= norm.x;
+    p1 *= norm.y;
+    p2 *= norm.z;
+    p3 *= norm.w;
+    vec4 m = max(0.5 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+    m = m * m;
+    return 105.0 * dot(m * m, vec4(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+}
+
+vec4 grad4(float j, vec4 ip) {
+    const vec4 ones = vec4(1.0, 1.0, 1.0, -1.0);
+    vec4 p, s;
+    p.xyz = floor(fract(vec3(j) * ip.xyz) * 7.0) * ip.z - 1.0;
+    p.w = 1.5 - dot(abs(p.xyz), ones.xyz);
+    s = vec4(lessThan(p, vec4(0.0)));
+    p.xyz = p.xyz + (s.xyz * 2.0 - 1.0) * s.www;
+    return p;
+}
+
+#define F4 0.309016994374947451
+
+float simplex4D(vec4 v) {
+    const vec4 C = vec4(0.138196601125011, 0.276393202250021, 0.414589803375032, -0.447213595499958);
+    vec4 i = floor(v + dot(v, vec4(F4)));
+    vec4 x0 = v - i + dot(i, C.xxxx);
+    vec4 i0;
+    vec3 isX = step(x0.yzw, x0.xxx);
+    vec3 isYZ = step(x0.zww, x0.yyz);
+    i0.x = isX.x + isX.y + isX.z;
+    i0.yzw = 1.0 - isX;
+    i0.y += isYZ.x + isYZ.y;
+    i0.zw += 1.0 - isYZ.xy;
+    i0.z += isYZ.z;
+    i0.w += 1.0 - isYZ.z;
+    vec4 i3 = clamp(i0, 0.0, 1.0);
+    vec4 i2 = clamp(i0 - 1.0, 0.0, 1.0);
+    vec4 i1 = clamp(i0 - 2.0, 0.0, 1.0);
+    vec4 x1 = x0 - i1 + C.xxxx;
+    vec4 x2 = x0 - i2 + C.yyyy;
+    vec4 x3 = x0 - i3 + C.zzzz;
+    vec4 x4 = x0 + C.wwww;
+    i = mod289(i);
+    float j0 = permute(permute(permute(permute(i.w) + i.z) + i.y) + i.x);
+    vec4 j1 = permute(permute(permute(permute(
+                  i.w + vec4(i1.w, i2.w, i3.w, 1.0))
+                + i.z + vec4(i1.z, i2.z, i3.z, 1.0))
+                + i.y + vec4(i1.y, i2.y, i3.y, 1.0))
+                + i.x + vec4(i1.x, i2.x, i3.x, 1.0));
+    vec4 ip = vec4(1.0 / 294.0, 1.0 / 49.0, 1.0 / 7.0, 0.0);
+    vec4 p0 = grad4(j0, ip);
+    vec4 p1 = grad4(j1.x, ip);
+    vec4 p2 = grad4(j1.y, ip);
+    vec4 p3 = grad4(j1.z, ip);
+    vec4 p4 = grad4(j1.w, ip);
+    vec4 norm = taylorInvSqrt(vec4(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3)));
+    p0 *= norm.x;
+    p1 *= norm.y;
+    p2 *= norm.z;
+    p3 *= norm.w;
+    p4 *= taylorInvSqrt(dot(p4, p4));
+    vec3 m0 = max(0.57 - vec3(dot(x0, x0), dot(x1, x1), dot(x2, x2)), 0.0);
+    vec2 m1 = max(0.57 - vec2(dot(x3, x3), dot(x4, x4)), 0.0);
+    m0 = m0 * m0;
+    m1 = m1 * m1;
+    return 60.1 * (dot(m0 * m0, vec3(dot(p0, x0), dot(p1, x1), dot(p2, x2)))
+                 + dot(m1 * m1, vec2(dot(p3, x3), dot(p4, x4))));
+}
+
+float snoise4(vec4 v) {
+    float n = simplex4D(vec4(v.xyz * 1.15, v.w));
+    return 1.8 * n / (1.0 + 0.8 * abs(n));
+}
+`;
+
+// generate.comp as a fragment shader: one draw per layer, one fragment per voxel of that layer.
+const GEN_FS = `#version 300 es
+precision highp float;
+precision highp int;
+${NOISE}
+uniform int uMode;       // 0 = 3D (main), 1 = 4D (this branch)
+uniform vec4 uSeed;      // random offset added to the noise position; w = 4D time
+uniform float uLayer;
+uniform float uSoftness;
+uniform float uCutoff;
+uniform float uEdgeFade;
+uniform int uNoiseLayers;
+uniform vec3 uLayerScale[8];
+uniform vec2 uLayerMulOffset[8];
+out vec4 outOpacity;
+
+float sampleNoise(vec3 p) {
+    if (uMode == 0) return snoise3(p + uSeed.xyz);
+    return snoise4(vec4(p + uSeed.xyz, uSeed.w));
+}
+
+void main() {
+    vec3 centre = vec3(-256.0 + gl_FragCoord.x, uLayer + 0.5, -256.0 + gl_FragCoord.y);
+    float noise = 0.0;
+    float peak = 0.0;
+    for (int i = 0; i < uNoiseLayers; i++) {
+        vec2 mulOffset = uLayerMulOffset[i];
+        noise += sampleNoise(centre / max(uLayerScale[i], vec3(1e-3))) * mulOffset.x + mulOffset.y;
+        peak += 0.97 * abs(mulOffset.x) + mulOffset.y;
+    }
+    int layers = ${LAYERS};
+    int layer = int(uLayer);
+    int edgeLayer = min(layer, layers - 1 - layer);
+    float threshold = uCutoff;
+    if (uEdgeFade >= 1.0) {
+        if (edgeLayer == 0) {
+            outOpacity = vec4(0.0);
+            return;
+        }
+        float fadeLayers = min(uEdgeFade, ceil(float(layers) * 0.5));
+        float fade = clamp(float(edgeLayer) / max(fadeLayers - 1.0, 1.0), 0.0, 1.0);
+        threshold = mix(max(peak, uCutoff), uCutoff, fade);
+    }
+    float opacity = 0.0;
+    if (noise > threshold) {
+        opacity = 1.0;
+    } else if (noise > threshold - uSoftness) {
+        opacity = (noise - (threshold - uSoftness)) / uSoftness;
+    }
+    outOpacity = vec4(opacity);
+}`;
+
+// Voxel ray march matching the mesh: a translucent voxel shows its entry face once (full cube, back faces culled),
+// an opaque voxel ends the ray. Light is the mesh.fsh height ramp at the hit point.
+const VIEW_FS = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler3D;
+uniform sampler3D uVoxels; // (x, z, y)
+uniform vec3 uOrigin;      // camera in voxel units, field coordinates (x, y, z)
+uniform vec3 uFwd;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform float uTanHalf;
+uniform vec2 uRes;
+uniform vec3 uSky;
+out vec4 outColor;
+
+const ivec3 DIMS = ivec3(${SIZE_X}, ${LAYERS}, ${SIZE_Z});
+const float OPAQUE = 254.5 / 255.0;
+
+void main() {
+    vec2 ndc = gl_FragCoord.xy / uRes * 2.0 - 1.0;
+    vec3 d = normalize(uFwd + ndc.x * uTanHalf * (uRes.x / uRes.y) * uRight + ndc.y * uTanHalf * uUp);
+    d = mix(vec3(1e-6), d, greaterThan(abs(d), vec3(1e-6)));
+    vec3 inv = 1.0 / d;
+    vec3 o = uOrigin;
+    vec3 t0 = -o * inv;
+    vec3 t1 = (vec3(DIMS) - o) * inv;
+    vec3 tmin = min(t0, t1);
+    vec3 tmax = max(t0, t1);
+    float tn = max(max(tmin.x, tmin.y), max(tmin.z, 0.0));
+    float tf = min(min(tmax.x, tmax.y), tmax.z);
+    vec3 colour = vec3(0.0);
+    float transmit = 1.0;
+    if (tn < tf) {
+        ivec3 v = clamp(ivec3(floor(o + d * (tn + 1e-4))), ivec3(0), DIMS - 1);
+        ivec3 stepDir = ivec3(sign(d));
+        vec3 delta = abs(inv);
+        vec3 next = (vec3(v) + max(vec3(stepDir), 0.0) - o) * inv;
+        float t = tn;
+        for (int i = 0; i < 2400; i++) {
+            float a = texelFetch(uVoxels, ivec3(v.x, v.z, v.y), 0).r;
+            if (a > 0.0) {
+                float height = (o.y + d.y * t) / float(DIMS.y);
+                float light = mix(0.88, 1.0, smoothstep(0.0, 1.0, height));
+                if (a > OPAQUE) {
+                    colour += transmit * vec3(light);
+                    transmit = 0.0;
+                    break;
+                }
+                colour += transmit * a * vec3(light);
+                transmit *= 1.0 - a;
+            }
+            if (next.x < next.y && next.x < next.z) {
+                v.x += stepDir.x;
+                t = next.x;
+                next.x += delta.x;
+            } else if (next.y < next.z) {
+                v.y += stepDir.y;
+                t = next.y;
+                next.y += delta.y;
+            } else {
+                v.z += stepDir.z;
+                t = next.z;
+                next.z += delta.z;
+            }
+            if (any(lessThan(v, ivec3(0))) || any(greaterThanEqual(v, DIMS))) break;
+        }
+    }
+    outColor = vec4(colour + transmit * uSky, 1.0);
+}`;
+
+// ---------- GL setup ----------
+
+const canvas = document.getElementById("view");
+const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+const tag = document.getElementById("tag");
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const name = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, "");
+    u[name] = gl.getUniformLocation(p, name);
+  }
+  return { p, u };
+}
+
+let genProg, viewProg, voxels, fbo, vao;
+try {
+  if (!gl) throw new Error("WebGL2 is not available in this browser.");
+  genProg = program(GEN_FS);
+  viewProg = program(VIEW_FS);
+  vao = gl.createVertexArray();
+  voxels = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_3D, voxels);
+  gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R8, SIZE_X, SIZE_Z, LAYERS);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  fbo = gl.createFramebuffer();
+} catch (e) {
+  showTag(String(e.message || e));
+  throw e;
+}
+
+// ---------- state ----------
+
+let cloudType = structuredClone(DEFAULT_TYPE);
+let softness = 0.1;
+let distBelow = 2000;
+let fovDeg = 70;
+let yaw = 0;
+let pitch = 89.9;
+
+let current = null;   // { seed, truth, guess, shownMode }
+let stats = loadStats();
+
+function loadStats() {
+  try {
+    const s = JSON.parse(localStorage.getItem("noise-blind-test") || "null");
+    if (s && Array.isArray(s.history)) return s;
+  } catch (e) { /* storage unavailable */ }
+  return { history: [] };
+}
+function saveStats() {
+  try { localStorage.setItem("noise-blind-test", JSON.stringify(stats)); } catch (e) { /* storage unavailable */ }
+}
+
+function seedOffsets(seed) {
+  // mulberry32: four offsets in 0..289 (the noise period), w is the 4D time axis.
+  let a = seed >>> 0;
+  const rnd = () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return [rnd() * 289, rnd() * 289, rnd() * 289, rnd() * 289];
+}
+
+// ---------- rendering ----------
+
+function generate(seed, mode) {
+  const { p, u } = genProg;
+  gl.useProgram(p);
+  gl.bindVertexArray(vao);
+  gl.uniform1i(u.uMode, mode);
+  gl.uniform4fv(u.uSeed, seedOffsets(seed));
+  gl.uniform1f(u.uSoftness, softness);
+  gl.uniform1f(u.uCutoff, cloudType.cutoff);
+  gl.uniform1f(u.uEdgeFade, cloudType.edgeFade);
+  const layers = cloudType.noiseLayers;
+  const scales = new Float32Array(24);
+  const mulOffsets = new Float32Array(16);
+  layers.forEach((l, i) => {
+    scales.set([l.scaleX, l.scaleY, l.scaleZ], i * 3);
+    mulOffsets.set([l.multiplier, l.offset], i * 2);
+  });
+  gl.uniform1i(u.uNoiseLayers, layers.length);
+  gl.uniform3fv(u.uLayerScale, scales);
+  gl.uniform2fv(u.uLayerMulOffset, mulOffsets);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.viewport(0, 0, SIZE_X, SIZE_Z);
+  for (let y = 0; y < LAYERS; y++) {
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, voxels, 0, y);
+    gl.uniform1f(u.uLayer, y);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+function draw() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.min(Math.round(canvas.clientWidth * dpr), 2560);
+  const h = Math.round(w * 2004 / 3840);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const { p, u } = viewProg;
+  gl.useProgram(p);
+  gl.bindVertexArray(vao);
+  gl.viewport(0, 0, w, h);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_3D, voxels);
+  gl.uniform1i(u.uVoxels, 0);
+  // Camera above the field centre, distBelow blocks under the field bottom.
+  gl.uniform3f(u.uOrigin, SIZE_X / 2, -distBelow / VOXEL_SIZE, SIZE_Z / 2);
+  const cp = Math.cos(pitch * Math.PI / 180), sp = Math.sin(pitch * Math.PI / 180);
+  const fwd = [cp * Math.sin(yaw), sp, -cp * Math.cos(yaw)];
+  const right = norm(cross(fwd, [0, 1, 0]));
+  const up = cross(right, fwd);
+  gl.uniform3fv(u.uFwd, fwd);
+  gl.uniform3fv(u.uRight, right);
+  gl.uniform3fv(u.uUp, up);
+  gl.uniform1f(u.uTanHalf, Math.tan(fovDeg * Math.PI / 360));
+  gl.uniform2f(u.uRes, w, h);
+  gl.uniform3fv(u.uSky, SKY);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function norm(a) { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; }
+
+function render(seed, mode) {
+  generate(seed, mode);
+  draw();
+}
+
+// ---------- game ----------
+
+const $ = (id) => document.getElementById(id);
+const modeName = (m) => (m === 0 ? "3D" : "4D");
+
+function showTag(text, busy) {
+  tag.textContent = text;
+  tag.classList.toggle("busy", !!busy);
+  tag.hidden = !text;
+}
+
+function newRound() {
+  const seed = Math.floor(Math.random() * 1e9);
+  const truth = Math.random() < 0.5 ? 0 : 1;
+  current = { seed, truth, guess: null, shownMode: truth };
+  yaw = 0;
+  pitch = 89.9;
+  render(seed, truth);
+  showTag("");
+  $("guess3").disabled = false;
+  $("guess4").disabled = false;
+  $("verdict").textContent = "Which noise is this?";
+  $("verdict").className = "verdict";
+  $("other").hidden = true;
+  $("next").textContent = "Skip, new screenshot";
+}
+
+function guess(mode) {
+  if (!current || current.guess !== null) return;
+  current.guess = mode;
+  stats.history.unshift({ seed: current.seed, truth: current.truth, guess: mode });
+  saveStats();
+  reveal();
+  updateScore();
+}
+
+function reveal() {
+  const right = current.guess === current.truth;
+  $("verdict").textContent = (right ? "Correct, " : "Wrong, ") + "it was " + modeName(current.truth) + " · seed " + current.seed;
+  $("verdict").className = "verdict " + (right ? "good" : "bad");
+  $("guess3").disabled = true;
+  $("guess4").disabled = true;
+  $("other").hidden = false;
+  $("other").textContent = "Show " + modeName(1 - current.shownMode) + " with this seed";
+  showTag(modeName(current.shownMode) + " · seed " + current.seed);
+  $("next").textContent = "Next screenshot";
+}
+
+function toggleOther() {
+  current.shownMode = 1 - current.shownMode;
+  render(current.seed, current.shownMode);
+  $("other").textContent = "Show " + modeName(1 - current.shownMode) + " with this seed";
+  showTag(modeName(current.shownMode) + " · seed " + current.seed);
+}
+
+function updateScore() {
+  const h = stats.history;
+  const m = { "00": 0, "01": 0, "10": 0, "11": 0 };
+  for (const r of h) m["" + r.truth + r.guess]++;
+  $("m33").textContent = m["00"];
+  $("m34").textContent = m["01"];
+  $("m43").textContent = m["10"];
+  $("m44").textContent = m["11"];
+  const right = m["00"] + m["11"];
+  $("score").innerHTML = h.length
+    ? `<b>${right}</b> / ${h.length} right · ${Math.round(100 * right / h.length)}% (50% = guessing)`
+    : "No guesses yet";
+  const rows = h.slice(0, 200).map((r, i) =>
+    `<tr data-i="${i}"><td>seed ${r.seed}</td><td>was ${modeName(r.truth)}</td><td>said ${modeName(r.guess)}</td>` +
+    `<td class="${r.truth === r.guess ? "ok" : "no"}">${r.truth === r.guess ? "right" : "wrong"}</td></tr>`);
+  $("history").innerHTML = rows.join("");
+}
+
+$("history").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr");
+  if (!tr) return;
+  const r = stats.history[+tr.dataset.i];
+  current = { seed: r.seed, truth: r.truth, guess: r.guess, shownMode: r.truth };
+  render(r.seed, r.truth);
+  reveal();
+});
+
+$("next").addEventListener("click", newRound);
+$("guess3").addEventListener("click", () => guess(0));
+$("guess4").addEventListener("click", () => guess(1));
+$("other").addEventListener("click", toggleOther);
+$("reset").addEventListener("click", () => {
+  stats = { history: [] };
+  saveStats();
+  updateScore();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, textarea")) return;
+  if (e.key === "3") guess(0);
+  else if (e.key === "4") guess(1);
+  else if (e.key === " " || e.key === "n") { e.preventDefault(); newRound(); }
+});
+
+// Settings
+$("type").value = JSON.stringify(DEFAULT_TYPE, null, 2);
+$("apply").addEventListener("click", () => {
+  try {
+    const t = JSON.parse($("type").value);
+    if (!Array.isArray(t.noiseLayers) || t.noiseLayers.length < 1 || t.noiseLayers.length > 8) {
+      throw new Error("noiseLayers needs 1 to 8 layers");
+    }
+    for (const l of t.noiseLayers) {
+      if (!(l.scaleX > 0 && l.scaleY > 0 && l.scaleZ > 0)) throw new Error("noise layer scales must be > 0");
+      l.multiplier = l.multiplier ?? 1;
+      l.offset = l.offset ?? 0;
+    }
+    t.cutoff = t.cutoff ?? 0.3;
+    t.edgeFade = t.edgeFade ?? 0;
+    cloudType = t;
+    softness = +$("softness").value || 0;
+    distBelow = +$("dist").value || 0;
+    fovDeg = Math.min(Math.max(+$("fov").value || 70, 10), 150);
+    $("err").textContent = "";
+    if (current) render(current.seed, current.shownMode);
+  } catch (e) {
+    $("err").textContent = "Cannot use this cloud type: " + e.message;
+  }
+});
+
+// Drag to look around
+let dragging = null;
+const stage = $("stage");
+stage.addEventListener("pointerdown", (e) => {
+  dragging = { x: e.clientX, y: e.clientY, yaw, pitch };
+  stage.setPointerCapture(e.pointerId);
+});
+stage.addEventListener("pointermove", (e) => {
+  if (!dragging) return;
+  const k = fovDeg / stage.clientHeight;
+  yaw = dragging.yaw - (e.clientX - dragging.x) * k * Math.PI / 180;
+  pitch = Math.min(89.9, Math.max(-10, dragging.pitch + (e.clientY - dragging.y) * k));
+  draw();
+});
+stage.addEventListener("pointerup", () => { dragging = null; });
+stage.addEventListener("pointercancel", () => { dragging = null; });
+window.addEventListener("resize", () => { if (current) draw(); });
+
+updateScore();
+newRound();
+</script>
