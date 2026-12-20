@@ -47,10 +47,11 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    /** Softness, height, cutoff, the layer bar, the selected layer's seven rows and the status row. */
-    private static final int ROWS = 12;
+    /** Softness, height, noise, cutoff, the layer bar, the selected layer's seven rows and the status row. */
+    private static final int ROWS = 13;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
+    private static final int NOISE_BUTTON_WIDTH = 161;
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
@@ -95,6 +96,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 "Height",
                 doubleField(() -> Config.cloudHeight, this::setHeight, MIN_HEIGHT, MAX_HEIGHT),
                 slider(SLIDER_MIN_HEIGHT, SLIDER_MAX_HEIGHT, () -> Config.cloudHeight, v -> setHeight(Math.round(v))));
+        addNoiseRow(panel);
         addRow(
                 panel,
                 "Cutoff",
@@ -147,6 +149,18 @@ public final class CloudConfigScreen extends CustomModularScreen {
             panel.child(IKey.str(status).asWidget().top(FIRST_ROW + rows * ROW_HEIGHT + 4).left(7));
         }
         return panel;
+    }
+
+    /** Global noise switch: one button that toggles between psrdnoise and 4D simplex noise for all layers. */
+    private void addNoiseRow(ModularPanel panel) {
+        int top = FIRST_ROW + rows++ * ROW_HEIGHT;
+        panel.child(IKey.str("Noise").asWidget().top(top + 4).left(7));
+        String label = Config.psrdNoise ? "psrdnoise" : "4D simplex";
+        panel.child(button(label, NOISE_BUTTON_WIDTH, () -> {
+            Config.psrdNoise = !Config.psrdNoise;
+            CloudRenderer.fieldChanged();
+            dirty = true;
+        }).top(top).left(52));
     }
 
     /**

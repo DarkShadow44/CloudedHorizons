@@ -20,6 +20,11 @@ public final class Config {
     public static double softness = 0.1D;
     /** How fast the clouds morph; 1 = 0.005 noise time units per second of game time, 0 = still. */
     public static double morphSpeed = 1.0D;
+    /**
+     * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
+     * of 4D simplex noise (morphs along its fourth axis).
+     */
+    public static boolean psrdNoise = true;
     /** The one cloud type there is for now, stored in {@link #cloudTypeFile}. */
     public static CloudType cloudType = new CloudType();
 
@@ -42,6 +47,7 @@ public final class Config {
             cloudHeight = cloudHeightProperty().getDouble();
             softness = softnessProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
+            psrdNoise = psrdNoiseProperty().getBoolean();
             // The game directory is the config directory's parent.
             File typesDir = new File(configFile.getParentFile().getParentFile(), "cloudtypes");
             cloudTypeFile = new File(typesDir, "default.json");
@@ -87,6 +93,7 @@ public final class Config {
         cloudHeightProperty().set(cloudHeight);
         softnessProperty().set(softness);
         morphSpeedProperty().set(morphSpeed);
+        psrdNoiseProperty().set(psrdNoise);
         configuration.save();
         saveCloudType();
     }
@@ -110,5 +117,14 @@ public final class Config {
                 "morphSpeed",
                 1.0D,
                 "How fast the clouds morph: 1 reshapes them in about 200 seconds, 0 keeps them still.");
+    }
+
+    private static Property psrdNoiseProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "psrdNoise",
+                true,
+                "Noise of all layers: true for psrdnoise (3D, rotating gradients; the clouds repeat every 21 minutes "
+                        + "at morph speed 1), false for 4D simplex noise.");
     }
 }

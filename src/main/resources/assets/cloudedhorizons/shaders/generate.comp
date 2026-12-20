@@ -8,10 +8,12 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
 layout(binding = 0, r8) uniform writeonly image3D uVoxels; // layout (x, z, y)
 
-float snoise(vec4 v); // noise.glsl
+float snoise4(vec4 v);              // noise.glsl
+float snoise3(vec3 v, float alpha); // noise.glsl
 
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
-uniform float uTime;     // the noise's fourth axis, advanced to morph the clouds
+uniform float uTime;     // advanced to morph the clouds: the 4D noise's fourth axis, or psrdnoise's rotation in radians
+uniform bool uPsrdNoise; // psrdnoise instead of 4D simplex noise, for all layers
 uniform float uCutoff;   // voxel is opaque where the summed noise is above this
 uniform float uFieldHeight; // field height in units
 
@@ -30,7 +32,14 @@ void main() {
     float noise = 0.0;
     for (int i = 0; i < uNoiseLayers; i++) {
         vec2 mulOffset = uLayerMulOffset[i];
-        float value = snoise(vec4(centre / uLayerScale[i], uTime)) * mulOffset.x + mulOffset.y;
+        vec3 p = centre / uLayerScale[i];
+        float n;
+        if (uPsrdNoise) {
+            n = snoise3(p, uTime);
+        } else {
+            n = snoise4(vec4(p, uTime));
+        }
+        float value = n * mulOffset.x + mulOffset.y;
         // Linear fall-off to the layer's minimum at the field's bottom and top; a fade of 0 divides by the tiny
         // epsilon instead, which gives 1 (no fall-off) everywhere inside the field.
         vec2 edge = vec2(centre.y, uFieldHeight - centre.y) / max(uLayerFade[i], vec2(1e-6));

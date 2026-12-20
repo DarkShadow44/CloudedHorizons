@@ -328,6 +328,7 @@ public final class CloudRenderer {
         GL20.glUseProgram(generateProgram);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime());
+        GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uPsrdNoise"), Config.psrdNoise ? 1 : 0);
         CloudType cloudType = Config.cloudType;
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) cloudType.cutoff);
         // A voxel is one unit, so the field's height in units is its layer count.
