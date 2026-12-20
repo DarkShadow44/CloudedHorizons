@@ -326,6 +326,7 @@ public final class CloudRenderer {
         GL20.glUseProgram(generateProgram);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime());
+        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) Config.cloudType.cutoff);
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);

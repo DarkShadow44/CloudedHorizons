@@ -13,6 +13,7 @@ import com.cleanroommc.modularui.value.DoubleValue;
 import com.cleanroommc.modularui.widgets.SliderWidget;
 import com.cleanroommc.modularui.widgets.textfield.TextFieldWidget;
 
+import com.cloudedhorizons.CloudType;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
 
@@ -34,7 +35,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    private static final int ROWS = 2;
+    private static final int ROWS = 3;
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
@@ -66,7 +67,29 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 "Height",
                 doubleField(() -> Config.cloudHeight, this::setHeight, MIN_HEIGHT, MAX_HEIGHT),
                 slider(SLIDER_MIN_HEIGHT, SLIDER_MAX_HEIGHT, () -> Config.cloudHeight, v -> setHeight(Math.round(v))));
+        addRow(
+                panel,
+                "Cutoff",
+                doubleField(
+                        () -> Config.cloudType.cutoff,
+                        typeChanged(v -> Config.cloudType.cutoff = v),
+                        CloudType.MIN_CUTOFF,
+                        CloudType.MAX_CUTOFF),
+                slider(
+                        CloudType.MIN_CUTOFF,
+                        CloudType.MAX_CUTOFF,
+                        () -> Config.cloudType.cutoff,
+                        typeChanged(v -> Config.cloudType.cutoff = round2(v))));
         return panel;
+    }
+
+    /** Wraps a cloud type setter so the field is regenerated and the config saved after the change. */
+    private DoubleConsumer typeChanged(DoubleConsumer setter) {
+        return v -> {
+            setter.accept(v);
+            CloudRenderer.fieldChanged();
+            dirty = true;
+        };
     }
 
     private void setSoftness(double softness) {

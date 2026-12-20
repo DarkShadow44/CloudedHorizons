@@ -45,11 +45,17 @@ same change. Details that only matter inside one file belong in that file's comm
 - `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the
   cloud field's bottom), `clouds.softness` (width of the translucent shell) and `clouds.morphSpeed` (1 = 0.005
   noise time units per second of game time, default 1, 0 = still; set with `/clouds morph`). `Config.save()`
-  writes them back.
+  writes them back, together with the cloud type.
+- `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type
+  for now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the
+  defaults if missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for
+  the noise, -1 to 1, default 0). Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid
+  types as a whole.
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
-  Changes apply right away (softness regenerates the field through `CloudRenderer.fieldChanged()`, height only moves
-  it) and are saved at most once per second and when the screen closes.
-- The noise scale and cutoff are still constants in `generate.comp`.
+  Changes apply right away (softness and the cloud type's settings regenerate the field through
+  `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
+  closes. Rows: softness and height (global), cutoff (cloud type).
+- The noise scale is still a constant in `generate.comp`.
 
 ## Rendering
 

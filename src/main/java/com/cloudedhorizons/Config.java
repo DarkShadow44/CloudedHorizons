@@ -1,6 +1,9 @@
 package com.cloudedhorizons;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 import net.minecraftforge.common.config.Configuration;
 import net.minecraftforge.common.config.Property;
@@ -17,8 +20,12 @@ public final class Config {
     public static double softness = 0.1D;
     /** How fast the clouds morph; 1 = 0.005 noise time units per second of game time, 0 = still. */
     public static double morphSpeed = 1.0D;
+    /** The one cloud type there is for now, stored in {@link #cloudTypeFile}. */
+    public static CloudType cloudType = new CloudType();
 
     private static Configuration configuration;
+    /** JSON file of {@link #cloudType}: {@code cloudtypes/default.json} in the game directory. */
+    private static File cloudTypeFile;
 
     private Config() {}
 
@@ -35,6 +42,10 @@ public final class Config {
             cloudHeight = cloudHeightProperty().getDouble();
             softness = softnessProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
+            // The game directory is the config directory's parent.
+            File typesDir = new File(configFile.getParentFile().getParentFile(), "cloudtypes");
+            cloudTypeFile = new File(typesDir, "default.json");
+            loadCloudType();
         } finally {
             if (configuration.hasChanged()) {
                 configuration.save();
@@ -42,7 +53,33 @@ public final class Config {
         }
     }
 
-    /** Writes the settings that can be changed in game back to the config file. */
+    /**
+     * Reads {@link #cloudType} from its file, or writes the defaults if there is none. A file that cannot be read is
+     * left alone and the defaults are used.
+     */
+    private static void loadCloudType() {
+        if (!cloudTypeFile.exists()) {
+            saveCloudType();
+            return;
+        }
+        try {
+            String json = new String(Files.readAllBytes(cloudTypeFile.toPath()), StandardCharsets.UTF_8);
+            cloudType = CloudType.fromJson(json);
+        } catch (IOException | IllegalArgumentException e) {
+            CloudedHorizons.LOG.error("Could not read " + cloudTypeFile + ", using the default cloud type", e);
+        }
+    }
+
+    private static void saveCloudType() {
+        try {
+            cloudTypeFile.getParentFile().mkdirs();
+            Files.write(cloudTypeFile.toPath(), cloudType.toJson().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            CloudedHorizons.LOG.error("Could not write " + cloudTypeFile, e);
+        }
+    }
+
+    /** Writes the settings that can be changed in game back to the config file and the cloud type's file. */
     public static void save() {
         if (configuration == null) {
             return;
@@ -51,6 +88,7 @@ public final class Config {
         softnessProperty().set(softness);
         morphSpeedProperty().set(morphSpeed);
         configuration.save();
+        saveCloudType();
     }
 
     private static Property cloudHeightProperty() {
