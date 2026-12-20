@@ -57,7 +57,9 @@ same change. Details that only matter inside one file belong in that file's comm
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
   closes. Rows: softness and height (global), cutoff (cloud type). Below them, a layer bar (a button per layer
   selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-" removes the selected
-  one; the screen is reopened after each) and the selected layer's rows.
+  one; the screen is reopened after each) and the selected layer's rows. "Import" and "Export" in the title row
+  (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs
+  starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom row.
 
 ## Rendering
 

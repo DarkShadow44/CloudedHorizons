@@ -45,15 +45,18 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    /** Softness, height, cutoff, the layer bar and the selected layer's five rows. */
-    private static final int ROWS = 9;
+    /** Softness, height, cutoff, the layer bar, the selected layer's five rows and the status row. */
+    private static final int ROWS = 10;
     private static final int LAYER_BUTTON_SIZE = 16;
+    private static final int FILE_BUTTON_WIDTH = 40;
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
 
     /** Selected noise layer; kept when the screen is reopened. */
     private static int selectedLayer;
+    /** Result of the last import or export, shown in the bottom row; cleared by the next button press. */
+    private static String status;
 
     private boolean dirty;
     private long lastSaveMs;
@@ -74,6 +77,12 @@ public final class CloudConfigScreen extends CustomModularScreen {
         selectedLayer = Math.max(0, Math.min(selectedLayer, layers.size() - 1));
         ModularPanel panel = ModularPanel.defaultPanel("cloud_config", 220, FIRST_ROW + ROWS * ROW_HEIGHT + 6);
         panel.child(IKey.str(CloudedHorizons.MOD_NAME).asWidget().top(7).left(7));
+        panel.child(
+                button("Export", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.exportToFile()).top(4).right(7));
+        panel.child(
+                button("Import", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.importFromFile())
+                        .top(4)
+                        .right(7 + FILE_BUTTON_WIDTH + 2));
         addRow(
                 panel,
                 "Softness",
@@ -129,6 +138,10 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         SLIDER_MAX_OFFSET,
                         () -> layer.offset,
                         typeChanged(v -> layer.offset = round2(v))));
+
+        if (status != null) {
+            panel.child(IKey.str(status).asWidget().top(FIRST_ROW + rows * ROW_HEIGHT + 4).left(7));
+        }
         return panel;
     }
 
@@ -177,7 +190,12 @@ public final class CloudConfigScreen extends CustomModularScreen {
     }
 
     private ButtonWidget<?> button(String label, Runnable action) {
-        return new ButtonWidget<>().size(LAYER_BUTTON_SIZE, 14).overlay(IKey.str(label)).onMousePressed(mouseButton -> {
+        return button(label, LAYER_BUTTON_SIZE, action);
+    }
+
+    private ButtonWidget<?> button(String label, int width, Runnable action) {
+        return new ButtonWidget<>().size(width, 14).overlay(IKey.str(label)).onMousePressed(mouseButton -> {
+            status = null;
             action.run();
             if (dirty) {
                 save();
