@@ -15,7 +15,7 @@
 
 layout(local_size_x = 64) in;
 
-const ivec3 DIMS = ivec3(256, 16, 256); // voxel counts (x, y, z); must match CloudRenderer
+const ivec3 DIMS = ivec3(512, 32, 512); // voxel counts (x, y, z); must match CloudRenderer
 const int CHUNKS = (DIMS.x / 32) * (DIMS.z / 32); // must match mesh.comp
 const int ROWS = DIMS.y * DIMS.z;
 

@@ -61,7 +61,7 @@ it is dirty, and draws it with the camera position (interpolated from `mc.render
 colour. Afterwards it restores the state (program and vertex array by hand, they are not in the attribute stack) and
 leaves the current colour white like vanilla.
 
-The field is 256 x 16 x 256 voxels of 8 blocks, centred on the world origin, its bottom at `Config.cloudHeight`. The
+The field is 512 x 32 x 512 voxels of 8 blocks, centred on the world origin, its bottom at `Config.cloudHeight`. The
 sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must match").
 
 1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
@@ -74,18 +74,18 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
    inside the chunk, direction and the opacity byte. Faces are stored, not rebuilt per frame: drawing then costs per
    visible face instead of per voxel, and meshing only runs when the field changes.
    - The field is split into chunks of 32 x 32 voxel columns (`CHUNK_SIZE`). Opaque faces go into one list per
-     chunk, in any order. Translucent faces go into one list per row of voxels along X (one per layer and Z, 4096),
+     chunk, in any order. Translucent faces go into one list per row of voxels along X (one per layer and Z, 16384),
      in X order, so they can be drawn back to front (step 3). Each list has its own
      `DrawArraysIndirectCommand`; the draw buffer holds all chunks' opaque commands, then all rows' translucent
      ones. The face buffer holds the lists back to back in that order, each contiguous. It is sized for 6 faces per
      voxel; a voxel is in only one list, so it can never overflow.
-   - Meshing is count, scan, write, with no readback, one workgroup per row (`mesh.comp` needs X = 256):
-     `mesh.comp` with `uCount` adds each list's vertex count to its command, `mesh_scan.comp` sets the commands'
-     first vertices so the lists follow each other (a running sum over all commands in one invocation) and resets
-     the write cursors, and `mesh.comp` without `uCount` writes the faces into the lists' ranges: opaque voxels
-     reserve their faces with one `atomicAdd` on their list's cursor, translucent voxels take their place in the row
-     from a prefix sum over the row in shared memory. The write pass also stores, per voxel, the translucent faces
-     before it in its row (row offsets, to split rows for the back-to-front order).
+   - Meshing is count, scan, write, with no readback, one workgroup per row (the workgroup size in `mesh.comp` must
+     equal X, 512): `mesh.comp` with `uCount` adds each list's vertex count to its command, `mesh_scan.comp` sets
+     the commands' first vertices so the lists follow each other (a running sum over all commands in one invocation)
+     and resets the write cursors, and `mesh.comp` without `uCount` writes the faces into the lists' ranges: opaque
+     voxels reserve their faces with one `atomicAdd` on their list's cursor, translucent voxels take their place in
+     the row from a prefix sum over the row in shared memory. The write pass also stores, per voxel, the translucent
+     faces before it in its row (row offsets, to split rows for the back-to-front order).
 3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling. `gl_VertexID` (which includes the command's first vertex)
    selects the face and the corner of its two triangles. The only vertex attribute, `aMirror`, is instanced and read
    at the command's `baseInstance`, so it is a value per command: 0 draws the range forward, otherwise face f is
@@ -104,7 +104,7 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
      falling, the camera's own index last) and drawing by layer rank, then Z rank, then X rank is back to front, so
      plain alpha blending is exact with any light per face. One invocation per row writes two commands at the
      row's rank into the ordered command buffer: the faces before the camera's X forward, then the rest reversed
-     (the split comes from the row offsets; the reversed command gets its mirror value). 8192 commands, many
+     (the split comes from the row offsets; the reversed command gets its mirror value). 32768 commands, many
      empty; command i has `baseInstance` i + 1, past the reserved mirror entry.
 4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. Morphing:
    `client/CloudTicker` (FML client tick, registered by `ClientProxy`) calls `CloudRenderer.tick()` once per tick

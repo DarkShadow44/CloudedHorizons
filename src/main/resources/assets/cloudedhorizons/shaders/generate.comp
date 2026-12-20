@@ -11,7 +11,7 @@ float snoise(vec4 v); // noise.glsl
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
 uniform float uTime;     // the noise's fourth axis, advanced to morph the clouds
 
-const vec2 ORIGIN_XZ = vec2(-128.0); // field's minimum corner in voxels, centred on the world origin; must match CloudRenderer
+const vec2 ORIGIN_XZ = vec2(-256.0); // field's minimum corner in voxels, centred on the world origin; must match CloudRenderer
 const float SCALE = 32.0;            // noise feature size in voxels
 const float CUTOFF = 0.3;            // voxel is opaque where the noise is above this
 

@@ -43,13 +43,13 @@ public final class CloudRenderer {
     /** Voxel size in blocks. */
     private static final int VOXEL_SIZE = 8;
     /**
-     * Field size in voxels; must match the shaders (generate.comp, mesh.comp). X and Z must be multiples of
-     * {@link #CHUNK_SIZE}, X must be 256 (the mesher's workgroup is one row), the layers a multiple of 4 (generator
-     * workgroup) and at most 256 (face encoding).
+     * Field size in voxels; must match the shaders (generate.comp, mesh.comp, order.comp). X and Z must be multiples
+     * of {@link #CHUNK_SIZE}, X must match the mesher's workgroup size (one row; at most 1024 in GL 4.3), the layers a
+     * multiple of 4 (generator workgroup) and at most 256 (face encoding).
      */
-    private static final int SIZE_X = 256;
-    private static final int SIZE_Z = 256;
-    private static final int LAYERS = 16;
+    private static final int SIZE_X = 512;
+    private static final int SIZE_Z = 512;
+    private static final int LAYERS = 32;
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
     static final int CHUNK_SIZE = 32;
     private static final int CHUNKS = (SIZE_X / CHUNK_SIZE) * (SIZE_Z / CHUNK_SIZE);

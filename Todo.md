@@ -6,7 +6,7 @@ Decided design, to be built in the steps below. Move each part to `Architecture.
 
 - `CloudChunk`: 32 x 32 voxel columns of one level. The chunk is the unit of meshing and drawing.
 - Clipmap LOD around the camera: level L is a window of K x K chunks with cubic voxels of `8 * 2^L` blocks, so a
-  chunk has `16 / 2^L` layers (for today's 128 block field). The field's thickness limits the levels: a level needs
+  chunk has `32 / 2^L` layers (for today's 256 block field). The field's thickness limits the levels: a level needs
   at least one layer. Each level's origin snaps to 2 of its own chunks, so the finer level covers exactly the inner
   K/2 x K/2 chunks; those form the hole and are not meshed.
 - Default reach: 256 Minecraft chunks = 4096 blocks from the camera, with K = 16 and 3 levels. Because origins
@@ -71,7 +71,7 @@ Steps, one commit each:
   the row offsets.
 - [ ] Measure with `/clouds profile` against the unordered draw; the translucent cost is mostly fill (2.5 ms at
   softness 0.31, 0.44 ms at 0.1 at 4K), the order should add little.
-- [ ] If the command count hurts (8192 now, ~28k with 3 levels, ~140k with tall clouds): skip empty rows while
+- [ ] If the command count hurts (32768 now, ~28k with 3 levels, ~140k with tall clouds): skip empty rows while
   keeping the order, and parallelise `mesh_scan.comp` (one invocation over all commands).
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
 

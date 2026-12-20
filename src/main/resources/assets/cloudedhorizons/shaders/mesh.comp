@@ -17,11 +17,11 @@
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8. Must
 // match mesh.vsh.
 
-layout(local_size_x = 256) in; // one row along X; must match DIMS.x. Workgroups: (1, z, y)
+layout(local_size_x = 512) in; // one row along X; must match DIMS.x. Workgroups: (1, z, y)
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
 
-const ivec3 DIMS = ivec3(256, 16, 256); // voxel counts (x, y, z); must match CloudRenderer
+const ivec3 DIMS = ivec3(512, 32, 512); // voxel counts (x, y, z); must match CloudRenderer
 const int CHUNK_SIZE = 32;              // chunk size in voxels along X and Z; must match CloudRenderer
 const int CHUNKS_X = DIMS.x / CHUNK_SIZE;
 const int CHUNKS = CHUNKS_X * (DIMS.z / CHUNK_SIZE);
