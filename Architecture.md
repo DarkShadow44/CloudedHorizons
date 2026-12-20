@@ -32,11 +32,11 @@ same change. Details that only matter inside one file belong in that file's comm
 - `client/KeyBindings`: "Open Config" key, unbound by default.
 - `client/CloudTicker`: FML client tick handler for the per-tick cloud updates (morphing, see Rendering).
 - `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
-  client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `morph [speed]` shows
-  or sets `Config.morphSpeed` and saves it. `profile` toggles `client/GpuTimer`: `GL_TIME_ELAPSED` queries around
-  the field update (generate + mesh), the opaque draw, the translucent order pass and the translucent draw, read
-  back a few frames later from a ring of queries (no stall), average and maximum logged every 2 seconds. Off by
-  default.
+  client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `morph [speed]` shows or
+  sets `Config.morphSpeed` and saves it, `seed [seed]` likewise `Config.seed`. `profile` toggles `client/GpuTimer`:
+  `GL_TIME_ELAPSED` queries around the field update (generate + mesh), the opaque draw, the translucent order pass and
+  the translucent draw, read back a few frames later from a ring of queries (no stall), average and maximum logged every
+  2 seconds. Off by default.
 - `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
   flySpeed / 0.05, so fly speed also affects vertical flight.
 
@@ -44,8 +44,9 @@ same change. Details that only matter inside one file belong in that file's comm
 
 - `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the
   cloud field's bottom), `clouds.softness` (width of the translucent shell), `clouds.morphSpeed` (1 = 0.005 noise
-  time units per second of game time, default 1, 0 = still; set with `/clouds morph`) and `clouds.psrdNoise` (the
-  noise of all layers, see Rendering; default true). `Config.save()` writes them back, together with the cloud type.
+  time units per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.psrdNoise` (the noise
+  of all layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()`
+  writes them back, together with the cloud type.
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
   now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
   missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
@@ -78,16 +79,18 @@ The field is 512 x 32 x 512 voxels of one unit, centred on the world origin, its
 sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must match").
 
 1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
-   texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness`
-   below it (translucent shell), 0 elsewhere. The noise is the sum of the noise layers, each
-   `snoise(position / scale, time) * multiplier + offset` with the voxel centre in units; within a layer's fade
-   distances of the field's bottom and top, its value falls linearly to its minimum `offset - |multiplier|` at the
-   edge (field height in units as `uFieldHeight`, not the texture's size). `snoise` is one of two noises in
-   `noise.glsl`, the same for all layers (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan,
-   MIT, kept unchanged), 3D simplex noise whose gradients rotate by the time (`uTime`, see Updates) in radians,
-   which swirls the clouds in place; or 4D simplex noise from webgl-noise (MIT, header kept) with the time as its
-   fourth axis, its spatial frequency and output contrast calibrated to 3D noise so scales and cutoffs give similar
-   feature sizes and coverage.
+   texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness` below
+   it (translucent shell), 0 elsewhere. The noise is the sum of the noise layers, each `snoise(position / scale +
+   seedOffset, time) * multiplier + offset` with the voxel centre in units; within a layer's fade distances of the
+   field's bottom and top, its value falls linearly to its minimum `offset - |multiplier|` at the edge (field height in
+   units as `uFieldHeight`, not the texture's size). `snoise` is one of two noises in `noise.glsl`, the same for all
+   layers (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex
+   noise whose gradients rotate by the time (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D
+   simplex noise from webgl-noise (MIT, header kept) with the time as its fourth axis, its spatial frequency and output
+   contrast calibrated to 3D noise so scales and cutoffs give similar feature sizes and coverage. `seedOffset`
+   (`uSeedOffset`) is the same for all layers: three values in 0..289 (the noises' period) from
+   `java.util.Random(Config.seed)`, whose sequence the Java specification fixes. So the same seed, morph time and
+   position always give the same clouds (up to float differences between GPUs).
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
    (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
    full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position

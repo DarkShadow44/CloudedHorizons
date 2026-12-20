@@ -3,6 +3,7 @@ package com.cloudedhorizons.client;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.Random;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GLAllocation;
@@ -91,6 +92,8 @@ public final class CloudRenderer {
     private static double morphTime;
     /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
     private static final double MAX_NOISE_TIME = 1000.0D;
+    /** Range of the seed's offset in noise units; both noises repeat every 289 units, so larger adds nothing. */
+    private static final double SEED_RANGE = 289.0D;
 
     private static int generateProgram;
     private static int meshProgram;
@@ -329,6 +332,13 @@ public final class CloudRenderer {
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime());
         GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uPsrdNoise"), Config.psrdNoise ? 1 : 0);
+        // java.util.Random's sequence is fixed by its specification, so a seed gives the same offset everywhere.
+        Random seedRandom = new Random(Config.seed);
+        GL20.glUniform3f(
+                GL20.glGetUniformLocation(generateProgram, "uSeedOffset"),
+                (float) (seedRandom.nextDouble() * SEED_RANGE),
+                (float) (seedRandom.nextDouble() * SEED_RANGE),
+                (float) (seedRandom.nextDouble() * SEED_RANGE));
         CloudType cloudType = Config.cloudType;
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) cloudType.cutoff);
         // A voxel is one unit, so the field's height in units is its layer count.

@@ -25,6 +25,8 @@ public final class Config {
      * of 4D simplex noise (morphs along its fourth axis).
      */
     public static boolean psrdNoise = true;
+    /** Seed of the clouds: the same seed, morph time and position always give the same clouds. */
+    public static int seed = 0;
     /** The one cloud type there is for now, stored in {@link #cloudTypeFile}. */
     public static CloudType cloudType = new CloudType();
 
@@ -48,6 +50,7 @@ public final class Config {
             softness = softnessProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
             psrdNoise = psrdNoiseProperty().getBoolean();
+            seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
             File typesDir = new File(configFile.getParentFile().getParentFile(), "cloudtypes");
             cloudTypeFile = new File(typesDir, "default.json");
@@ -94,6 +97,7 @@ public final class Config {
         softnessProperty().set(softness);
         morphSpeedProperty().set(morphSpeed);
         psrdNoiseProperty().set(psrdNoise);
+        seedProperty().set(seed);
         configuration.save();
         saveCloudType();
     }
@@ -126,5 +130,13 @@ public final class Config {
                 true,
                 "Noise of all layers: true for psrdnoise (3D, rotating gradients; the clouds repeat every 21 minutes "
                         + "at morph speed 1), false for 4D simplex noise.");
+    }
+
+    private static Property seedProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "seed",
+                0,
+                "Seed of the clouds. The same seed, morph time and position always give the same clouds.");
     }
 }

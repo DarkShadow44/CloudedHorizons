@@ -14,6 +14,7 @@ float snoise3(vec3 v, float alpha); // noise.glsl
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
 uniform float uTime;     // advanced to morph the clouds: the 4D noise's fourth axis, or psrdnoise's rotation in radians
 uniform bool uPsrdNoise; // psrdnoise instead of 4D simplex noise, for all layers
+uniform vec3 uSeedOffset; // from the seed: where in the noise the clouds come from, the same for all layers
 uniform float uCutoff;   // voxel is opaque where the summed noise is above this
 uniform float uFieldHeight; // field height in units
 
@@ -32,7 +33,7 @@ void main() {
     float noise = 0.0;
     for (int i = 0; i < uNoiseLayers; i++) {
         vec2 mulOffset = uLayerMulOffset[i];
-        vec3 p = centre / uLayerScale[i];
+        vec3 p = centre / uLayerScale[i] + uSeedOffset;
         float n;
         if (uPsrdNoise) {
             n = snoise3(p, uTime);

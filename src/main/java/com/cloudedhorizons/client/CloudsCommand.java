@@ -16,7 +16,7 @@ import com.cloudedhorizons.Config;
 /** Client-side {@code /clouds} command for dev helpers at runtime. */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | morph [speed] | profile>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile>";
 
     @Override
     public String getCommandName() {
@@ -43,7 +43,7 @@ public final class CloudsCommand extends CommandBase {
         if (args.length == 0 || args.length > 2) {
             throw new WrongUsageException(USAGE);
         }
-        // parseDouble throws a NumberInvalidException, which Minecraft reports in chat.
+        // parseDouble and parseInt throw a NumberInvalidException, which Minecraft reports in chat.
         if ("flyspeed".equalsIgnoreCase(args[0])) {
             // Dev helper: sets the local player's creative fly speed (vanilla default 0.05).
             PlayerCapabilities capabilities = Minecraft.getMinecraft().thePlayer.capabilities;
@@ -63,6 +63,16 @@ public final class CloudsCommand extends CommandBase {
                 reply(sender, "Morph speed set to " + Config.morphSpeed);
             } else {
                 reply(sender, "Morph speed: " + Config.morphSpeed);
+            }
+        } else if ("seed".equalsIgnoreCase(args[0])) {
+            // Seed of the clouds. Saved in the config.
+            if (args.length == 2) {
+                Config.seed = parseInt(sender, args[1]);
+                Config.save();
+                CloudRenderer.fieldChanged();
+                reply(sender, "Seed set to " + Config.seed);
+            } else {
+                reply(sender, "Seed: " + Config.seed);
             }
         } else if ("profile".equalsIgnoreCase(args[0]) && args.length == 1) {
             // Dev helper: logs the GPU time of the cloud passes every 2 seconds (see GpuTimer).
@@ -98,6 +108,6 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "profile") : null;
+        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile") : null;
     }
 }
