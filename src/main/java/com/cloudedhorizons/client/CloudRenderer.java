@@ -24,8 +24,10 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
+import com.cloudedhorizons.CloudType;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
+import com.cloudedhorizons.NoiseLayer;
 
 /**
  * GPU cloud renderer (needs OpenGL 4.3). On the first frame:
@@ -326,7 +328,21 @@ public final class CloudRenderer {
         GL20.glUseProgram(generateProgram);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime());
-        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) Config.cloudType.cutoff);
+        CloudType cloudType = Config.cloudType;
+        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) cloudType.cutoff);
+        GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uNoiseLayers"), cloudType.noiseLayers.size());
+        for (int i = 0; i < cloudType.noiseLayers.size(); i++) {
+            NoiseLayer layer = cloudType.noiseLayers.get(i);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(generateProgram, "uLayerScale[" + i + "]"),
+                    (float) layer.scaleX,
+                    (float) layer.scaleY,
+                    (float) layer.scaleZ);
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(generateProgram, "uLayerMulOffset[" + i + "]"),
+                    (float) layer.multiplier,
+                    (float) layer.offset);
+        }
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);

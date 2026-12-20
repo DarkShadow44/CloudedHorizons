@@ -1,5 +1,6 @@
 package com.cloudedhorizons.client;
 
+import java.util.List;
 import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Predicate;
@@ -10,12 +11,14 @@ import com.cleanroommc.modularui.screen.CustomModularScreen;
 import com.cleanroommc.modularui.screen.ModularPanel;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
 import com.cleanroommc.modularui.value.DoubleValue;
+import com.cleanroommc.modularui.widgets.ButtonWidget;
 import com.cleanroommc.modularui.widgets.SliderWidget;
 import com.cleanroommc.modularui.widgets.textfield.TextFieldWidget;
 
 import com.cloudedhorizons.CloudType;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
+import com.cloudedhorizons.NoiseLayer;
 
 /**
  * Global Clouded Horizons settings (ModularUI2), opened from the options screen. Every change applies to the clouds
@@ -32,13 +35,25 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double MAX_HEIGHT = 1024.0D;
     private static final double SLIDER_MIN_HEIGHT = 64.0D;
     private static final double SLIDER_MAX_HEIGHT = 320.0D;
+    /** Slider ranges of the noise layer settings; the text fields accept the limits in {@link NoiseLayer}. */
+    private static final double SLIDER_MIN_SCALE = 1.0D;
+    private static final double SLIDER_MAX_SCALE = 256.0D;
+    private static final double SLIDER_MIN_MULTIPLIER = 0.0D;
+    private static final double SLIDER_MAX_MULTIPLIER = 4.0D;
+    private static final double SLIDER_MIN_OFFSET = -1.0D;
+    private static final double SLIDER_MAX_OFFSET = 1.0D;
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    private static final int ROWS = 3;
+    /** Softness, height, cutoff, the layer bar and the selected layer's five rows. */
+    private static final int ROWS = 9;
+    private static final int LAYER_BUTTON_SIZE = 16;
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
+
+    /** Selected noise layer; kept when the screen is reopened. */
+    private static int selectedLayer;
 
     private boolean dirty;
     private long lastSaveMs;
@@ -55,6 +70,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
     @Override
     public ModularPanel buildUI(ModularGuiContext context) {
         rows = 0;
+        List<NoiseLayer> layers = Config.cloudType.noiseLayers;
+        selectedLayer = Math.max(0, Math.min(selectedLayer, layers.size() - 1));
         ModularPanel panel = ModularPanel.defaultPanel("cloud_config", 220, FIRST_ROW + ROWS * ROW_HEIGHT + 6);
         panel.child(IKey.str(CloudedHorizons.MOD_NAME).asWidget().top(7).left(7));
         addRow(
@@ -80,7 +97,102 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         CloudType.MAX_CUTOFF,
                         () -> Config.cloudType.cutoff,
                         typeChanged(v -> Config.cloudType.cutoff = round2(v))));
+
+        addLayerBar(panel, layers.size());
+        NoiseLayer layer = layers.get(selectedLayer);
+        addScaleRow(panel, "Scale X", () -> layer.scaleX, v -> layer.scaleX = v);
+        addScaleRow(panel, "Scale Y", () -> layer.scaleY, v -> layer.scaleY = v);
+        addScaleRow(panel, "Scale Z", () -> layer.scaleZ, v -> layer.scaleZ = v);
+        addRow(
+                panel,
+                "Multiplier",
+                doubleField(
+                        () -> layer.multiplier,
+                        typeChanged(v -> layer.multiplier = v),
+                        NoiseLayer.MIN_MULTIPLIER,
+                        NoiseLayer.MAX_MULTIPLIER),
+                slider(
+                        SLIDER_MIN_MULTIPLIER,
+                        SLIDER_MAX_MULTIPLIER,
+                        () -> layer.multiplier,
+                        typeChanged(v -> layer.multiplier = round2(v))));
+        addRow(
+                panel,
+                "Offset",
+                doubleField(
+                        () -> layer.offset,
+                        typeChanged(v -> layer.offset = v),
+                        NoiseLayer.MIN_OFFSET,
+                        NoiseLayer.MAX_OFFSET),
+                slider(
+                        SLIDER_MIN_OFFSET,
+                        SLIDER_MAX_OFFSET,
+                        () -> layer.offset,
+                        typeChanged(v -> layer.offset = round2(v))));
         return panel;
+    }
+
+    /**
+     * Row of layer buttons: one per layer (selects it), "+" adds a layer, "-" removes the selected one. The screen is
+     * reopened after each button press, since its rows show the selected layer.
+     */
+    private void addLayerBar(ModularPanel panel, int layerCount) {
+        int top = FIRST_ROW + rows++ * ROW_HEIGHT;
+        panel.child(IKey.str("Layer").asWidget().top(top + 4).left(7));
+        int left = 52;
+        for (int i = 0; i < layerCount; i++) {
+            int index = i;
+            String label = index == selectedLayer ? "[" + (index + 1) + "]" : String.valueOf(index + 1);
+            panel.child(button(label, () -> selectedLayer = index).top(top).left(left));
+            left += LAYER_BUTTON_SIZE + 2;
+        }
+        if (layerCount < CloudType.MAX_NOISE_LAYERS) {
+            panel.child(button("+", this::addLayer).top(top).left(left));
+            left += LAYER_BUTTON_SIZE + 2;
+        }
+        if (layerCount > 1) {
+            panel.child(button("-", this::removeLayer).top(top).left(left));
+        }
+    }
+
+    /** Adds a layer after the last one, one octave finer: half its scale and multiplier, no offset. */
+    private void addLayer() {
+        List<NoiseLayer> layers = Config.cloudType.noiseLayers;
+        NoiseLayer layer = layers.get(layers.size() - 1).copy();
+        layer.scaleX = Math.max(1.0D, layer.scaleX / 2.0D);
+        layer.scaleY = Math.max(1.0D, layer.scaleY / 2.0D);
+        layer.scaleZ = Math.max(1.0D, layer.scaleZ / 2.0D);
+        layer.multiplier /= 2.0D;
+        layer.offset = 0.0D;
+        layers.add(layer);
+        selectedLayer = layers.size() - 1;
+        CloudRenderer.fieldChanged();
+        dirty = true;
+    }
+
+    private void removeLayer() {
+        Config.cloudType.noiseLayers.remove(selectedLayer);
+        CloudRenderer.fieldChanged();
+        dirty = true;
+    }
+
+    private ButtonWidget<?> button(String label, Runnable action) {
+        return new ButtonWidget<>().size(LAYER_BUTTON_SIZE, 14).overlay(IKey.str(label)).onMousePressed(mouseButton -> {
+            action.run();
+            if (dirty) {
+                save();
+            }
+            open();
+            return true;
+        });
+    }
+
+    private void addScaleRow(ModularPanel panel, String label, DoubleSupplier getter, DoubleConsumer setter) {
+        addRow(
+                panel,
+                label,
+                doubleField(getter, typeChanged(setter), NoiseLayer.MIN_SCALE, NoiseLayer.MAX_SCALE),
+                slider(SLIDER_MIN_SCALE, SLIDER_MAX_SCALE, getter, typeChanged(v -> setter.accept(round2(v)))));
     }
 
     /** Wraps a cloud type setter so the field is regenerated and the config saved after the change. */

@@ -49,13 +49,15 @@ same change. Details that only matter inside one file belong in that file's comm
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type
   for now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the
   defaults if missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for
-  the noise, -1 to 1, default 0). Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid
-  types as a whole.
+  the summed noise, -1 to 1, default 0) and the noise layers (`NoiseLayer`, 1 to `MAX_NOISE_LAYERS` 8: `scaleX/Y/Z`
+  feature size in units, `multiplier`, `offset`). The limits of each setting are constants in `CloudType` and
+  `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid types as a whole.
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness and the cloud type's settings regenerate the field through
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
-  closes. Rows: softness and height (global), cutoff (cloud type).
-- The noise scale is still a constant in `generate.comp`.
+  closes. Rows: softness and height (global), cutoff (cloud type). Below them, a layer bar (a button per layer
+  selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-" removes the selected
+  one; the screen is reopened after each) and the selected layer's rows.
 
 ## Rendering
 
@@ -67,13 +69,16 @@ it is dirty, and draws it with the camera position (interpolated from `mc.render
 colour. Afterwards it restores the state (program and vertex array by hand, they are not in the attribute stack) and
 leaves the current colour white like vanilla.
 
-The field is 512 x 32 x 512 voxels of 8 blocks, centred on the world origin, its bottom at `Config.cloudHeight`. The
+Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
+
+The field is 512 x 32 x 512 voxels of one unit, centred on the world origin, its bottom at `Config.cloudHeight`. The
 sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must match").
 
 1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
    texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness`
-   below it (translucent shell), 0 elsewhere. The noise is 4D simplex noise from webgl-noise (MIT, header kept in
-   `noise.glsl`); the fourth axis is time (`uTime`, see Updates).
+   below it (translucent shell), 0 elsewhere. The noise is the sum of the noise layers, each
+   `snoise(position / scale, time) * multiplier + offset` with the voxel centre in units. `snoise` is 4D simplex
+   noise from webgl-noise (MIT, header kept in `noise.glsl`); the fourth axis is time (`uTime`, see Updates).
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
    (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
    full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
