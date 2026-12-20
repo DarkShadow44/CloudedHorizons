@@ -330,6 +330,8 @@ public final class CloudRenderer {
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime());
         CloudType cloudType = Config.cloudType;
         GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) cloudType.cutoff);
+        // A voxel is one unit, so the field's height in units is its layer count.
+        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uFieldHeight"), LAYERS);
         GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uNoiseLayers"), cloudType.noiseLayers.size());
         for (int i = 0; i < cloudType.noiseLayers.size(); i++) {
             NoiseLayer layer = cloudType.noiseLayers.get(i);
@@ -342,6 +344,10 @@ public final class CloudRenderer {
                     GL20.glGetUniformLocation(generateProgram, "uLayerMulOffset[" + i + "]"),
                     (float) layer.multiplier,
                     (float) layer.offset);
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(generateProgram, "uLayerFade[" + i + "]"),
+                    (float) layer.fadeBottom,
+                    (float) layer.fadeTop);
         }
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
         // The voxels are read by the mesher through texelFetch.

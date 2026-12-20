@@ -76,6 +76,11 @@ public final class CloudType {
                 throw new IllegalArgumentException(
                         "noise layer offset must be " + NoiseLayer.MIN_OFFSET + " to " + NoiseLayer.MAX_OFFSET);
             }
+            if (!(inRange(layer.fadeBottom, NoiseLayer.MIN_FADE, NoiseLayer.MAX_FADE)
+                    && inRange(layer.fadeTop, NoiseLayer.MIN_FADE, NoiseLayer.MAX_FADE))) {
+                throw new IllegalArgumentException(
+                        "noise layer fades must be " + NoiseLayer.MIN_FADE + " to " + NoiseLayer.MAX_FADE);
+            }
         }
         return type;
     }

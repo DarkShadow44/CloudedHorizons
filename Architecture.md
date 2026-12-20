@@ -46,12 +46,13 @@ same change. Details that only matter inside one file belong in that file's comm
   cloud field's bottom), `clouds.softness` (width of the translucent shell) and `clouds.morphSpeed` (1 = 0.005
   noise time units per second of game time, default 1, 0 = still; set with `/clouds morph`). `Config.save()`
   writes them back, together with the cloud type.
-- `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type
-  for now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the
-  defaults if missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for
-  the summed noise, -1 to 1, default 0) and the noise layers (`NoiseLayer`, 1 to `MAX_NOISE_LAYERS` 8: `scaleX/Y/Z`
-  feature size in units, `multiplier`, `offset`). The limits of each setting are constants in `CloudType` and
-  `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid types as a whole.
+- `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
+  now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
+  missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
+  noise, -1 to 1, default 0) and the noise layers (`NoiseLayer`, 1 to `MAX_NOISE_LAYERS` 8: `scaleX/Y/Z` feature size in
+  units, `multiplier`, `offset`, `fadeBottom`/`fadeTop` fall-off distance in units). The limits of each setting are
+  constants in `CloudType` and `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects
+  invalid types as a whole.
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness and the cloud type's settings regenerate the field through
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
@@ -79,7 +80,9 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
 1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
    texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness`
    below it (translucent shell), 0 elsewhere. The noise is the sum of the noise layers, each
-   `snoise(position / scale, time) * multiplier + offset` with the voxel centre in units. `snoise` is 4D simplex
+   `snoise(position / scale, time) * multiplier + offset` with the voxel centre in units; within a layer's fade
+   distances of the field's bottom and top, its value falls linearly to its minimum `offset - |multiplier|` at the
+   edge (field height in units as `uFieldHeight`, not the texture's size). `snoise` is 4D simplex
    noise from webgl-noise (MIT, header kept in `noise.glsl`), with spatial frequency and output contrast calibrated
    to the original 3D noise so existing scales and cutoffs give similar feature sizes and coverage. The fourth axis
    is time (`uTime`, see Updates); calibration leaves that coordinate unchanged and remains smooth through morphing.

@@ -42,11 +42,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double SLIDER_MAX_MULTIPLIER = 4.0D;
     private static final double SLIDER_MIN_OFFSET = -1.0D;
     private static final double SLIDER_MAX_OFFSET = 1.0D;
+    /** Half of today's 32 layers. */
+    private static final double SLIDER_MAX_FADE = 16.0D;
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    /** Softness, height, cutoff, the layer bar, the selected layer's five rows and the status row. */
-    private static final int ROWS = 10;
+    /** Softness, height, cutoff, the layer bar, the selected layer's seven rows and the status row. */
+    private static final int ROWS = 12;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
 
@@ -138,6 +140,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         SLIDER_MAX_OFFSET,
                         () -> layer.offset,
                         typeChanged(v -> layer.offset = round2(v))));
+        addFadeRow(panel, "Fade bot", () -> layer.fadeBottom, v -> layer.fadeBottom = v);
+        addFadeRow(panel, "Fade top", () -> layer.fadeTop, v -> layer.fadeTop = v);
 
         if (status != null) {
             panel.child(IKey.str(status).asWidget().top(FIRST_ROW + rows * ROW_HEIGHT + 4).left(7));
@@ -203,6 +207,14 @@ public final class CloudConfigScreen extends CustomModularScreen {
             open();
             return true;
         });
+    }
+
+    private void addFadeRow(ModularPanel panel, String label, DoubleSupplier getter, DoubleConsumer setter) {
+        addRow(
+                panel,
+                label,
+                doubleField(getter, typeChanged(setter), NoiseLayer.MIN_FADE, NoiseLayer.MAX_FADE),
+                slider(NoiseLayer.MIN_FADE, SLIDER_MAX_FADE, getter, typeChanged(v -> setter.accept(round2(v)))));
     }
 
     private void addScaleRow(ModularPanel panel, String label, DoubleSupplier getter, DoubleConsumer setter) {
