@@ -44,11 +44,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double SLIDER_MAX_OFFSET = 1.0D;
     /** Half of today's 32 layers. */
     private static final double SLIDER_MAX_FADE = 16.0D;
+    /** Today's field is 32 units high. */
+    private static final double SLIDER_MAX_BAND = 32.0D;
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    /** Softness, height, noise, cutoff, the layer bar, the selected layer's seven rows and the status row. */
-    private static final int ROWS = 13;
+    /** Softness, height, noise, cutoff, the layer bar, the selected layer's nine rows and the status row. */
+    private static final int ROWS = 15;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
     private static final int NOISE_BUTTON_WIDTH = 161;
@@ -93,7 +95,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 slider(MIN_SOFTNESS, SLIDER_MAX_SOFTNESS, () -> Config.softness, v -> setSoftness(round2(v))));
         addRow(
                 panel,
-                "Height",
+                "Cloud Y",
                 doubleField(() -> Config.cloudHeight, this::setHeight, MIN_HEIGHT, MAX_HEIGHT),
                 slider(SLIDER_MIN_HEIGHT, SLIDER_MAX_HEIGHT, () -> Config.cloudHeight, v -> setHeight(Math.round(v))));
         addNoiseRow(panel);
@@ -142,6 +144,28 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         SLIDER_MAX_OFFSET,
                         () -> layer.offset,
                         typeChanged(v -> layer.offset = round2(v))));
+        addRow(
+                panel,
+                "Bottom",
+                doubleField(
+                        () -> layer.bottom,
+                        typeChanged(v -> layer.bottom = v),
+                        NoiseLayer.MIN_BOTTOM,
+                        NoiseLayer.MAX_BOTTOM),
+                slider(0.0D, SLIDER_MAX_BAND, () -> layer.bottom, typeChanged(v -> layer.bottom = round2(v))));
+        addRow(
+                panel,
+                "Height",
+                doubleField(
+                        () -> layer.height,
+                        typeChanged(v -> layer.height = v),
+                        NoiseLayer.MIN_HEIGHT,
+                        NoiseLayer.MAX_HEIGHT),
+                slider(
+                        NoiseLayer.MIN_HEIGHT,
+                        SLIDER_MAX_BAND,
+                        () -> layer.height,
+                        typeChanged(v -> layer.height = round2(v))));
         addFadeRow(panel, "Fade bot", () -> layer.fadeBottom, v -> layer.fadeBottom = v);
         addFadeRow(panel, "Fade top", () -> layer.fadeTop, v -> layer.fadeTop = v);
 

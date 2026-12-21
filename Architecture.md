@@ -51,17 +51,18 @@ same change. Details that only matter inside one file belong in that file's comm
   now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
   missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
   noise, -1 to 1, default 0) and the noise layers (`NoiseLayer`, 1 to `MAX_NOISE_LAYERS` 8: `scaleX/Y/Z` feature size in
-  units, `multiplier`, `offset`, `fadeBottom`/`fadeTop` fall-off distance in units). The limits of each setting are
-  constants in `CloudType` and `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects
-  invalid types as a whole.
+  units, `multiplier`, `offset`, `bottom`/`height` height band in units above the global cloud height,
+  `fadeBottom`/`fadeTop` fall-off distance inside the band in units). The limits of each setting are constants in
+  `CloudType` and `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid types
+  as a whole.
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness and the cloud type's settings regenerate the field through
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
-  closes. Rows: softness, height and the noise button (global), cutoff (cloud type). Below them, a layer bar (a button
-  per layer selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-" removes the
-  selected one; the screen is reopened after each) and the selected layer's rows. "Import" and "Export" in the title
-  row (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs
-  starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom row.
+  closes. Rows: softness, height ("Cloud Y") and the noise button (global), cutoff (cloud type). Below them, a layer bar
+  (a button per layer selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-"
+  removes the selected one; the screen is reopened after each) and the selected layer's rows. "Import" and "Export" in
+  the title row (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native LWJGL3
+  TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom row.
 
 ## Rendering
 
@@ -81,16 +82,18 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
 1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
    texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness` below
    it (translucent shell), 0 elsewhere. The noise is the sum of the noise layers, each `snoise(position / scale +
-   seedOffset, time) * multiplier + offset` with the voxel centre in units; within a layer's fade distances of the
-   field's bottom and top, its value falls linearly to its minimum `offset - |multiplier|` at the edge (field height in
-   units as `uFieldHeight`, not the texture's size). `snoise` is one of two noises in `noise.glsl`, the same for all
-   layers (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex
-   noise whose gradients rotate by the time (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D
-   simplex noise from webgl-noise (MIT, header kept) with the time as its fourth axis, its spatial frequency and output
-   contrast calibrated to 3D noise so scales and cutoffs give similar feature sizes and coverage. `seedOffset`
-   (`uSeedOffset`) is the same for all layers: three values in 0..289 (the noises' period) from
-   `java.util.Random(Config.seed)`, whose sequence the Java specification fixes. So the same seed, morph time and
-   position always give the same clouds (up to float differences between GPUs).
+   seedOffset, time) * multiplier + offset` with the voxel centre in units; each layer has its own height band
+   (`uLayerBand`, in units above the field's bottom, which is the global `Config.cloudHeight`, so that height moves all
+   layers together); within the layer's fade distances inside the band's bottom and top its value falls linearly to its
+   minimum `offset - |multiplier|`, reached at the edge and kept outside the band. Parts of a band outside the field are
+   cut off. `snoise` is one of two noises in `noise.glsl`, the same for all layers (`Config.psrdNoise`, a uniform
+   branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex noise whose gradients rotate by the time
+   (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D simplex noise from webgl-noise (MIT,
+   header kept) with the time as its fourth axis, its spatial frequency and output contrast calibrated to 3D noise so
+   scales and cutoffs give similar feature sizes and coverage. `seedOffset` (`uSeedOffset`) is the same for all layers:
+   three values in 0..289 (the noises' period) from `java.util.Random(Config.seed)`, whose sequence the Java
+   specification fixes. So the same seed, morph time and position always give the same clouds (up to float differences
+   between GPUs).
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
    (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
    full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position

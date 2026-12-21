@@ -16,13 +16,13 @@ uniform float uTime;     // advanced to morph the clouds: the 4D noise's fourth 
 uniform bool uPsrdNoise; // psrdnoise instead of 4D simplex noise, for all layers
 uniform vec3 uSeedOffset; // from the seed: where in the noise the clouds come from, the same for all layers
 uniform float uCutoff;   // voxel is opaque where the summed noise is above this
-uniform float uFieldHeight; // field height in units
 
 const int MAX_NOISE_LAYERS = 8; // must match CloudType.MAX_NOISE_LAYERS
 uniform int uNoiseLayers;
 uniform vec3 uLayerScale[MAX_NOISE_LAYERS];     // noise feature size per axis (x, y, z), in units
 uniform vec2 uLayerMulOffset[MAX_NOISE_LAYERS]; // layer value = noise * x + y
-uniform vec2 uLayerFade[MAX_NOISE_LAYERS];      // fall-off distance from the field's bottom (x) and top (y), in units
+uniform vec2 uLayerBand[MAX_NOISE_LAYERS];      // height band in units: bottom above the field's bottom (x), height (y)
+uniform vec2 uLayerFade[MAX_NOISE_LAYERS];      // fall-off in units inside the band's bottom (x) and top (y)
 
 const vec2 ORIGIN_XZ = vec2(-256.0); // field's minimum corner in units, centred on the world origin; must match CloudRenderer
 
@@ -41,9 +41,10 @@ void main() {
             n = snoise4(vec4(p, uTime));
         }
         float value = n * mulOffset.x + mulOffset.y;
-        // Linear fall-off to the layer's minimum at the field's bottom and top; a fade of 0 divides by the tiny
-        // epsilon instead, which gives 1 (no fall-off) everywhere inside the field.
-        vec2 edge = vec2(centre.y, uFieldHeight - centre.y) / max(uLayerFade[i], vec2(1e-6));
+        // Linear fall-off to the layer's minimum at its band's bottom and top, kept outside the band. A fade of 0
+        // divides by the tiny epsilon instead, which cuts the layer off flat at the band's edges.
+        vec2 band = uLayerBand[i];
+        vec2 edge = vec2(centre.y - band.x, band.x + band.y - centre.y) / max(uLayerFade[i], vec2(1e-6));
         float fade = clamp(min(edge.x, edge.y), 0.0, 1.0);
         noise += mix(mulOffset.y - abs(mulOffset.x), value, fade);
     }

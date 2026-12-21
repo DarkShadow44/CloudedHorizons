@@ -76,6 +76,14 @@ public final class CloudType {
                 throw new IllegalArgumentException(
                         "noise layer offset must be " + NoiseLayer.MIN_OFFSET + " to " + NoiseLayer.MAX_OFFSET);
             }
+            if (!inRange(layer.bottom, NoiseLayer.MIN_BOTTOM, NoiseLayer.MAX_BOTTOM)) {
+                throw new IllegalArgumentException(
+                        "noise layer bottom must be " + NoiseLayer.MIN_BOTTOM + " to " + NoiseLayer.MAX_BOTTOM);
+            }
+            if (!inRange(layer.height, NoiseLayer.MIN_HEIGHT, NoiseLayer.MAX_HEIGHT)) {
+                throw new IllegalArgumentException(
+                        "noise layer height must be " + NoiseLayer.MIN_HEIGHT + " to " + NoiseLayer.MAX_HEIGHT);
+            }
             if (!(inRange(layer.fadeBottom, NoiseLayer.MIN_FADE, NoiseLayer.MAX_FADE)
                     && inRange(layer.fadeTop, NoiseLayer.MIN_FADE, NoiseLayer.MAX_FADE))) {
                 throw new IllegalArgumentException(

@@ -3,8 +3,10 @@ package com.cloudedhorizons;
 /**
  * One noise layer of a cloud type. The noise is the sum over all layers of
  * {@code snoise(position / scale, time) * multiplier + offset}, with the position in units (8 blocks); the cutoff is
- * applied to that sum. Within {@link #fadeBottom} and {@link #fadeTop} of the field's bottom and top, the layer's
- * value falls linearly to its minimum, {@code offset - |multiplier|}, reached at the edge.
+ * applied to that sum. Each layer has its own height band, {@link #bottom} to {@code bottom + height} in units above
+ * the global cloud height ({@link Config#cloudHeight}), which moves all layers together. Within {@link #fadeBottom}
+ * and {@link #fadeTop} inside the band's edges, the layer's value falls linearly to its minimum,
+ * {@code offset - |multiplier|}, reached at the edge and kept outside the band.
  */
 public final class NoiseLayer {
 
@@ -16,6 +18,11 @@ public final class NoiseLayer {
     public static final double MAX_MULTIPLIER = 100.0D;
     public static final double MIN_OFFSET = -100.0D;
     public static final double MAX_OFFSET = 100.0D;
+    /** Band limits in units. */
+    public static final double MIN_BOTTOM = -1000.0D;
+    public static final double MAX_BOTTOM = 1000.0D;
+    public static final double MIN_HEIGHT = 0.0D;
+    public static final double MAX_HEIGHT = 1000.0D;
     /** Fade limits in units. */
     public static final double MIN_FADE = 0.0D;
     public static final double MAX_FADE = 1000.0D;
@@ -26,7 +33,10 @@ public final class NoiseLayer {
     public double scaleZ = 32.0D;
     public double multiplier = 1.0D;
     public double offset = 0.0D;
-    /** Distance from the field's bottom and top over which the layer falls off, in units; 0 = no fall-off. */
+    /** The layer's height band: bottom above the global cloud height and thickness, in units. */
+    public double bottom = 0.0D;
+    public double height = 32.0D;
+    /** Distance inside the band's bottom and top over which the layer falls off, in units; 0 = cut off flat. */
     public double fadeBottom = 0.0D;
     public double fadeTop = 0.0D;
 
@@ -37,6 +47,8 @@ public final class NoiseLayer {
         c.scaleZ = scaleZ;
         c.multiplier = multiplier;
         c.offset = offset;
+        c.bottom = bottom;
+        c.height = height;
         c.fadeBottom = fadeBottom;
         c.fadeTop = fadeTop;
         return c;
