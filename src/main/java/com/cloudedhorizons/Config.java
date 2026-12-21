@@ -20,6 +20,10 @@ public final class Config {
     public static double softness = 0.1D;
     /** How fast the clouds morph; 1 = 0.005 noise time units per second of game time, 0 = still. */
     public static double morphSpeed = 1.0D;
+    /** Ticks between two noise snapshots; the clouds are interpolated in between. 1 = new noise every tick. */
+    public static int interpolationTicks = 40;
+    public static final int MIN_INTERPOLATION_TICKS = 1;
+    public static final int MAX_INTERPOLATION_TICKS = 1200;
     /**
      * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
      * of 4D simplex noise (morphs along its fourth axis).
@@ -49,6 +53,7 @@ public final class Config {
             cloudHeight = cloudHeightProperty().getDouble();
             softness = softnessProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
+            interpolationTicks = interpolationTicksProperty().getInt();
             psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
@@ -96,6 +101,7 @@ public final class Config {
         cloudHeightProperty().set(cloudHeight);
         softnessProperty().set(softness);
         morphSpeedProperty().set(morphSpeed);
+        interpolationTicksProperty().set(interpolationTicks);
         psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
         configuration.save();
@@ -130,6 +136,17 @@ public final class Config {
                 true,
                 "Noise of all layers: true for psrdnoise (3D, rotating gradients; the clouds repeat every 21 minutes "
                         + "at morph speed 1), false for 4D simplex noise.");
+    }
+
+    private static Property interpolationTicksProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "interpolationTicks",
+                40,
+                "Ticks between two noise snapshots while the clouds morph; in between, the noise is interpolated "
+                        + "linearly, which is much cheaper. 1 generates new noise every tick.",
+                MIN_INTERPOLATION_TICKS,
+                MAX_INTERPOLATION_TICKS);
     }
 
     private static Property seedProperty() {

@@ -35,6 +35,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double MAX_HEIGHT = 1024.0D;
     private static final double SLIDER_MIN_HEIGHT = 64.0D;
     private static final double SLIDER_MAX_HEIGHT = 320.0D;
+    /** The text field accepts up to {@link Config#MAX_INTERPOLATION_TICKS}. */
+    private static final double SLIDER_MAX_INTERPOLATION_TICKS = 200.0D;
     /** Slider ranges of the noise layer settings; the text fields accept the limits in {@link NoiseLayer}. */
     private static final double SLIDER_MIN_SCALE = 1.0D;
     private static final double SLIDER_MAX_SCALE = 256.0D;
@@ -49,8 +51,11 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    /** Softness, height, noise, cutoff, the layer bar, the selected layer's nine rows and the status row. */
-    private static final int ROWS = 15;
+    /**
+     * Softness, height, noise, interpolation ticks, cutoff, the layer bar, the selected layer's nine rows and the
+     * status row.
+     */
+    private static final int ROWS = 16;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
     private static final int NOISE_BUTTON_WIDTH = 161;
@@ -99,6 +104,19 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 doubleField(() -> Config.cloudHeight, this::setHeight, MIN_HEIGHT, MAX_HEIGHT),
                 slider(SLIDER_MIN_HEIGHT, SLIDER_MAX_HEIGHT, () -> Config.cloudHeight, v -> setHeight(Math.round(v))));
         addNoiseRow(panel);
+        addRow(
+                panel,
+                "Interp.",
+                doubleField(
+                        () -> Config.interpolationTicks,
+                        this::setInterpolationTicks,
+                        Config.MIN_INTERPOLATION_TICKS,
+                        Config.MAX_INTERPOLATION_TICKS),
+                slider(
+                        Config.MIN_INTERPOLATION_TICKS,
+                        SLIDER_MAX_INTERPOLATION_TICKS,
+                        () -> Config.interpolationTicks,
+                        this::setInterpolationTicks));
         addRow(
                 panel,
                 "Cutoff",
@@ -270,6 +288,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
             CloudRenderer.fieldChanged();
             dirty = true;
         };
+    }
+
+    /** Ticks between noise snapshots; the snapshots start over, since they are spaced by it. */
+    private void setInterpolationTicks(double ticks) {
+        Config.interpolationTicks = (int) Math.round(ticks);
+        CloudRenderer.fieldChanged();
+        dirty = true;
     }
 
     private void setSoftness(double softness) {

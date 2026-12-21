@@ -34,19 +34,20 @@ same change. Details that only matter inside one file belong in that file's comm
 - `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
   client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `morph [speed]` shows or
   sets `Config.morphSpeed` and saves it, `seed [seed]` likewise `Config.seed`. `profile` toggles `client/GpuTimer`:
-  `GL_TIME_ELAPSED` queries around the field generation, the field meshing, the opaque draw, the translucent order pass
-  and the translucent draw, read back a few frames later from a ring of queries (no stall), average and maximum logged
-  every 2 seconds. Off by default.
+  `GL_TIME_ELAPSED` queries around the noise generation, the interpolation, the field meshing, the opaque draw, the
+  translucent order pass and the translucent draw, read back a few frames later from a ring of queries (no stall),
+  average and maximum logged every 2 seconds. Off by default.
 - `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
   flySpeed / 0.05, so fly speed also affects vertical flight.
 
 ## Config
 
-- `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the
-  cloud field's bottom), `clouds.softness` (width of the translucent shell), `clouds.morphSpeed` (1 = 0.005 noise
-  time units per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.psrdNoise` (the noise
-  of all layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()`
-  writes them back, together with the cloud type.
+- `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the cloud
+  field's bottom), `clouds.softness` (width of the translucent shell), `clouds.morphSpeed` (1 = 0.005 noise time units
+  per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.interpolationTicks` (ticks between
+  two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.psrdNoise` (the
+  noise of all layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`).
+  `Config.save()` writes them back, together with the cloud type.
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
   now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
   missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
@@ -58,11 +59,12 @@ same change. Details that only matter inside one file belong in that file's comm
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness and the cloud type's settings regenerate the field through
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
-  closes. Rows: softness, height ("Cloud Y") and the noise button (global), cutoff (cloud type). Below them, a layer bar
-  (a button per layer selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-"
-  removes the selected one; the screen is reopened after each) and the selected layer's rows. "Import" and "Export" in
-  the title row (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native LWJGL3
-  TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom row.
+  closes. Rows: softness, height ("Cloud Y"), the noise button and the interpolation ticks ("Interp.") (global), cutoff
+  (cloud type). Below them, a layer bar (a button per layer selects it, "+" adds one octave finer: half the scale and
+  multiplier of the last layer, "-" removes the selected one; the screen is reopened after each) and the selected
+  layer's rows. "Import" and "Export" in the title row (`client/CloudTypeFiles`) read or write the cloud type as the
+  same JSON through native LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the
+  result shows in the bottom row.
 
 ## Rendering
 
@@ -79,21 +81,24 @@ Cloud settings and positions are in units of 8 blocks, so they do not depend on 
 The field is 512 x 32 x 512 voxels of one unit, centred on the world origin, its bottom at `Config.cloudHeight`. The
 sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must match").
 
-1. Generation (`generate.comp` + `noise.glsl`): one invocation per voxel writes the voxel's opacity into an R8 3D
-   texture laid out (x, z, y): 1 where the noise is above the cutoff (opaque), a linear fade to 0 over `uSoftness` below
-   it (translucent shell), 0 elsewhere. The noise is the sum of the noise layers, each `snoise(position / scale +
-   seedOffset, time) * multiplier + offset` with the voxel centre in units; each layer has its own height band
-   (`uLayerBand`, in units above the field's bottom, which is the global `Config.cloudHeight`, so that height moves all
-   layers together); within the layer's fade distances inside the band's bottom and top its value falls linearly to its
-   minimum `offset - |multiplier|`, reached at the edge and kept outside the band. Parts of a band outside the field are
-   cut off. `snoise` is one of two noises in `noise.glsl`, the same for all layers (`Config.psrdNoise`, a uniform
-   branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex noise whose gradients rotate by the time
-   (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D simplex noise from webgl-noise (MIT,
-   header kept) with the time as its fourth axis, its spatial frequency and output contrast calibrated to 3D noise so
-   scales and cutoffs give similar feature sizes and coverage. `seedOffset` (`uSeedOffset`) is the same for all layers:
-   three values in 0..289 (the noises' period) from `java.util.Random(Config.seed)`, whose sequence the Java
-   specification fixes. So the same seed, morph time and position always give the same clouds (up to float differences
-   between GPUs).
+1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
+   summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows. There are two
+   snapshots in use, and `interpolate.comp` interpolates the noise linearly between them to the current morph time (see
+   Updates), then writes the voxel's opacity into an R8 3D texture: 1 where the noise is above the cutoff (opaque), a
+   linear fade to 0 over `uSoftness` below it (translucent shell), 0 elsewhere. The noise, not the opacity, is
+   interpolated, so the clouds reshape instead of cross-fading. The noise is the sum of the noise layers, each
+   `snoise(position / scale + seedOffset, time) * multiplier + offset` with the voxel centre in units; each layer has
+   its own height band (`uLayerBand`, in units above the field's bottom, which is the global `Config.cloudHeight`, so
+   that height moves all layers together); within the layer's fade distances inside the band's bottom and top its value
+   falls linearly to its minimum `offset - |multiplier|`, reached at the edge and kept outside the band. Parts of a band
+   outside the field are cut off. `snoise` is one of two noises in `noise.glsl`, the same for all layers
+   (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex noise whose
+   gradients rotate by the time (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D simplex noise
+   from webgl-noise (MIT, header kept) with the time as its fourth axis, its spatial frequency and output contrast
+   calibrated to 3D noise so scales and cutoffs give similar feature sizes and coverage. `seedOffset` (`uSeedOffset`) is
+   the same for all layers: three values in 0..289 (the noises' period) from `java.util.Random(Config.seed)`, whose
+   sequence the Java specification fixes. So the same seed, morph time and position always give the same clouds (up to
+   float differences between GPUs).
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
    (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
    full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
@@ -132,17 +137,20 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
      row's rank into the ordered command buffer: the faces before the camera's X forward, then the rest reversed
      (the split comes from the row offsets; the reversed command gets its mirror value). 32768 commands, many
      empty; command i has `baseInstance` i + 1, past the reserved mirror entry.
-4. Updates: `CloudRenderer.fieldChanged()` regenerates and remeshes the whole field on the next frame. Morphing:
-   `client/CloudTicker` (FML client tick, registered by `ClientProxy`) calls `CloudRenderer.tick()` once per tick
-   while a world is loaded and the game is not paused; it advances the morph time by `Config.morphSpeed * 0.005` per
-   second of game time (0.00025 per tick at the default speed 1). The time goes to `generate.comp` as the noise's
-   gradient rotation in radians, folded into 0..1000 for float precision as a triangle wave (up, then down), so it
-   never jumps; every 1000 units (56 hours of play at the default speed) the clouds just morph backwards for a while.
-   With psrdnoise the rotation repeats every 2 pi, so the clouds return to the same shape every 21 minutes at the
-   default speed.
-   While the speed is not 0, the whole field is regenerated and remeshed once per tick (20 per second, independent
-   of the frame rate; the change per tick is far below one opacity step); the whole field changes anyway, so there
-   are no partial updates.
+4. Updates: `CloudRenderer.fieldChanged()` regenerates both snapshots completely (from the current morph time and one
+   step later) and remeshes the whole field on the next frame; also when the morph speed changes. Morphing:
+   `client/CloudTicker` (FML client tick, registered by `ClientProxy`) calls `CloudRenderer.tick()` once per tick while
+   a world is loaded and the game is not paused; it advances the morph time by `Config.morphSpeed * 0.005` per second of
+   game time (0.00025 per tick at the default speed 1). The time goes to `generate.comp` as the noise's gradient
+   rotation in radians, folded into 0..1000 for float precision as a triangle wave (up, then down), so it never jumps;
+   every 1000 units (56 hours of play at the default speed) the clouds just morph backwards for a while. With psrdnoise
+   the rotation repeats every 2 pi, so the clouds return to the same shape every 21 minutes at the default speed.
+   Snapshots are `Config.interpolationTicks` ticks apart (default 40). While the speed is not 0, the voxels are
+   interpolated and the whole field remeshed once per tick (20 per second, independent of the frame rate; the change per
+   tick is far below one opacity step), and a third snapshot, one step after the second, is generated as far as the
+   interval has progressed, in whole workgroups of 8 rows, so its cost is spread over the interval's ticks. When the
+   morph time reaches the second snapshot, the three move on by one (the textures rotate; the old first one becomes the
+   new third), so the interpolation only ever uses complete snapshots.
 
 Lighting is a height ramp only: `0.88 + 0.12 * smoothstep(height)` times Minecraft's cloud colour.
 

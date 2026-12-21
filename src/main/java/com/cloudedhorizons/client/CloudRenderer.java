@@ -96,6 +96,7 @@ public final class CloudRenderer {
     private static final double SEED_RANGE = 289.0D;
 
     private static int generateProgram;
+    private static int interpolateProgram;
     private static int meshProgram;
     private static int meshScanProgram;
     private static int orderProgram;
@@ -104,6 +105,21 @@ public final class CloudRenderer {
     private static int faceVao;
     /** Voxel field, R8, layout (x, z, y). */
     private static int voxelTexture;
+    /**
+     * Three noise snapshots, R16F, layout (x, z, y): the summed noise at {@link #fromMorphTime} and
+     * {@link #toMorphTime}, both complete, which the voxels are interpolated between (see interpolate.comp), and the
+     * one after them at {@link #nextMorphTime}, generated a few rows per tick while the clouds morph ({@link #nextRows}
+     * done). When the morph time reaches the second, they move on by one: the third must be complete by then.
+     */
+    private static int noiseFromTexture;
+    private static int noiseToTexture;
+    private static int noiseNextTexture;
+    private static double fromMorphTime;
+    private static double toMorphTime;
+    private static double nextMorphTime;
+    private static int nextRows;
+    /** Set by {@link #tick()} when the morph time advanced; the voxels are interpolated again on the next frame. */
+    private static boolean morphed;
     /**
      * Faces (uvec2 each; all opaque lists, then all translucent lists), their indirect draw commands, the mesher's
      * write cursors (one uint per command), and per voxel the translucent faces before it in its row; see mesh.comp.
@@ -125,6 +141,7 @@ public final class CloudRenderer {
     private static int chunkBuffer;
 
     private static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate");
+    private static final GpuTimer INTERPOLATE_TIMER = new GpuTimer("field interpolate");
     private static final GpuTimer MESH_TIMER = new GpuTimer("field mesh");
     private static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces");
     private static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order");
@@ -177,11 +194,18 @@ public final class CloudRenderer {
                     return;
                 }
             }
+            boolean voxelsChanged = fieldDirty || morphed;
             if (fieldDirty) {
-                fieldDirty = false;
-                GENERATE_TIMER.begin();
-                generate();
-                GENERATE_TIMER.end();
+                startSnapshots();
+            } else if (morphed) {
+                advanceSnapshots();
+            }
+            fieldDirty = false;
+            morphed = false;
+            if (voxelsChanged) {
+                INTERPOLATE_TIMER.begin();
+                interpolate();
+                INTERPOLATE_TIMER.end();
                 MESH_TIMER.begin();
                 buildMesh();
                 MESH_TIMER.end();
@@ -208,11 +232,15 @@ public final class CloudRenderer {
             throw new IllegalStateException("OpenGL 4.3 is required (compute shaders, storage buffers, indirect draws)");
         }
         generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
+        interpolateProgram = Shaders.createComputeProgram("interpolate.comp");
         meshProgram = Shaders.createComputeProgram("mesh.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         orderProgram = Shaders.createComputeProgram("order.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
-        voxelTexture = createVoxelTexture();
+        voxelTexture = createVoxelTexture(GL30.GL_R8);
+        noiseFromTexture = createVoxelTexture(GL30.GL_R16F);
+        noiseToTexture = createVoxelTexture(GL30.GL_R16F);
+        noiseNextTexture = createVoxelTexture(GL30.GL_R16F);
         faceBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
@@ -282,7 +310,8 @@ public final class CloudRenderer {
         return buffer;
     }
 
-    private static int createVoxelTexture() {
+    /** A 3D texture of the field's size, layout (x, z, y), with the given single-channel format. */
+    private static int createVoxelTexture(int internalFormat) {
         int texture = GL11.glGenTextures();
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
         GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
@@ -291,7 +320,7 @@ public final class CloudRenderer {
         GL12.glTexImage3D(
                 GL12.GL_TEXTURE_3D,
                 0,
-                GL30.GL_R8,
+                internalFormat,
                 SIZE_X,
                 SIZE_Z,
                 LAYERS,
@@ -305,35 +334,100 @@ public final class CloudRenderer {
 
     /**
      * Called once per unpaused client tick (see {@link CloudTicker}): advances the morph time by one tick. While the
-     * clouds morph, the whole field is regenerated and remeshed on the next frame, so once per tick, not per frame:
-     * the changes per tick are far below one opacity step, so the steps do not show.
+     * clouds morph, the voxels are interpolated and remeshed on the next frame, so once per tick, not per frame: the
+     * changes per tick are far below one opacity step, so the steps do not show.
      */
     static void tick() {
         if (Config.morphSpeed != 0.0D) {
             morphTime += Config.morphSpeed * MORPH_UNITS_PER_SECOND / 20.0D;
-            fieldDirty = true;
+            morphed = true;
         }
     }
 
+    /** Morph time between two noise snapshots: {@link Config#interpolationTicks} ticks at the current speed. */
+    private static double snapshotStep() {
+        return Config.morphSpeed * MORPH_UNITS_PER_SECOND / 20.0D * Config.interpolationTicks;
+    }
+
+    /** How far the morph time is from the first snapshot to the second: 0 at the first, 1 at the second. */
+    private static double interpolationFactor() {
+        double span = toMorphTime - fromMorphTime;
+        return span == 0.0D ? 0.0D : (morphTime - fromMorphTime) / span;
+    }
+
     /**
-     * The morph time folded into 0..{@link #MAX_NOISE_TIME}, so the float in the shader keeps its precision over long
+     * Generates the first two snapshots completely, from the current morph time on, and starts the third; after a
+     * setting changed.
+     */
+    private static void startSnapshots() {
+        fromMorphTime = morphTime;
+        toMorphTime = morphTime + snapshotStep();
+        nextMorphTime = toMorphTime + snapshotStep();
+        GENERATE_TIMER.begin();
+        generate(noiseFromTexture, fromMorphTime, 0, SIZE_Z);
+        generate(noiseToTexture, toMorphTime, 0, SIZE_Z);
+        GENERATE_TIMER.end();
+        nextRows = 0;
+    }
+
+    /**
+     * After the morph time advanced: generates the third snapshot as far as the interval has progressed, so it is
+     * spread evenly over the interval's ticks, and moves on to the next interval when the morph time reaches the
+     * second.
+     */
+    private static void advanceSnapshots() {
+        double factor = interpolationFactor();
+        if (factor < 0.0D) {
+            // The morph time went backwards past the first snapshot; start over from here.
+            startSnapshots();
+            return;
+        }
+        GENERATE_TIMER.begin();
+        while (factor >= 1.0D) {
+            // Finish the third snapshot and move on by one; the old first one is free for the new third.
+            generate(noiseNextTexture, nextMorphTime, nextRows, SIZE_Z);
+            int texture = noiseFromTexture;
+            noiseFromTexture = noiseToTexture;
+            noiseToTexture = noiseNextTexture;
+            noiseNextTexture = texture;
+            fromMorphTime = toMorphTime;
+            toMorphTime = nextMorphTime;
+            nextMorphTime = toMorphTime + snapshotStep();
+            nextRows = 0;
+            factor = interpolationFactor();
+        }
+        // Whole workgroups of rows (8, see generate.comp).
+        int rows = Math.min(SIZE_Z, (int) Math.ceil(factor * SIZE_Z / 8.0D) * 8);
+        generate(noiseNextTexture, nextMorphTime, nextRows, rows);
+        nextRows = Math.max(nextRows, rows);
+        GENERATE_TIMER.end();
+    }
+
+    /**
+     * A morph time folded into 0..{@link #MAX_NOISE_TIME}, so the float in the shader keeps its precision over long
      * sessions: it runs up and down (a triangle wave) instead of wrapping, so the clouds never jump; every
      * MAX_NOISE_TIME units they just morph backwards for a while (56 hours of play at the default speed).
      */
-    private static double noiseTime() {
+    private static double noiseTime(double time) {
         // Floor-based modulo: also in 0..2 * MAX_NOISE_TIME for negative speeds, where % would go negative.
         double period = 2.0D * MAX_NOISE_TIME;
-        double folded = morphTime - Math.floor(morphTime / period) * period;
+        double folded = time - Math.floor(time / period) * period;
         return MAX_NOISE_TIME - Math.abs(MAX_NOISE_TIME - folded);
     }
 
-    /** Fills the voxel texture (see generate.comp). */
-    private static void generate() {
-        // Layered: bind the whole 3D texture, not a single 2D layer, so one dispatch writes every voxel.
-        GL42.glBindImageTexture(0, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
+    /**
+     * Writes the noise snapshot for a morph time into a noise texture, for the Z rows from {@code firstRow} up to (not
+     * including) {@code endRow}, both multiples of 8 (see generate.comp).
+     */
+    private static void generate(int texture, double snapshotMorphTime, int firstRow, int endRow) {
+        if (endRow <= firstRow) {
+            return;
+        }
+        // Layered: bind the whole 3D texture, not a single 2D layer, so one dispatch writes every layer.
+        GL42.glBindImageTexture(0, texture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
         GL20.glUseProgram(generateProgram);
-        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uSoftness"), (float) Config.softness);
-        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime());
+        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uTime"), (float) noiseTime(snapshotMorphTime));
+        GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uRowOffset"), firstRow);
         GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uPsrdNoise"), Config.psrdNoise ? 1 : 0);
         // java.util.Random's sequence is fixed by its specification, so a seed gives the same offset everywhere.
         Random seedRandom = new Random(Config.seed);
@@ -343,7 +437,6 @@ public final class CloudRenderer {
                 (float) (seedRandom.nextDouble() * SEED_RANGE),
                 (float) (seedRandom.nextDouble() * SEED_RANGE));
         CloudType cloudType = Config.cloudType;
-        GL20.glUniform1f(GL20.glGetUniformLocation(generateProgram, "uCutoff"), (float) cloudType.cutoff);
         GL20.glUniform1i(GL20.glGetUniformLocation(generateProgram, "uNoiseLayers"), cloudType.noiseLayers.size());
         for (int i = 0; i < cloudType.noiseLayers.size(); i++) {
             NoiseLayer layer = cloudType.noiseLayers.get(i);
@@ -365,10 +458,28 @@ public final class CloudRenderer {
                     (float) layer.fadeBottom,
                     (float) layer.fadeTop);
         }
+        GL43.glDispatchCompute(SIZE_X / 8, (endRow - firstRow) / 8, LAYERS / 4);
+        // The noise is read by interpolate.comp through imageLoad.
+        GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
+        GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
+    }
+
+    /** Fills the voxel texture from the two noise snapshots at the current morph time (see interpolate.comp). */
+    private static void interpolate() {
+        GL42.glBindImageTexture(0, noiseFromTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
+        GL42.glBindImageTexture(1, noiseToTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
+        GL42.glBindImageTexture(2, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
+        GL20.glUseProgram(interpolateProgram);
+        float factor = (float) Math.max(0.0D, Math.min(1.0D, interpolationFactor()));
+        GL20.glUniform1f(GL20.glGetUniformLocation(interpolateProgram, "uFactor"), factor);
+        GL20.glUniform1f(GL20.glGetUniformLocation(interpolateProgram, "uSoftness"), (float) Config.softness);
+        GL20.glUniform1f(GL20.glGetUniformLocation(interpolateProgram, "uCutoff"), (float) Config.cloudType.cutoff);
         GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
-        GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
+        GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
+        GL42.glBindImageTexture(1, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
+        GL42.glBindImageTexture(2, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
     }
 
     /** Builds the face buffer and the draw commands from the voxel texture (see mesh.comp). */
