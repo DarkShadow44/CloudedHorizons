@@ -2,6 +2,7 @@ package com.cloudedhorizons.client;
 
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL33;
+import org.lwjgl.opengl.GL42;
 
 import com.cloudedhorizons.CloudedHorizons;
 
@@ -9,7 +10,8 @@ import com.cloudedhorizons.CloudedHorizons;
  * Measures the GPU time of a section of the frame with {@code GL_TIME_ELAPSED} queries while {@link #enabled} is on
  * ({@code /clouds profile}), and logs the average and maximum every {@link #LOG_INTERVAL_MS}. The results are read
  * from a ring of queries a few frames later, once they are available, so measuring never stalls the CPU. Sections
- * must not nest (one time query at a time).
+ * must not nest (one time query at a time). While measuring, each section ends with a full memory barrier: without
+ * it, a small compute dispatch can still be running when the query ends, and its time shows up in the next section.
  */
 final class GpuTimer {
 
@@ -57,6 +59,7 @@ final class GpuTimer {
         if (!measuring) {
             return;
         }
+        GL42.glMemoryBarrier(GL42.GL_ALL_BARRIER_BITS);
         GL15.glEndQuery(GL33.GL_TIME_ELAPSED);
         next = (next + 1) % QUERIES;
         running++;
