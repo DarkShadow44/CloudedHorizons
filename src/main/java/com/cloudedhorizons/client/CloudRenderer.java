@@ -38,6 +38,8 @@ public final class CloudRenderer {
     static int drawProgram;
     /** The world's only LOD level for now; null until the first frame. */
     private static CloudLodLevel worldLevel;
+    /** The mesh of all levels; null until the first frame. */
+    private static CloudMesh mesh;
 
     static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate");
     static final GpuTimer INTERPOLATE_TIMER = new GpuTimer("field interpolate");
@@ -97,7 +99,9 @@ public final class CloudRenderer {
                     return;
                 }
             }
-            worldLevel.update(morphTime, morphed);
+            if (worldLevel.update(morphTime, morphed)) {
+                mesh.build(worldLevel);
+            }
             morphed = false;
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
             // below Y 128 (before the entities).
@@ -105,7 +109,7 @@ public final class CloudRenderer {
             double cameraX = camera.lastTickPosX + (camera.posX - camera.lastTickPosX) * partialTicks;
             double cameraY = camera.lastTickPosY + (camera.posY - camera.lastTickPosY) * partialTicks;
             double cameraZ = camera.lastTickPosZ + (camera.posZ - camera.lastTickPosZ) * partialTicks;
-            worldLevel.draw(world.getCloudColour(partialTicks), cameraX, cameraY - Config.cloudHeight, cameraZ);
+            mesh.draw(world.getCloudColour(partialTicks), cameraX, cameraY - Config.cloudHeight, cameraZ);
         } finally {
             GL20.glUseProgram(program);
             GL30.glBindVertexArray(vao);
@@ -127,6 +131,7 @@ public final class CloudRenderer {
         orderProgram = Shaders.createComputeProgram("order.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
         worldLevel = new CloudLodLevel();
+        mesh = new CloudMesh(worldLevel);
     }
 
     /**

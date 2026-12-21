@@ -70,15 +70,16 @@ same change. Details that only matter inside one file belong in that file's comm
 
 `client/CloudRenderer` is the entry from the mixin and owns what all LOD levels share: the programs (compiled by
 `client/Shaders`), the morph time and the GPU timers. `client/CloudLodLevel` is one LOD level: a grid of voxels of one
-size, made of chunks, with its mesh and all its GPU objects (snapshot and voxel textures, buffers, vertex array,
-chunks). Its chunks share the textures, so faces are culled across chunk borders, and the face buffer and commands, so a
-level is one draw per list. For now there is one level, the world's. On the first frame `CloudRenderer` checks for
-OpenGL 4.3, compiles the programs and creates the world's level; any failure disables the clouds for the session. Every
-frame it pushes the GL state, brings the level up to the morph time (`CloudLodLevel.update`), and draws it
-(`CloudLodLevel.draw`) with the camera position (interpolated from `mc.renderViewEntity`, because
-`RenderManager.renderPos*` is not set yet when the clouds are drawn below Y 128) and Minecraft's matrices and cloud
-colour. Afterwards it restores the state (program and vertex array by hand, they are not in the attribute stack) and
-leaves the current colour white like vanilla.
+size, made of chunks, with its snapshot and voxel textures; its chunks share them, so faces are culled across chunk
+borders. `client/CloudMesh` is the mesh of all levels: one face buffer, one array of draw commands and one translucent
+order, so all levels are drawn with two draws (opaque, translucent). For now there is one level, the world's. On the
+first frame `CloudRenderer` checks for OpenGL 4.3, compiles the programs and creates the world's level and the mesh; any
+failure disables the clouds for the session. Every frame it pushes the GL state, brings the level up to the morph time
+(`CloudLodLevel.update`), rebuilds the mesh if the voxels changed (`CloudMesh.build`), and draws it (`CloudMesh.draw`)
+with the camera position (interpolated from `mc.renderViewEntity`, because `RenderManager.renderPos*` is not set yet
+when the clouds are drawn below Y 128) and Minecraft's matrices and cloud colour. Afterwards it restores the state
+(program and vertex array by hand, they are not in the attribute stack) and leaves the current colour white like
+vanilla.
 
 Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
 
@@ -127,7 +128,7 @@ sizes are constants in `CloudLodLevel` and repeated in the shaders (marked "must
    at the command's `baseInstance`, so it is a value per command: 0 draws the range forward, otherwise face f is
    drawn as `aMirror - 1 - f` (reversed ranges for the back-to-front order; GL 4.2, no draw parameters
    extension). Entry 0 of the mirror buffer is always 0, so the commands with `baseInstance` 0 (the opaque ones)
-   are drawn forward. A chunk buffer (one `ivec4` per `CloudChunk`, written once by `CloudLodLevel`) gives each
+   are drawn forward. A chunk buffer (one `ivec4` per `CloudChunk`, written once by `CloudMesh`) gives each
    chunk's origin in blocks and its voxel size. Positions are computed relative to the camera in field coordinates
    (Y from the field bottom, so moving the field only changes the camera uniforms): chunk origin minus the camera's
    whole blocks in integers, then the camera's fraction in floats, so they stay exact far from the world origin. Two
