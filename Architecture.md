@@ -34,9 +34,9 @@ same change. Details that only matter inside one file belong in that file's comm
 - `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
   client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `morph [speed]` shows or
   sets `Config.morphSpeed` and saves it, `seed [seed]` likewise `Config.seed`. `profile` toggles `client/GpuTimer`:
-  `GL_TIME_ELAPSED` queries around the field update (generate + mesh), the opaque draw, the translucent order pass and
-  the translucent draw, read back a few frames later from a ring of queries (no stall), average and maximum logged every
-  2 seconds. Off by default.
+  `GL_TIME_ELAPSED` queries around the field generation, the field meshing, the opaque draw, the translucent order pass
+  and the translucent draw, read back a few frames later from a ring of queries (no stall), average and maximum logged
+  every 2 seconds. Off by default.
 - `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
   flySpeed / 0.05, so fly speed also affects vertical flight.
 

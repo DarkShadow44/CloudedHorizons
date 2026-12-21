@@ -124,7 +124,8 @@ public final class CloudRenderer {
     /** One {@link CloudChunk} record per chunk; see mesh.vsh. */
     private static int chunkBuffer;
 
-    private static final GpuTimer FIELD_TIMER = new GpuTimer("field update (generate + mesh)");
+    private static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate");
+    private static final GpuTimer MESH_TIMER = new GpuTimer("field mesh");
     private static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces");
     private static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order");
     private static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces");
@@ -178,10 +179,12 @@ public final class CloudRenderer {
             }
             if (fieldDirty) {
                 fieldDirty = false;
-                FIELD_TIMER.begin();
+                GENERATE_TIMER.begin();
                 generate();
+                GENERATE_TIMER.end();
+                MESH_TIMER.begin();
                 buildMesh();
-                FIELD_TIMER.end();
+                MESH_TIMER.end();
             }
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
             // below Y 128 (before the entities).
