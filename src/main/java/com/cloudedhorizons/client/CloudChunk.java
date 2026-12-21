@@ -3,7 +3,7 @@ package com.cloudedhorizons.client;
 import java.nio.IntBuffer;
 
 /**
- * A chunk of {@link CloudRenderer#CHUNK_SIZE} x {@link CloudRenderer#CHUNK_SIZE} voxel columns. Faces store their voxel
+ * A chunk of {@link CloudLodLevel#CHUNK_SIZE} x {@link CloudLodLevel#CHUNK_SIZE} voxel columns. Faces store their voxel
  * position inside the chunk and the chunk's index; the chunk's record in the chunk buffer turns that into a world
  * position (see mesh.vsh).
  */

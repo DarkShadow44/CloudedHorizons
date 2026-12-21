@@ -23,7 +23,7 @@ uniform vec2 uLayerMulOffset[MAX_NOISE_LAYERS]; // layer value = noise * x + y
 uniform vec2 uLayerBand[MAX_NOISE_LAYERS];      // height band in units: bottom above the field's bottom (x), height (y)
 uniform vec2 uLayerFade[MAX_NOISE_LAYERS];      // fall-off in units inside the band's bottom (x) and top (y)
 
-const vec2 ORIGIN_XZ = vec2(-256.0); // field's minimum corner in units, centred on the world origin; must match CloudRenderer
+const vec2 ORIGIN_XZ = vec2(-256.0); // field's minimum corner in units, centred on the world origin; must match CloudLodLevel
 
 void main() {
     ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(0, uRowOffset, 0); // (x, z, y)

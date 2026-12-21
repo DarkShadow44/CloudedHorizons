@@ -34,11 +34,44 @@ Steps:
 - [ ] Levels: per-level textures with cubic voxels, snapped origins, hole chunks skipped, centred on 0/0 (the
   debug mode is the first version).
 - [ ] Render distance: fade out at the render distance (default 4096 blocks).
+- [ ] Update budget: not every chunk every tick. Per tick, regenerate and remesh at most N chunks: chunks entering a
+  window first, then the ones with the oldest morph time near the camera; far levels less often. While morphing,
+  each chunk then advances in larger, rarer steps; neighbours briefly at different morph times can show a small
+  step at their border until both are updated.
 - [ ] Follow the camera: toroidal addressing, generate only the chunks entering a level. Keep centring on 0/0 as
   a debug setting.
 - [ ] Meshing over several frames, if remeshing in one frame is too slow: double-buffer the face buffer and
   commands, draw the finished set while the other is built, swap when complete.
 - [ ] Frustum culling: a compute pass sets `instanceCount` to 0 for chunks outside the view.
+
+## Clouds and priorities
+
+Decided design (2026-12-21). Several clouds can be in the world; they merge at generation, so meshing and drawing
+only ever see one continuous grid per level and there are no seams between clouds.
+
+- The chunk grid is world-global: chunk (cx, cz) of a level always covers the same world area, so a chunk's voxels
+  are a pure function of seed, morph time, world position and the clouds there. Only the window of chunks that exist
+  follows the camera (see Chunks and LOD).
+- A cloud: a square area in X/Z (in units), a `CloudType` and a priority.
+- Each voxel uses the highest-priority cloud covering it. Within a global drop-off distance of its square's edge
+  (config, in units, default 32), a cloud blends linearly into what is below it. The summed noise (before the
+  cutoff) is blended, so shapes reshape into each other instead of cross-fading. Going through the clouds covering a
+  position from lowest to highest priority:
+  `w = clamp(distance to the square's edge / dropOff, 0, 1)`, `v = mix(below, value, w)`, where `below` is the result
+  of the clouds beneath, or the cloud's own minimum (sum of `offset - |multiplier|` over its layers) if there is none,
+  so a cloud alone fades out to empty sky at its edge. Corners where several squares overlap follow from the same
+  fold.
+- Cost: evaluate from the highest priority down and stop once a weight reaches 1. Inside a cloud that is exactly one
+  cloud's noise; only the drop-off strips evaluate two or more.
+- Everything is per voxel in units in `generate.comp`, so every LOD level evaluates the same function.
+- Later, from the `rain` branch Todo: wind and rain strength per cloud, weakening towards the cloud's edge.
+
+Steps:
+
+- [ ] Cloud list (area, type, priority) and the global drop-off setting; one default cloud covering everything.
+- [ ] `generate.comp`: the cloud types of the clouds that can reach the field (uniforms or a storage buffer), the
+  priority fold with the drop-off blend.
+- [ ] Editing clouds (where they come from: config, world data, commands) is still open.
 
 ## Transparency: back-to-front grid order
 

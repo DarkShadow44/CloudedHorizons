@@ -21,8 +21,8 @@ layout(local_size_x = 512) in; // one row along X; must match DIMS.x. Workgroups
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
 
-const ivec3 DIMS = ivec3(512, 32, 512); // voxel counts (x, y, z); must match CloudRenderer
-const int CHUNK_SIZE = 32;              // chunk size in voxels along X and Z; must match CloudRenderer
+const ivec3 DIMS = ivec3(512, 32, 512); // voxel counts (x, y, z); must match CloudLodLevel
+const int CHUNK_SIZE = 32;              // chunk size in voxels along X and Z; must match CloudLodLevel
 const int CHUNKS_X = DIMS.x / CHUNK_SIZE;
 const int CHUNKS = CHUNKS_X * (DIMS.z / CHUNK_SIZE);
 
