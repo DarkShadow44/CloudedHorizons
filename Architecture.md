@@ -34,9 +34,9 @@ same change. Details that only matter inside one file belong in that file's comm
 - `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
   client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `morph [speed]` shows or
   sets `Config.morphSpeed` and saves it, `seed [seed]` likewise `Config.seed`. `profile` toggles `client/GpuTimer`:
-  `GL_TIME_ELAPSED` queries around the noise generation, the interpolation, the field meshing, the opaque draw, the
-  translucent order pass and the translucent draw, read back a few frames later from a ring of queries (no stall),
-  average and maximum logged every 2 seconds. Off by default.
+  `GL_TIME_ELAPSED` queries around the noise generation, the interpolation, the four mesh steps (clear, count, scan,
+  write), the opaque draw, the translucent order pass and the translucent draw, read back a few frames later from a ring
+  of queries (no stall), average and maximum logged every 2 seconds. Off by default.
 - `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
   flySpeed / 0.05, so fly speed also affects vertical flight.
 
@@ -111,12 +111,13 @@ sizes are constants in `CloudRenderer` and repeated in the shaders (marked "must
      ones. The face buffer holds the lists back to back in that order, each contiguous. It is sized for 6 faces per
      voxel; a voxel is in only one list, so it can never overflow.
    - Meshing is count, scan, write, with no readback, one workgroup per row (the workgroup size in `mesh.comp` must
-     equal X, 512): `mesh.comp` with `uCount` adds each list's vertex count to its command, `mesh_scan.comp` sets
-     the commands' first vertices so the lists follow each other (a running sum over all commands in one invocation)
-     and resets the write cursors, and `mesh.comp` without `uCount` writes the faces into the lists' ranges: opaque
-     voxels reserve their faces with one `atomicAdd` on their list's cursor, translucent voxels take their place in
-     the row from a prefix sum over the row in shared memory. The write pass also stores, per voxel, the translucent
-     faces before it in its row (row offsets, to split rows for the back-to-front order).
+     equal X, 512): `mesh.comp` with `uCount` adds each list's vertex count to its command, `mesh_scan.comp` sets the
+     commands' first vertices so the lists follow each other (an exclusive prefix sum in one workgroup of 1024: each
+     invocation sums a block of commands, the block sums are scanned in shared memory, then each invocation sets its
+     block's first vertices) and resets the write cursors, and `mesh.comp` without `uCount` writes the faces into the
+     lists' ranges: opaque voxels reserve their faces with one `atomicAdd` on their list's cursor, translucent voxels
+     take their place in the row from a prefix sum over the row in shared memory. The write pass also stores, per voxel,
+     the translucent faces before it in its row (row offsets, to split rows for the back-to-front order).
 3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling. `gl_VertexID` (which includes the command's first vertex)
    selects the face and the corner of its two triangles. The only vertex attribute, `aMirror`, is instanced and read
    at the command's `baseInstance`, so it is a value per command: 0 draws the range forward, otherwise face f is

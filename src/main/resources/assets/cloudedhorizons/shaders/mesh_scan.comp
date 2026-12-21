@@ -1,9 +1,14 @@
 #version 430 core
-// Runs between the count and write passes of mesh.comp, as a single invocation. Places the face lists one after the
-// other in the face buffer, in command order (all opaque lists, then all translucent lists), by setting the commands'
-// first vertices from the counts, and resets the write cursors.
+// Runs between the count and write passes of mesh.comp, as one workgroup. Places the face lists one after the other
+// in the face buffer, in command order (all opaque lists, then all translucent lists), by setting the commands' first
+// vertices from the counts (an exclusive prefix sum), and resets the write cursors.
+//
+// Each invocation takes a contiguous block of commands: it sums the block's counts, the block sums are scanned in
+// shared memory, then each invocation walks its block again and sets the first vertices from its block's offset.
 
-layout(local_size_x = 1) in;
+layout(local_size_x = 1024) in; // must match SCAN_SIZE
+
+const uint SCAN_SIZE = 1024u;
 
 // DrawArraysIndirectCommand; see mesh.comp.
 struct Command {
@@ -15,9 +20,36 @@ struct Command {
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) writeonly buffer Cursors { uint cursors[]; };
 
+shared uint blockSums[SCAN_SIZE];
+
 void main() {
-    uint first = 0u;
-    for (int i = 0; i < commands.length(); i++) {
+    uint total = uint(commands.length());
+    uint blockSize = (total + SCAN_SIZE - 1u) / SCAN_SIZE;
+    uint id = gl_LocalInvocationID.x;
+    uint start = min(id * blockSize, total);
+    uint end = min(start + blockSize, total);
+
+    uint sum = 0u;
+    for (uint i = start; i < end; i++) {
+        sum += commands[i].count;
+    }
+    blockSums[id] = sum;
+    memoryBarrierShared();
+    barrier();
+
+    // Inclusive scan of the block sums (Hillis-Steele). Every invocation takes part, so the barriers are in uniform
+    // control flow.
+    for (uint offset = 1u; offset < SCAN_SIZE; offset <<= 1) {
+        uint add = id >= offset ? blockSums[id - offset] : 0u;
+        memoryBarrierShared();
+        barrier();
+        blockSums[id] += add;
+        memoryBarrierShared();
+        barrier();
+    }
+
+    uint first = blockSums[id] - sum; // exclusive: the vertices of all blocks before this one
+    for (uint i = start; i < end; i++) {
         commands[i].first = first;
         first += commands[i].count;
         cursors[i] = 0u;

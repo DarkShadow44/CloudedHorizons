@@ -142,7 +142,10 @@ public final class CloudRenderer {
 
     private static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate");
     private static final GpuTimer INTERPOLATE_TIMER = new GpuTimer("field interpolate");
-    private static final GpuTimer MESH_TIMER = new GpuTimer("field mesh");
+    private static final GpuTimer MESH_CLEAR_TIMER = new GpuTimer("mesh clear");
+    private static final GpuTimer MESH_COUNT_TIMER = new GpuTimer("mesh count");
+    private static final GpuTimer MESH_SCAN_TIMER = new GpuTimer("mesh scan");
+    private static final GpuTimer MESH_WRITE_TIMER = new GpuTimer("mesh write");
     private static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces");
     private static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order");
     private static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces");
@@ -206,9 +209,7 @@ public final class CloudRenderer {
                 INTERPOLATE_TIMER.begin();
                 interpolate();
                 INTERPOLATE_TIMER.end();
-                MESH_TIMER.begin();
                 buildMesh();
-                MESH_TIMER.end();
             }
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
             // below Y 128 (before the entities).
@@ -485,9 +486,11 @@ public final class CloudRenderer {
     /** Builds the face buffer and the draw commands from the voxel texture (see mesh.comp). */
     private static void buildMesh() {
         // Start both lists empty again.
+        MESH_CLEAR_TIMER.begin();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL15.glBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0L, COMMANDS);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+        MESH_CLEAR_TIMER.end();
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, voxelTexture);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
@@ -497,22 +500,28 @@ public final class CloudRenderer {
         int count = GL20.glGetUniformLocation(meshProgram, "uCount");
 
         // Count the faces of each list. One workgroup per row.
+        MESH_COUNT_TIMER.begin();
         GL20.glUseProgram(meshProgram);
         GL20.glUniform1i(count, 1);
         GL43.glDispatchCompute(1, SIZE_Z, LAYERS);
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        MESH_COUNT_TIMER.end();
 
         // Place the lists after each other and reset the cursors.
+        MESH_SCAN_TIMER.begin();
         GL20.glUseProgram(meshScanProgram);
         GL43.glDispatchCompute(1, 1, 1);
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        MESH_SCAN_TIMER.end();
 
         // Write the faces into their lists.
+        MESH_WRITE_TIMER.begin();
         GL20.glUseProgram(meshProgram);
         GL20.glUniform1i(count, 0);
         GL43.glDispatchCompute(1, SIZE_Z, LAYERS);
         // The faces are read by the vertex shader, the draw commands by the indirect draws.
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
+        MESH_WRITE_TIMER.end();
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);

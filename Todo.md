@@ -71,8 +71,10 @@ Steps, one commit each:
   the row offsets.
 - [ ] Measure with `/clouds profile` against the unordered draw; the translucent cost is mostly fill (2.5 ms at
   softness 0.31, 0.44 ms at 0.1 at 4K), the order should add little.
+- [x] Parallelise `mesh_scan.comp`: as one invocation over all commands it took 3.5 ms of the 3.9 ms of meshing; now
+  a prefix sum in one workgroup of 1024.
 - [ ] If the command count hurts (32768 now, ~28k with 3 levels, ~140k with tall clouds): skip empty rows while
-  keeping the order, and parallelise `mesh_scan.comp` (one invocation over all commands).
+  keeping the order.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
 
 ## Later
