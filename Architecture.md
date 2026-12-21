@@ -72,23 +72,27 @@ same change. Details that only matter inside one file belong in that file's comm
 `client/Shaders`), the morph time and the GPU timers. `client/CloudLodLevel` is one LOD level: a grid of voxels of one
 size, made of chunks, with its snapshot and voxel textures; its chunks share them, so faces are culled across chunk
 borders. `client/CloudMesh` is the mesh of all levels: one face buffer, one array of draw commands and one translucent
-order, so all levels are drawn with two draws (opaque, translucent). For now there is one level, the world's. On the
-first frame `CloudRenderer` checks for OpenGL 4.3, compiles the programs and creates the world's level and the mesh; any
-failure disables the clouds for the session. Every frame it pushes the GL state, brings the level up to the morph time
-(`CloudLodLevel.update`), rebuilds the mesh if the voxels changed (`CloudMesh.build`), and draws it (`CloudMesh.draw`)
-with the camera position (interpolated from `mc.renderViewEntity`, because `RenderManager.renderPos*` is not set yet
-when the clouds are drawn below Y 128) and Minecraft's matrices and cloud colour. Afterwards it restores the state
-(program and vertex array by hand, they are not in the attribute stack) and leaves the current colour white like
-vanilla.
+order, so all levels are drawn with two draws (opaque, translucent). The levels are meshed and ordered level by level
+into the shared buffers (each into its own ranges), and the translucent order puts the coarsest level first. On the
+first frame `CloudRenderer` checks for OpenGL 4.3, compiles the programs and creates the levels and the mesh; any
+failure disables the clouds for the session. Every frame it pushes the GL state, brings the levels up to the morph time
+(`CloudLodLevel.update`), rebuilds the mesh if any level's voxels changed (`CloudMesh.build`), and draws it
+(`CloudMesh.draw`) with the camera position (interpolated from `mc.renderViewEntity`, because `RenderManager.renderPos*`
+is not set yet when the clouds are drawn below Y 128) and Minecraft's matrices and cloud colour. Afterwards it restores
+the state (program and vertex array by hand, they are not in the attribute stack) and leaves the current colour white
+like vanilla.
 
 Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
 
-A LOD level L (`new CloudLodLevel(L)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): 512 x 512 voxel columns
-and `HEIGHT_UNITS / 2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a multiple of 4,
-so levels 0 to 3. Its origin is centred on the world origin for now, its bottom at `Config.cloudHeight`. For now
-there is only level 0: 512 x 32 x 512 voxels of one unit. The 512 x 512 columns are constants in `CloudLodLevel`
-and repeated in the shaders (marked "must match"); the layers, origin and voxel size are uniforms (`uLayers`,
-`uOriginUnits`, `uVoxelUnits`).
+A LOD level L (`new CloudLodLevel(L)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): 256 x 256 voxel columns
+(8 x 8 chunks) and `HEIGHT_UNITS / 2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a
+multiple of 4, so levels 0 to 3. Each level is twice as wide as the one before; `CloudRenderer` creates as many as
+are needed for the coarsest to reach `REACH` (4096 blocks, 256 Minecraft chunks) from its centre: levels 0 to 2,
+2048 / 4096 / 8192 blocks wide. For now all levels are centred on the world origin, their bottom at
+`Config.cloudHeight`. The 256 x 256 columns are constants in `CloudLodLevel` and repeated in the shaders (marked
+"must match"); the layers, origin and voxel size are uniforms (`uLayers`, `uOriginUnits`, `uVoxelUnits`). A level's
+hole is the area of the next finer level: its voxels count as empty for meshing (`uHole` in `mesh.comp`), so every
+place is drawn by exactly one level, and the finer level draws it.
 
 1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
    summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows. There are two

@@ -17,17 +17,21 @@
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8. Must
 // match mesh.vsh.
 
-layout(local_size_x = 512) in; // one row along X; must match SIZE_X. Workgroups: (1, z, y)
+layout(local_size_x = 256) in; // one row along X; must match SIZE_X. Workgroups: (1, z, y)
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
 
-const int SIZE_X = 512;    // voxels along X and Z; must match CloudLodLevel
-const int SIZE_Z = 512;
+const int SIZE_X = 256;    // voxels along X and Z; must match CloudLodLevel
+const int SIZE_Z = 256;
 const int CHUNK_SIZE = 32; // chunk size in voxels along X and Z; must match CloudLodLevel
 const int CHUNKS_X = SIZE_X / CHUNK_SIZE;
-const int CHUNKS = CHUNKS_X * (SIZE_Z / CHUNK_SIZE);
 
-uniform int uLayers; // the level's voxel layers
+// Runs once per LOD level; all levels share the face buffer, the commands and the row offsets.
+uniform int uLayers;         // the level's voxel layers
+uniform int uChunkBase;      // index of the level's first chunk (and its opaque command) among all levels' chunks
+uniform int uRowCommandBase; // index of the command of the level's first row
+uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
+uniform ivec4 uHole;         // the finer level's area in this level's voxels (x0, z0, x1, z1), counts as empty
 
 layout(std430, binding = 0) writeonly buffer Faces { uvec2 faces[]; };
 // DrawArraysIndirectCommand; only the vertex count is written here.
@@ -37,10 +41,11 @@ struct Command {
     uint first;
     uint baseInstance;
 };
-// All chunks' opaque commands, then all rows' translucent commands: chunk, or CHUNKS + y * SIZE_Z + z.
+// All levels' chunks' opaque commands (chunk), then all levels' rows' translucent commands (row command base +
+// y * SIZE_Z + z).
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) buffer Cursors { uint cursors[]; }; // faces written per command, reset by mesh_scan.comp
-// Per voxel (row * SIZE_X + x): translucent faces before it in its row.
+// Per voxel (row offset base + row * SIZE_X + x): translucent faces before it in its row.
 layout(std430, binding = 3) writeonly buffer RowOffsets { uint rowOffsets[]; };
 
 uniform bool uCount; // count pass: only count the faces
@@ -55,8 +60,9 @@ const ivec3 DIRS[6] = ivec3[6](
 const float OPAQUE = 254.5 / 255.0;
 
 float opacity(ivec3 voxel) {
-    // Outside of the field counts as empty
+    // Outside of the level counts as empty, and so does the hole, which the finer level draws.
     if (any(lessThan(voxel, ivec3(0))) || any(greaterThanEqual(voxel, ivec3(SIZE_X, uLayers, SIZE_Z)))) return 0.0;
+    if (all(greaterThanEqual(voxel.xz, uHole.xy)) && all(lessThan(voxel.xz, uHole.zw))) return 0.0;
 
     return texelFetch(uVoxels, voxel.xzy, 0).r;
 }
@@ -87,9 +93,9 @@ void main() {
     }
     uint faceCount = uint(bitCount(mask));
     bool opaque = alpha > OPAQUE;
-    int chunk = voxel.z / CHUNK_SIZE * CHUNKS_X + voxel.x / CHUNK_SIZE;
+    int chunk = uChunkBase + voxel.z / CHUNK_SIZE * CHUNKS_X + voxel.x / CHUNK_SIZE;
     int row = voxel.y * SIZE_Z + voxel.z;
-    int command = opaque ? chunk : CHUNKS + row;
+    int command = opaque ? chunk : uRowCommandBase + row;
     if (uCount) {
         if (faceCount > 0u) atomicAdd(commands[command].count, faceCount * 6u);
         return;
@@ -116,6 +122,6 @@ void main() {
         barrier();
     }
     uint before = rowSums[x] - translucent;
-    rowOffsets[row * SIZE_X + voxel.x] = before;
+    rowOffsets[uRowOffsetBase + row * SIZE_X + voxel.x] = before;
     if (translucent > 0u) writeFaces(commands[command].first / 6u + before, voxel, chunk, mask, alpha);
 }

@@ -14,8 +14,9 @@ import com.cloudedhorizons.Config;
 
 /**
  * GPU cloud renderer (needs OpenGL 4.3), the entry from the mixins. Owns what all LOD levels share: the programs, the
- * morph time and the GPU timers. For now there is one level, the world's ({@link CloudLodLevel}), created on the first
- * frame.
+ * morph time and the GPU timers, and the levels ({@link CloudLodLevel}) with their mesh ({@link CloudMesh}), created on
+ * the first frame: as many levels as are needed to reach {@link #REACH} blocks from the world origin, where the levels
+ * are centred for now.
  */
 public final class CloudRenderer {
 
@@ -36,8 +37,10 @@ public final class CloudRenderer {
     static int meshScanProgram;
     static int orderProgram;
     static int drawProgram;
-    /** The world's only LOD level for now; null until the first frame. */
-    private static CloudLodLevel worldLevel;
+    /** How far the clouds reach from the centre, in blocks: 256 Minecraft chunks. */
+    private static final int REACH = 4096;
+    /** The LOD levels, finest first (index = level); null until the first frame. */
+    private static CloudLodLevel[] levels;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
 
@@ -55,12 +58,12 @@ public final class CloudRenderer {
 
     /**
      * The far plane the world projection needs so that no cloud is clipped: the distance from the camera to the
-     * field's farthest corner, plus a margin for the camera's movement within the frame (the projection is set up
-     * from the entity's tick position, not the interpolated one). 0 when the clouds are off.
+     * coarsest level's farthest corner, plus a margin for the camera's movement within the frame (the projection is set
+     * up from the entity's tick position, not the interpolated one). 0 when the clouds are off.
      */
     public static float getRequiredFarPlane() {
         EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
-        CloudLodLevel level = worldLevel;
+        CloudLodLevel level = levels == null ? null : levels[levels.length - 1];
         if (!Config.enabled || failed || camera == null || level == null) {
             return 0.0F;
         }
@@ -76,8 +79,11 @@ public final class CloudRenderer {
 
     /** Call after changing a setting that affects the voxel field. */
     public static void fieldChanged() {
-        if (worldLevel != null) {
-            worldLevel.markDirty();
+        if (levels == null) {
+            return;
+        }
+        for (CloudLodLevel level : levels) {
+            level.markDirty();
         }
     }
 
@@ -101,7 +107,11 @@ public final class CloudRenderer {
                     return;
                 }
             }
-            if (worldLevel.update(morphTime, morphed)) {
+            boolean voxelsChanged = false;
+            for (CloudLodLevel level : levels) {
+                voxelsChanged |= level.update(morphTime, morphed);
+            }
+            if (voxelsChanged) {
                 mesh.build();
             }
             morphed = false;
@@ -132,8 +142,16 @@ public final class CloudRenderer {
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         orderProgram = Shaders.createComputeProgram("order.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
-        worldLevel = new CloudLodLevel(0);
-        mesh = new CloudMesh(worldLevel);
+        // Each level is twice as wide as the one before; the coarsest must reach REACH from its centre.
+        int count = 1;
+        while (CloudLodLevel.SIZE_X * (CloudLodLevel.VOXEL_SIZE << (count - 1)) / 2 < REACH) {
+            count++;
+        }
+        levels = new CloudLodLevel[count];
+        for (int i = 0; i < count; i++) {
+            levels[i] = new CloudLodLevel(i);
+        }
+        mesh = new CloudMesh(levels);
     }
 
     /**

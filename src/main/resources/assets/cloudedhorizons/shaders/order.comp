@@ -12,14 +12,21 @@
 // Each row gets two commands, at the rank of its layer and Z: the voxels before the camera's X, drawn forward
 // (X rising towards the camera), then the voxels from the camera's X on, drawn in reverse (X falling towards it, the
 // camera's own voxel last). mesh.vsh reverses a command when its mirror value is not 0.
+//
+// Runs once per LOD level, each writing its commands into its own range of the ordered commands: the coarsest level
+// first, the finest last. The camera is in the finest level and a ray never re-enters a finer level's area once it
+// has left it, so the coarser levels are behind (for now the levels are centred on the world origin, so this only
+// holds while the camera is inside level 0).
 
 layout(local_size_x = 64) in;
 
-const int SIZE_X = 512; // voxels along X and Z; must match CloudLodLevel
-const int SIZE_Z = 512;
-const int CHUNKS = (SIZE_X / 32) * (SIZE_Z / 32); // must match mesh.comp
+const int SIZE_X = 256; // voxels along X and Z; must match CloudLodLevel
+const int SIZE_Z = 256;
 
-uniform int uLayers; // the level's voxel layers
+uniform int uLayers;         // the level's voxel layers
+uniform int uRowCommandBase; // index of the mesher's command of the level's first row
+uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
+uniform int uSlotBase;       // index of the level's first ordered command
 
 // DrawArraysIndirectCommand; see mesh.comp.
 struct Command {
@@ -28,9 +35,9 @@ struct Command {
     uint first;
     uint baseInstance;
 };
-// The mesher's commands: all chunks' opaque lists, then all rows' translucent lists.
+// The mesher's commands: all levels' chunks' opaque lists, then all levels' rows' translucent lists.
 layout(std430, binding = 1) readonly buffer Commands { Command commands[]; };
-// Per voxel (row * SIZE_X + x): translucent faces before it in its row; see mesh.comp.
+// Per voxel (row offset base + row * SIZE_X + x): translucent faces before it in its row; see mesh.comp.
 layout(std430, binding = 2) readonly buffer RowOffsets { uint rowOffsets[]; };
 // Output: two commands per row in drawing order, and per command its mirror value, read by mesh.vsh as an instanced
 // vertex attribute at the command's baseInstance. Entry 0 of the mirrors is reserved (always 0, forward), so command
@@ -38,7 +45,7 @@ layout(std430, binding = 2) readonly buffer RowOffsets { uint rowOffsets[]; };
 layout(std430, binding = 3) writeonly buffer Ordered { Command ordered[]; };
 layout(std430, binding = 4) writeonly buffer Mirrors { uint mirrors[]; };
 
-uniform ivec3 uCameraVoxel; // (x, y, z); may be outside the field
+uniform ivec3 uCameraVoxel; // (x, y, z) in the level's voxels; may be outside the level
 
 // Position of index i among n in drawing order, with the camera at index c: the indices below c rising, then the ones
 // above c falling, then c itself.
@@ -53,9 +60,9 @@ void main() {
     if (row >= uLayers * SIZE_Z) return;
     int y = row / SIZE_Z;
     int z = row % SIZE_Z;
-    int slot = 2 * (rank(y, uCameraVoxel.y, uLayers) * SIZE_Z + rank(z, uCameraVoxel.z, SIZE_Z));
+    int slot = uSlotBase + 2 * (rank(y, uCameraVoxel.y, uLayers) * SIZE_Z + rank(z, uCameraVoxel.z, SIZE_Z));
 
-    Command list = commands[CHUNKS + row];
+    Command list = commands[uRowCommandBase + row];
     uint first = list.first / 6u;
     uint count = list.count / 6u;
     // Faces of the voxels before the camera's X.
@@ -65,7 +72,7 @@ void main() {
     } else if (uCameraVoxel.x >= SIZE_X) {
         split = count;
     } else {
-        split = rowOffsets[row * SIZE_X + uCameraVoxel.x];
+        split = rowOffsets[uRowOffsetBase + row * SIZE_X + uCameraVoxel.x];
     }
 
     ordered[slot] = Command(split * 6u, 1u, first * 6u, uint(slot + 1));

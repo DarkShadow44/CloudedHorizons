@@ -30,8 +30,8 @@ final class CloudLodLevel {
      * be multiples of {@link #CHUNK_SIZE}, and X must match the mesher's workgroup size (one row; at most 1024 in GL
      * 4.3).
      */
-    static final int SIZE_X = 512;
-    static final int SIZE_Z = 512;
+    static final int SIZE_X = 256;
+    static final int SIZE_Z = 256;
     /**
      * Thickness of the clouds in units, the same at every level; a level has this many units / its voxel size layers,
      * which must be a multiple of 4 (generator workgroup) and at most 256 (face encoding).
