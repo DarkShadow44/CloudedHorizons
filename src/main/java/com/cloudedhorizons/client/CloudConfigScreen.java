@@ -32,9 +32,9 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double SLIDER_MAX_SOFTNESS = 0.5D;
     /** Cloud height limits in world Y. */
     private static final double MIN_HEIGHT = -64.0D;
-    private static final double MAX_HEIGHT = 1024.0D;
+    private static final double MAX_HEIGHT = 1000.0D;
     private static final double SLIDER_MIN_HEIGHT = 64.0D;
-    private static final double SLIDER_MAX_HEIGHT = 320.0D;
+    private static final double SLIDER_MAX_HEIGHT = 1000.0D;
     /** The text field accepts up to {@link Config#MAX_INTERPOLATION_TICKS}. */
     private static final double SLIDER_MAX_INTERPOLATION_TICKS = 200.0D;
     /** Slider ranges of the noise layer settings; the text fields accept the limits in {@link NoiseLayer}. */
