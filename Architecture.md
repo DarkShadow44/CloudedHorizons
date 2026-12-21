@@ -83,8 +83,12 @@ vanilla.
 
 Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
 
-The field is 512 x 32 x 512 voxels of one unit, centred on the world origin, its bottom at `Config.cloudHeight`. The
-sizes are constants in `CloudLodLevel` and repeated in the shaders (marked "must match").
+A LOD level L (`new CloudLodLevel(L)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): 512 x 512 voxel columns
+and `HEIGHT_UNITS / 2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a multiple of 4,
+so levels 0 to 3. Its origin is centred on the world origin for now, its bottom at `Config.cloudHeight`. For now
+there is only level 0: 512 x 32 x 512 voxels of one unit. The 512 x 512 columns are constants in `CloudLodLevel`
+and repeated in the shaders (marked "must match"); the layers, origin and voxel size are uniforms (`uLayers`,
+`uOriginUnits`, `uVoxelUnits`).
 
 1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
    summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows. There are two

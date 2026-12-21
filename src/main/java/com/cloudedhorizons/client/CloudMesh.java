@@ -21,7 +21,7 @@ import org.lwjgl.opengl.GL43;
 
 /**
  * The cloud mesh, shared by all LOD levels: one face buffer, one array of draw commands and one translucent order, so
- * all levels are drawn with two draws (opaque, translucent). For now it meshes the one level there is.
+ * all levels are drawn with two draws (opaque, translucent). For now it meshes one level, given at creation.
  * <ol>
  * <li>Meshing ({@link #build}): a compute shader turns the voxels into faces, one quad per cloud voxel side that is not
  * covered by an opaque neighbour, in an opaque list per chunk and a translucent list per row of voxels (in X order),
@@ -33,33 +33,19 @@ import org.lwjgl.opengl.GL43;
  */
 final class CloudMesh {
 
+    private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
+    private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
+
+    /** The level that is meshed and drawn. */
+    private final CloudLodLevel level;
     /** Rows of voxels along X (one per layer and Z); each has its own translucent list. */
-    private static final int ROWS = CloudLodLevel.LAYERS * CloudLodLevel.SIZE_Z;
-    /** Mirror values: entry 0 (always forward), then two per row for the back-to-front order. */
-    private static final int MIRRORS = 1 + 2 * ROWS;
-    /**
-     * Faces in both lists together. A voxel has at most 6 faces and is in only one list, so the face buffer can never
-     * overflow (8 bytes per face).
-     */
-    private static final long MAX_FACES =
-            (long) CloudLodLevel.SIZE_X * CloudLodLevel.SIZE_Z * CloudLodLevel.LAYERS * 6L;
+    private final int rows;
     /**
      * DrawArraysIndirectCommands (count, instanceCount, first, baseInstance) with zero counts: all chunks' opaque
      * commands, then all rows' translucent commands. The mesher's count pass adds to the counts, and mesh_scan.comp
      * sets the first vertices.
      */
-    private static final IntBuffer COMMANDS = GLAllocation.createDirectIntBuffer((CloudLodLevel.CHUNKS + ROWS) * 4);
-
-    static {
-        for (int i = 0; i < CloudLodLevel.CHUNKS + ROWS; i++) {
-            COMMANDS.put(0).put(1).put(0).put(0);
-        }
-        COMMANDS.flip();
-    }
-
-    private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
-    private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
-
+    private final IntBuffer commands;
     /** The vertex array of the face draws: only the instanced mirror attribute (see mesh.vsh). */
     private int faceVao;
     /**
@@ -82,30 +68,42 @@ final class CloudMesh {
 
     /** Creates the mesh's GPU objects for the level's chunks; needs a current GL 4.3 context. */
     CloudMesh(CloudLodLevel level) {
+        this.level = level;
+        rows = level.layers * CloudLodLevel.SIZE_Z;
+        // Mirror values: entry 0 (always forward), then two per row for the back-to-front order.
+        int mirrors = 1 + 2 * rows;
+        // Faces in both lists together. A voxel has at most 6 faces and is in only one list, so the face buffer can
+        // never overflow (8 bytes per face).
+        long maxFaces = (long) CloudLodLevel.SIZE_X * CloudLodLevel.SIZE_Z * level.layers * 6L;
+        commands = GLAllocation.createDirectIntBuffer((CloudLodLevel.CHUNKS + rows) * 4);
+        for (int i = 0; i < CloudLodLevel.CHUNKS + rows; i++) {
+            commands.put(0).put(1).put(0).put(0);
+        }
+        commands.flip();
         faceBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, MAX_FACES * 8L, GL15.GL_STATIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, maxFaces * 8L, GL15.GL_STATIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         // No initial data: mesh_scan.comp resets the cursors before every write pass.
         cursorBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cursorBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (CloudLodLevel.CHUNKS + ROWS) * 4L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (CloudLodLevel.CHUNKS + rows) * 4L, GL15.GL_DYNAMIC_DRAW);
         rowOffsetBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, rowOffsetBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) ROWS * CloudLodLevel.SIZE_X * 4L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) rows * CloudLodLevel.SIZE_X * 4L, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
-        GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, COMMANDS, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, commands, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
         chunkBuffer = createChunkBuffer(level.chunks());
         orderedBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, orderedBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * ROWS * 16L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * rows * 16L, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         mirrorBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, mirrorBuffer);
-        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, GLAllocation.createDirectIntBuffer(MIRRORS), GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, GLAllocation.createDirectIntBuffer(mirrors), GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
         faceVao = createFaceVao();
     }
@@ -140,12 +138,12 @@ final class CloudMesh {
     }
 
     /** Builds the face buffer and the draw commands from the level's voxel texture (see mesh.comp). */
-    void build(CloudLodLevel level) {
+    void build() {
         int meshProgram = CloudRenderer.meshProgram;
         // Start both lists empty again.
         CloudRenderer.MESH_CLEAR_TIMER.begin();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
-        GL15.glBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0L, COMMANDS);
+        GL15.glBufferSubData(GL40.GL_DRAW_INDIRECT_BUFFER, 0L, commands);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
         CloudRenderer.MESH_CLEAR_TIMER.end();
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
@@ -159,8 +157,9 @@ final class CloudMesh {
         // Count the faces of each list. One workgroup per row.
         CloudRenderer.MESH_COUNT_TIMER.begin();
         GL20.glUseProgram(meshProgram);
+        GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uLayers"), level.layers);
         GL20.glUniform1i(count, 1);
-        GL43.glDispatchCompute(1, CloudLodLevel.SIZE_Z, CloudLodLevel.LAYERS);
+        GL43.glDispatchCompute(1, CloudLodLevel.SIZE_Z, level.layers);
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
         CloudRenderer.MESH_COUNT_TIMER.end();
 
@@ -175,7 +174,7 @@ final class CloudMesh {
         CloudRenderer.MESH_WRITE_TIMER.begin();
         GL20.glUseProgram(meshProgram);
         GL20.glUniform1i(count, 0);
-        GL43.glDispatchCompute(1, CloudLodLevel.SIZE_Z, CloudLodLevel.LAYERS);
+        GL43.glDispatchCompute(1, CloudLodLevel.SIZE_Z, level.layers);
         // The faces are read by the vertex shader, the draw commands by the indirect draws.
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
         CloudRenderer.MESH_WRITE_TIMER.end();
@@ -211,7 +210,7 @@ final class CloudMesh {
                 (float) (cameraX - blockX),
                 (float) (fieldY - blockY),
                 (float) (cameraZ - blockZ));
-        float fieldHeight = CloudLodLevel.LAYERS * CloudLodLevel.VOXEL_SIZE;
+        float fieldHeight = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
         GL20.glUniform1f(GL20.glGetUniformLocation(drawProgram, "uFieldHeight"), fieldHeight);
         GL20.glUniform3f(
                 GL20.glGetUniformLocation(drawProgram, "uColour"),
@@ -240,7 +239,7 @@ final class CloudMesh {
         GL11.glDepthMask(false);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, orderedBuffer);
         CloudRenderer.TRANSLUCENT_TIMER.begin();
-        GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, 2 * ROWS, 16);
+        GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, 2 * rows, 16);
         CloudRenderer.TRANSLUCENT_TIMER.end();
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
@@ -250,16 +249,17 @@ final class CloudMesh {
     private void writeOrderedCommands(double cameraX, double fieldY, double cameraZ) {
         int orderProgram = CloudRenderer.orderProgram;
         GL20.glUseProgram(orderProgram);
+        GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uLayers"), level.layers);
         GL20.glUniform3i(
                 GL20.glGetUniformLocation(orderProgram, "uCameraVoxel"),
-                MathHelper.floor_double((cameraX - CloudLodLevel.ORIGIN_X) / CloudLodLevel.VOXEL_SIZE),
-                MathHelper.floor_double(fieldY / CloudLodLevel.VOXEL_SIZE),
-                MathHelper.floor_double((cameraZ - CloudLodLevel.ORIGIN_Z) / CloudLodLevel.VOXEL_SIZE));
+                MathHelper.floor_double((cameraX - level.originX) / level.voxelSize),
+                MathHelper.floor_double(fieldY / level.voxelSize),
+                MathHelper.floor_double((cameraZ - level.originZ) / level.voxelSize));
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, rowOffsetBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, orderedBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, mirrorBuffer);
-        GL43.glDispatchCompute((ROWS + 63) / 64, 1, 1);
+        GL43.glDispatchCompute((rows + 63) / 64, 1, 1);
         // The commands are read by the indirect draw, the mirror values as a vertex attribute.
         GL42.glMemoryBarrier(GL42.GL_COMMAND_BARRIER_BIT | GL42.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);

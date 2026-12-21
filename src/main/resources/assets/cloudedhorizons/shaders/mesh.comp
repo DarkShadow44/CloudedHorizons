@@ -17,14 +17,17 @@
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8. Must
 // match mesh.vsh.
 
-layout(local_size_x = 512) in; // one row along X; must match DIMS.x. Workgroups: (1, z, y)
+layout(local_size_x = 512) in; // one row along X; must match SIZE_X. Workgroups: (1, z, y)
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
 
-const ivec3 DIMS = ivec3(512, 32, 512); // voxel counts (x, y, z); must match CloudLodLevel
-const int CHUNK_SIZE = 32;              // chunk size in voxels along X and Z; must match CloudLodLevel
-const int CHUNKS_X = DIMS.x / CHUNK_SIZE;
-const int CHUNKS = CHUNKS_X * (DIMS.z / CHUNK_SIZE);
+const int SIZE_X = 512;    // voxels along X and Z; must match CloudLodLevel
+const int SIZE_Z = 512;
+const int CHUNK_SIZE = 32; // chunk size in voxels along X and Z; must match CloudLodLevel
+const int CHUNKS_X = SIZE_X / CHUNK_SIZE;
+const int CHUNKS = CHUNKS_X * (SIZE_Z / CHUNK_SIZE);
+
+uniform int uLayers; // the level's voxel layers
 
 layout(std430, binding = 0) writeonly buffer Faces { uvec2 faces[]; };
 // DrawArraysIndirectCommand; only the vertex count is written here.
@@ -34,15 +37,15 @@ struct Command {
     uint first;
     uint baseInstance;
 };
-// All chunks' opaque commands, then all rows' translucent commands: chunk, or CHUNKS + y * DIMS.z + z.
+// All chunks' opaque commands, then all rows' translucent commands: chunk, or CHUNKS + y * SIZE_Z + z.
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) buffer Cursors { uint cursors[]; }; // faces written per command, reset by mesh_scan.comp
-// Per voxel (row * DIMS.x + x): translucent faces before it in its row.
+// Per voxel (row * SIZE_X + x): translucent faces before it in its row.
 layout(std430, binding = 3) writeonly buffer RowOffsets { uint rowOffsets[]; };
 
 uniform bool uCount; // count pass: only count the faces
 
-shared uint rowSums[DIMS.x];
+shared uint rowSums[SIZE_X];
 
 const ivec3 DIRS[6] = ivec3[6](
     ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0), ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1));
@@ -53,7 +56,7 @@ const float OPAQUE = 254.5 / 255.0;
 
 float opacity(ivec3 voxel) {
     // Outside of the field counts as empty
-    if (any(lessThan(voxel, ivec3(0))) || any(greaterThanEqual(voxel, DIMS))) return 0.0;
+    if (any(lessThan(voxel, ivec3(0))) || any(greaterThanEqual(voxel, ivec3(SIZE_X, uLayers, SIZE_Z)))) return 0.0;
 
     return texelFetch(uVoxels, voxel.xzy, 0).r;
 }
@@ -85,7 +88,7 @@ void main() {
     uint faceCount = uint(bitCount(mask));
     bool opaque = alpha > OPAQUE;
     int chunk = voxel.z / CHUNK_SIZE * CHUNKS_X + voxel.x / CHUNK_SIZE;
-    int row = voxel.y * DIMS.z + voxel.z;
+    int row = voxel.y * SIZE_Z + voxel.z;
     int command = opaque ? chunk : CHUNKS + row;
     if (uCount) {
         if (faceCount > 0u) atomicAdd(commands[command].count, faceCount * 6u);
@@ -104,7 +107,7 @@ void main() {
     rowSums[x] = translucent;
     memoryBarrierShared();
     barrier();
-    for (uint offset = 1u; offset < uint(DIMS.x); offset <<= 1) {
+    for (uint offset = 1u; offset < uint(SIZE_X); offset <<= 1) {
         uint add = x >= offset ? rowSums[x - offset] : 0u;
         memoryBarrierShared();
         barrier();
@@ -113,6 +116,6 @@ void main() {
         barrier();
     }
     uint before = rowSums[x] - translucent;
-    rowOffsets[row * DIMS.x + voxel.x] = before;
+    rowOffsets[row * SIZE_X + voxel.x] = before;
     if (translucent > 0u) writeFaces(commands[command].first / 6u + before, voxel, chunk, mask, alpha);
 }

@@ -2,8 +2,9 @@
 // Writes a noise snapshot: per voxel the summed noise at the morph time uTime, one invocation per voxel, for the rows
 // from uRowOffset on (Z; the dispatch decides how many), so a snapshot can be spread over several ticks.
 // interpolate.comp turns two snapshots into opacity. The noise is the sum of up to MAX_NOISE_LAYERS layers of simplex
-// noise, each with its own scale, multiplier and offset. Positions and scales are in units (8 blocks); a voxel is one
-// unit. Linked together with noise.glsl.
+// noise, each with its own scale, multiplier and offset. Positions and scales are in units (8 blocks); a voxel of LOD
+// level L is 2^L units (uVoxelUnits), so every level samples the same noise at its voxel centres. Linked together with
+// noise.glsl.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
 layout(binding = 0, r16f) uniform writeonly image3D uNoise; // layout (x, z, y)
@@ -23,12 +24,13 @@ uniform vec2 uLayerMulOffset[MAX_NOISE_LAYERS]; // layer value = noise * x + y
 uniform vec2 uLayerBand[MAX_NOISE_LAYERS];      // height band in units: bottom above the field's bottom (x), height (y)
 uniform vec2 uLayerFade[MAX_NOISE_LAYERS];      // fall-off in units inside the band's bottom (x) and top (y)
 
-const vec2 ORIGIN_XZ = vec2(-256.0); // field's minimum corner in units, centred on the world origin; must match CloudLodLevel
+uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in units
+uniform float uVoxelUnits; // the level's voxel size in units
 
 void main() {
     ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(0, uRowOffset, 0); // (x, z, y)
-    // Voxel centre in world units (x, y, z); the field origin is a whole number of units.
-    vec3 centre = vec3(ORIGIN_XZ.x + float(texel.x), float(texel.z), ORIGIN_XZ.y + float(texel.y)) + 0.5;
+    // Voxel centre in world units (x, y, z); the level's origin is a whole number of its voxels.
+    vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(texel.xzy) + 0.5) * uVoxelUnits;
     float noise = 0.0;
     for (int i = 0; i < uNoiseLayers; i++) {
         vec2 mulOffset = uLayerMulOffset[i];

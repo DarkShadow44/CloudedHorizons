@@ -23,25 +23,37 @@ import com.cloudedhorizons.NoiseLayer;
  */
 final class CloudLodLevel {
 
-    /** Voxel size in blocks. */
+    /** Voxel size in blocks at level 0: one unit. Level L has voxels of VOXEL_SIZE * 2^L blocks. */
     static final int VOXEL_SIZE = 8;
     /**
-     * Field size in voxels; must match the shaders (generate.comp, mesh.comp, order.comp). X and Z must be multiples
-     * of {@link #CHUNK_SIZE}, X must match the mesher's workgroup size (one row; at most 1024 in GL 4.3), the layers a
-     * multiple of 4 (generator workgroup) and at most 256 (face encoding).
+     * Level size in voxels along X and Z, the same at every level; must match the shaders (mesh.comp, order.comp). Must
+     * be multiples of {@link #CHUNK_SIZE}, and X must match the mesher's workgroup size (one row; at most 1024 in GL
+     * 4.3).
      */
     static final int SIZE_X = 512;
     static final int SIZE_Z = 512;
-    static final int LAYERS = 32;
+    /**
+     * Thickness of the clouds in units, the same at every level; a level has this many units / its voxel size layers,
+     * which must be a multiple of 4 (generator workgroup) and at most 256 (face encoding).
+     */
+    static final int HEIGHT_UNITS = 32;
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
     static final int CHUNK_SIZE = 32;
     static final int CHUNKS = (SIZE_X / CHUNK_SIZE) * (SIZE_Z / CHUNK_SIZE);
-    /** World position of the field's minimum corner in blocks, centred on the world origin. */
-    static final int ORIGIN_X = -SIZE_X * VOXEL_SIZE / 2;
-    static final int ORIGIN_Z = -SIZE_Z * VOXEL_SIZE / 2;
 
     /** Range of the seed's offset in noise units; both noises repeat every 289 units, so larger adds nothing. */
     private static final double SEED_RANGE = 289.0D;
+
+    /** The level: its voxels are 2^level units. */
+    final int level;
+    /** Voxel size in units and in blocks. */
+    final int voxelUnits;
+    final int voxelSize;
+    /** Voxel layers: {@link #HEIGHT_UNITS} / voxel size. */
+    final int layers;
+    /** World position of the level's minimum corner in blocks, centred on the world origin for now. */
+    final int originX;
+    final int originZ;
 
     /** Set when a setting of the field changes; the snapshots are generated again before the field is drawn next. */
     private boolean dirty = true;
@@ -66,7 +78,17 @@ final class CloudLodLevel {
     private CloudChunk[] chunks;
 
     /** Creates the level's textures and chunks; needs a current GL 4.3 context (see {@link CloudRenderer}). */
-    CloudLodLevel() {
+    CloudLodLevel(int level) {
+        this.level = level;
+        voxelUnits = 1 << level;
+        voxelSize = VOXEL_SIZE * voxelUnits;
+        layers = HEIGHT_UNITS / voxelUnits;
+        if (layers % 4 != 0) {
+            throw new IllegalArgumentException(
+                    "LOD level " + level + " has " + layers + " layers, needs a multiple of 4");
+        }
+        originX = -SIZE_X * voxelSize / 2;
+        originZ = -SIZE_Z * voxelSize / 2;
         voxelTexture = createVoxelTexture(GL30.GL_R8);
         noiseFromTexture = createVoxelTexture(GL30.GL_R16F);
         noiseToTexture = createVoxelTexture(GL30.GL_R16F);
@@ -74,20 +96,18 @@ final class CloudLodLevel {
         chunks = createChunks();
     }
 
-
-    private static CloudChunk[] createChunks() {
+    private CloudChunk[] createChunks() {
         int chunksX = SIZE_X / CHUNK_SIZE;
         CloudChunk[] result = new CloudChunk[CHUNKS];
         for (int i = 0; i < CHUNKS; i++) {
-            int x = ORIGIN_X + i % chunksX * CHUNK_SIZE * VOXEL_SIZE;
-            int z = ORIGIN_Z + i / chunksX * CHUNK_SIZE * VOXEL_SIZE;
-            result[i] = new CloudChunk(x, 0, z, VOXEL_SIZE);
+            int x = originX + i % chunksX * CHUNK_SIZE * voxelSize;
+            int z = originZ + i / chunksX * CHUNK_SIZE * voxelSize;
+            result[i] = new CloudChunk(x, 0, z, voxelSize);
         }
         return result;
     }
 
-
-    private static int createVoxelTexture(int internalFormat) {
+    private int createVoxelTexture(int internalFormat) {
         int texture = GL11.glGenTextures();
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, texture);
         GL11.glTexParameteri(GL12.GL_TEXTURE_3D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
@@ -99,7 +119,7 @@ final class CloudLodLevel {
                 internalFormat,
                 SIZE_X,
                 SIZE_Z,
-                LAYERS,
+                layers,
                 0,
                 GL11.GL_RED,
                 GL11.GL_UNSIGNED_BYTE,
@@ -213,6 +233,11 @@ final class CloudLodLevel {
         float noiseTime = (float) CloudRenderer.noiseTime(snapshotMorphTime);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uTime"), noiseTime);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uRowOffset"), firstRow);
+        GL20.glUniform2f(
+                GL20.glGetUniformLocation(program, "uOriginUnits"),
+                (float) originX / VOXEL_SIZE,
+                (float) originZ / VOXEL_SIZE);
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uVoxelUnits"), voxelUnits);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPsrdNoise"), Config.psrdNoise ? 1 : 0);
         // java.util.Random's sequence is fixed by its specification, so a seed gives the same offset everywhere.
         Random seedRandom = new Random(Config.seed);
@@ -243,7 +268,7 @@ final class CloudLodLevel {
                     (float) layer.fadeBottom,
                     (float) layer.fadeTop);
         }
-        GL43.glDispatchCompute(SIZE_X / 8, (endRow - firstRow) / 8, LAYERS / 4);
+        GL43.glDispatchCompute(SIZE_X / 8, (endRow - firstRow) / 8, layers / 4);
         // The noise is read by interpolate.comp through imageLoad.
         GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
@@ -259,14 +284,12 @@ final class CloudLodLevel {
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFactor"), factor);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) Config.cloudType.cutoff);
-        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, LAYERS / 4);
+        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, layers / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(1, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(2, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
     }
-
-
 
 }

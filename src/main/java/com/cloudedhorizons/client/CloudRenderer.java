@@ -60,16 +60,18 @@ public final class CloudRenderer {
      */
     public static float getRequiredFarPlane() {
         EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
-        if (!Config.enabled || failed || camera == null) {
+        CloudLodLevel level = worldLevel;
+        if (!Config.enabled || failed || camera == null || level == null) {
             return 0.0F;
         }
-        double fieldX = camera.posX - CloudLodLevel.ORIGIN_X;
-        double fieldZ = camera.posZ - CloudLodLevel.ORIGIN_Z;
+        double fieldX = camera.posX - level.originX;
+        double fieldZ = camera.posZ - level.originZ;
         double fieldY = camera.posY - Config.cloudHeight;
-        double dx = Math.max(Math.abs(fieldX), Math.abs(fieldX - CloudLodLevel.SIZE_X * CloudLodLevel.VOXEL_SIZE));
-        double dz = Math.max(Math.abs(fieldZ), Math.abs(fieldZ - CloudLodLevel.SIZE_Z * CloudLodLevel.VOXEL_SIZE));
-        double dy = Math.max(Math.abs(fieldY), Math.abs(fieldY - CloudLodLevel.LAYERS * CloudLodLevel.VOXEL_SIZE));
-        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz) + 2.0F * CloudLodLevel.VOXEL_SIZE;
+        int height = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
+        double dx = Math.max(Math.abs(fieldX), Math.abs(fieldX - CloudLodLevel.SIZE_X * level.voxelSize));
+        double dz = Math.max(Math.abs(fieldZ), Math.abs(fieldZ - CloudLodLevel.SIZE_Z * level.voxelSize));
+        double dy = Math.max(Math.abs(fieldY), Math.abs(fieldY - height));
+        return (float) Math.sqrt(dx * dx + dy * dy + dz * dz) + 2.0F * level.voxelSize;
     }
 
     /** Call after changing a setting that affects the voxel field. */
@@ -100,7 +102,7 @@ public final class CloudRenderer {
                 }
             }
             if (worldLevel.update(morphTime, morphed)) {
-                mesh.build(worldLevel);
+                mesh.build();
             }
             morphed = false;
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
@@ -130,7 +132,7 @@ public final class CloudRenderer {
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         orderProgram = Shaders.createComputeProgram("order.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
-        worldLevel = new CloudLodLevel();
+        worldLevel = new CloudLodLevel(0);
         mesh = new CloudMesh(worldLevel);
     }
 
