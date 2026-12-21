@@ -25,6 +25,13 @@ public final class Config {
     public static final int MIN_INTERPOLATION_TICKS = 1;
     public static final int MAX_INTERPOLATION_TICKS = 1200;
     /**
+     * Chunks (of 32 x 32 voxel columns) per side of each LOD level: smaller levels switch to coarser voxels closer to
+     * the camera, which is faster. At most 32: a level's row of voxels is one workgroup of the mesher (1024 in GL 4.3).
+     */
+    public static int lodSize = 8;
+    public static final int MIN_LOD_SIZE = 4;
+    public static final int MAX_LOD_SIZE = 32;
+    /**
      * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
      * of 4D simplex noise (morphs along its fourth axis).
      */
@@ -54,6 +61,7 @@ public final class Config {
             softness = softnessProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
             interpolationTicks = interpolationTicksProperty().getInt();
+            lodSize = lodSizeProperty().getInt();
             psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
@@ -102,6 +110,7 @@ public final class Config {
         softnessProperty().set(softness);
         morphSpeedProperty().set(morphSpeed);
         interpolationTicksProperty().set(interpolationTicks);
+        lodSizeProperty().set(lodSize);
         psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
         configuration.save();
@@ -147,6 +156,17 @@ public final class Config {
                         + "linearly, which is much cheaper. 1 generates new noise every tick.",
                 MIN_INTERPOLATION_TICKS,
                 MAX_INTERPOLATION_TICKS);
+    }
+
+    private static Property lodSizeProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "lodSize",
+                8,
+                "Chunks (32 x 32 voxel columns each) per side of each level of detail. Smaller levels switch to "
+                        + "coarser voxels closer to the camera, which is faster.",
+                MIN_LOD_SIZE,
+                MAX_LOD_SIZE);
     }
 
     private static Property seedProperty() {

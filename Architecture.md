@@ -45,9 +45,10 @@ same change. Details that only matter inside one file belong in that file's comm
 - `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the cloud
   field's bottom), `clouds.softness` (width of the translucent shell), `clouds.morphSpeed` (1 = 0.005 noise time units
   per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.interpolationTicks` (ticks between
-  two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.psrdNoise` (the
-  noise of all layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`).
-  `Config.save()` writes them back, together with the cloud type.
+  two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.lodSize`
+  (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.psrdNoise` (the noise of all layers, see
+  Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()` writes them back,
+  together with the cloud type.
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
   now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
   missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
@@ -59,12 +60,13 @@ same change. Details that only matter inside one file belong in that file's comm
 - `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness and the cloud type's settings regenerate the field through
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
-  closes. Rows: softness, height ("Cloud Y"), the noise button and the interpolation ticks ("Interp.") (global), cutoff
-  (cloud type). Below them, a layer bar (a button per layer selects it, "+" adds one octave finer: half the scale and
-  multiplier of the last layer, "-" removes the selected one; the screen is reopened after each) and the selected
-  layer's rows. "Import" and "Export" in the title row (`client/CloudTypeFiles`) read or write the cloud type as the
-  same JSON through native LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the
-  result shows in the bottom row.
+  closes. Rows: softness, height ("Cloud Y"), the noise button, the interpolation ticks ("Interp.") and the LOD size
+  (global; it recreates all levels, so it is applied at most twice a second, also while the slider is held, and when
+  the screen closes), cutoff (cloud type). Below them, a layer bar (a button per layer selects it, "+" adds one
+  octave finer: half the scale and multiplier of the last layer, "-" removes the selected one; the screen is reopened
+  after each) and the selected layer's rows. "Import" and "Export" in the title row (`client/CloudTypeFiles`) read or
+  write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next
+  to `default.json`; the result shows in the bottom row.
 
 ## Rendering
 
@@ -84,15 +86,18 @@ like vanilla.
 
 Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
 
-A LOD level L (`new CloudLodLevel(L)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): 256 x 256 voxel columns
-(8 x 8 chunks) and `HEIGHT_UNITS / 2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a
-multiple of 4, so levels 0 to 3. Each level is twice as wide as the one before; `CloudRenderer` creates as many as
-are needed for the coarsest to reach `REACH` (4096 blocks, 256 Minecraft chunks) from its centre: levels 0 to 2,
-2048 / 4096 / 8192 blocks wide. For now all levels are centred on the world origin, their bottom at
-`Config.cloudHeight`. The 256 x 256 columns are constants in `CloudLodLevel` and repeated in the shaders (marked
-"must match"); the layers, origin and voxel size are uniforms (`uLayers`, `uOriginUnits`, `uVoxelUnits`). A level's
-hole is the area of the next finer level: its voxels count as empty for meshing (`uHole` in `mesh.comp`), so every
-place is drawn by exactly one level, and the finer level draws it.
+A LOD level L (`new CloudLodLevel(L, size)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): size x size voxel
+columns, `Config.lodSize` chunks per side (`clouds.lodSize`, 4..32, default 8: 256 x 256 columns), and `HEIGHT_UNITS /
+2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a multiple of 4, so levels 0 to 3. Each
+level is twice as wide as the one before; `CloudRenderer` creates as many as are needed for the coarsest to reach
+`REACH` (4096 blocks, 256 Minecraft chunks) from its centre, at most 4: with the default size levels 0 to 2, 2048 / 4096
+/ 8192 blocks wide. When `Config.lodSize` changes, it frees the levels and the mesh and creates them again on the next
+frame. For now all levels are centred on the world origin, their bottom at `Config.cloudHeight`. The size reaches
+`mesh.comp` and `order.comp` as `#define SIZE` (`Shaders.createComputeProgramWithDefines`, recompiled with the levels),
+since the mesher's workgroup is one row (so at most 1024 columns, 32 chunks); the layers, origin and voxel size are
+uniforms (`uLayers`, `uOriginUnits`, `uVoxelUnits`). A level's hole is the area of the next finer level: its voxels
+count as empty for meshing (`uHole` in `mesh.comp`), so every place is drawn by exactly one level, and the finer level
+draws it.
 
 1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
    summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows. There are two

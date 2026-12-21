@@ -20,16 +20,21 @@ final class Shaders {
      * that the main one declares as prototypes.
      */
     static int createComputeProgram(String... names) {
+        return createComputeProgramWithDefines("", names);
+    }
+
+    /** Like {@link #createComputeProgram}, with {@code defines} (e.g. {@code "#define SIZE 256\n"}) after #version. */
+    static int createComputeProgramWithDefines(String defines, String... names) {
         int[] shaders = new int[names.length];
         for (int i = 0; i < names.length; i++) {
-            shaders[i] = compileShader(GL43.GL_COMPUTE_SHADER, names[i]);
+            shaders[i] = compileShader(GL43.GL_COMPUTE_SHADER, names[i], defines);
         }
         return link(String.join(", ", names), shaders);
     }
 
     static int createProgram(String vertexName, String fragmentName) {
-        int vertex = compileShader(GL20.GL_VERTEX_SHADER, vertexName);
-        int fragment = compileShader(GL20.GL_FRAGMENT_SHADER, fragmentName);
+        int vertex = compileShader(GL20.GL_VERTEX_SHADER, vertexName, "");
+        int fragment = compileShader(GL20.GL_FRAGMENT_SHADER, fragmentName, "");
         return link(vertexName + ", " + fragmentName, vertex, fragment);
     }
 
@@ -48,9 +53,12 @@ final class Shaders {
         return program;
     }
 
-    private static int compileShader(int type, String name) {
+    private static int compileShader(int type, String name, String defines) {
         int shader = GL20.glCreateShader(type);
-        GL20.glShaderSource(shader, readShader(name));
+        String source = readShader(name);
+        // The #version line must stay first.
+        int afterVersion = source.indexOf('\n') + 1;
+        GL20.glShaderSource(shader, source.substring(0, afterVersion) + defines + source.substring(afterVersion));
         GL20.glCompileShader(shader);
         if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
             throw new IllegalStateException("Compile failed (" + name + "): " + GL20.glGetShaderInfoLog(shader, 8192));

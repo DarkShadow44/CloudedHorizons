@@ -20,8 +20,7 @@
 
 layout(local_size_x = 64) in;
 
-const int SIZE_X = 256; // voxels along X and Z; must match CloudLodLevel
-const int SIZE_Z = 256;
+// SIZE: voxels per side of a level (along X and Z), a #define from CloudRenderer (Config.lodSize * 32).
 
 uniform int uLayers;         // the level's voxel layers
 uniform int uRowCommandBase; // index of the mesher's command of the level's first row
@@ -37,7 +36,7 @@ struct Command {
 };
 // The mesher's commands: all levels' chunks' opaque lists, then all levels' rows' translucent lists.
 layout(std430, binding = 1) readonly buffer Commands { Command commands[]; };
-// Per voxel (row offset base + row * SIZE_X + x): translucent faces before it in its row; see mesh.comp.
+// Per voxel (row offset base + row * SIZE + x): translucent faces before it in its row; see mesh.comp.
 layout(std430, binding = 2) readonly buffer RowOffsets { uint rowOffsets[]; };
 // Output: two commands per row in drawing order, and per command its mirror value, read by mesh.vsh as an instanced
 // vertex attribute at the command's baseInstance. Entry 0 of the mirrors is reserved (always 0, forward), so command
@@ -57,10 +56,10 @@ int rank(int i, int c, int n) {
 
 void main() {
     int row = int(gl_GlobalInvocationID.x);
-    if (row >= uLayers * SIZE_Z) return;
-    int y = row / SIZE_Z;
-    int z = row % SIZE_Z;
-    int slot = uSlotBase + 2 * (rank(y, uCameraVoxel.y, uLayers) * SIZE_Z + rank(z, uCameraVoxel.z, SIZE_Z));
+    if (row >= uLayers * SIZE) return;
+    int y = row / SIZE;
+    int z = row % SIZE;
+    int slot = uSlotBase + 2 * (rank(y, uCameraVoxel.y, uLayers) * SIZE + rank(z, uCameraVoxel.z, SIZE));
 
     Command list = commands[uRowCommandBase + row];
     uint first = list.first / 6u;
@@ -69,10 +68,10 @@ void main() {
     uint split;
     if (uCameraVoxel.x <= 0) {
         split = 0u;
-    } else if (uCameraVoxel.x >= SIZE_X) {
+    } else if (uCameraVoxel.x >= SIZE) {
         split = count;
     } else {
-        split = rowOffsets[uRowOffsetBase + row * SIZE_X + uCameraVoxel.x];
+        split = rowOffsets[uRowOffsetBase + row * SIZE + uCameraVoxel.x];
     }
 
     ordered[slot] = Command(split * 6u, 1u, first * 6u, uint(slot + 1));

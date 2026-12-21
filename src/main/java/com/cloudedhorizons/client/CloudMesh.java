@@ -40,7 +40,10 @@ final class CloudMesh {
 
     /** The levels, finest first (index = level). */
     private final CloudLodLevel[] levels;
-    /** Chunks of all levels; level L's are the L-th block of {@link CloudLodLevel#CHUNKS}. */
+    /** Voxels per side of every level ({@link CloudLodLevel#size}). */
+    private final int size;
+    /** Chunks per level and of all levels; level L's are the L-th block of the former. */
+    private final int levelChunks;
     private final int chunks;
     /**
      * Rows of voxels along X (one per layer and Z) of all levels, each with its own translucent list; level L's start
@@ -77,19 +80,21 @@ final class CloudMesh {
     /** Creates the mesh's GPU objects for the levels' chunks; needs a current GL 4.3 context. */
     CloudMesh(CloudLodLevel[] levels) {
         this.levels = levels;
-        chunks = levels.length * CloudLodLevel.CHUNKS;
+        size = levels[0].size;
+        levelChunks = levels[0].chunkCount;
+        chunks = levels.length * levelChunks;
         rowBases = new int[levels.length];
         int rowCount = 0;
         for (int i = 0; i < levels.length; i++) {
             rowBases[i] = rowCount;
-            rowCount += levels[i].layers * CloudLodLevel.SIZE_Z;
+            rowCount += levels[i].layers * size;
         }
         rows = rowCount;
         // Mirror values: entry 0 (always forward), then two per row for the back-to-front order.
         int mirrors = 1 + 2 * rows;
         // Faces in both lists together. A voxel has at most 6 faces and is in only one list, so the face buffer can
         // never overflow (8 bytes per face).
-        long maxFaces = (long) rows * CloudLodLevel.SIZE_X * 6L;
+        long maxFaces = (long) rows * size * 6L;
         commands = GLAllocation.createDirectIntBuffer((chunks + rows) * 4);
         for (int i = 0; i < chunks + rows; i++) {
             commands.put(0).put(1).put(0).put(0);
@@ -105,7 +110,7 @@ final class CloudMesh {
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (chunks + rows) * 4L, GL15.GL_DYNAMIC_DRAW);
         rowOffsetBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, rowOffsetBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) rows * CloudLodLevel.SIZE_X * 4L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) rows * size * 4L, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
@@ -203,13 +208,13 @@ final class CloudMesh {
             CloudLodLevel level = levels[i];
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, level.voxelTexture());
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uLayers"), level.layers);
-            GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uChunkBase"), i * CloudLodLevel.CHUNKS);
+            GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uChunkBase"), i * levelChunks);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform1i(
                     GL20.glGetUniformLocation(meshProgram, "uRowOffsetBase"),
-                    rowBases[i] * CloudLodLevel.SIZE_X);
+                    rowBases[i] * size);
             setHole(meshProgram, i);
-            GL43.glDispatchCompute(1, CloudLodLevel.SIZE_Z, level.layers);
+            GL43.glDispatchCompute(1, size, level.layers);
         }
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
     }
@@ -228,8 +233,8 @@ final class CloudMesh {
             CloudLodLevel finer = levels[i - 1];
             x0 = (finer.originX - level.originX) / level.voxelSize;
             z0 = (finer.originZ - level.originZ) / level.voxelSize;
-            x1 = x0 + CloudLodLevel.SIZE_X * finer.voxelSize / level.voxelSize;
-            z1 = z0 + CloudLodLevel.SIZE_Z * finer.voxelSize / level.voxelSize;
+            x1 = x0 + size * finer.voxelSize / level.voxelSize;
+            z1 = z0 + size * finer.voxelSize / level.voxelSize;
         }
         GL20.glUniform4i(GL20.glGetUniformLocation(program, "uHole"), x0, z0, x1, z1);
     }
@@ -309,12 +314,12 @@ final class CloudMesh {
         int slotBase = 0;
         for (int i = levels.length - 1; i >= 0; i--) {
             CloudLodLevel level = levels[i];
-            int levelRows = level.layers * CloudLodLevel.SIZE_Z;
+            int levelRows = level.layers * size;
             GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uLayers"), level.layers);
             GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform1i(
                     GL20.glGetUniformLocation(orderProgram, "uRowOffsetBase"),
-                    rowBases[i] * CloudLodLevel.SIZE_X);
+                    rowBases[i] * size);
             GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uSlotBase"), slotBase);
             GL20.glUniform3i(
                     GL20.glGetUniformLocation(orderProgram, "uCameraVoxel"),
@@ -329,5 +334,17 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, 0);
+    }
+
+    /** Frees the mesh's buffers and vertex array. */
+    void delete() {
+        GL30.glDeleteVertexArrays(faceVao);
+        GL15.glDeleteBuffers(faceBuffer);
+        GL15.glDeleteBuffers(drawBuffer);
+        GL15.glDeleteBuffers(cursorBuffer);
+        GL15.glDeleteBuffers(rowOffsetBuffer);
+        GL15.glDeleteBuffers(orderedBuffer);
+        GL15.glDeleteBuffers(mirrorBuffer);
+        GL15.glDeleteBuffers(chunkBuffer);
     }
 }

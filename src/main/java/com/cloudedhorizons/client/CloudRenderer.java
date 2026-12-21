@@ -39,8 +39,12 @@ public final class CloudRenderer {
     static int drawProgram;
     /** How far the clouds reach from the centre, in blocks: 256 Minecraft chunks. */
     private static final int REACH = 4096;
+    /** At most 4 levels: level 3 has 4 layers, the fewest the generator's workgroups allow. */
+    private static final int MAX_LEVELS = 4;
     /** The LOD levels, finest first (index = level); null until the first frame. */
     private static CloudLodLevel[] levels;
+    /** The {@link Config#lodSize} the levels were created for; they are recreated when it changes. */
+    private static int levelSize;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
 
@@ -71,8 +75,9 @@ public final class CloudRenderer {
         double fieldZ = camera.posZ - level.originZ;
         double fieldY = camera.posY - Config.cloudHeight;
         int height = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
-        double dx = Math.max(Math.abs(fieldX), Math.abs(fieldX - CloudLodLevel.SIZE_X * level.voxelSize));
-        double dz = Math.max(Math.abs(fieldZ), Math.abs(fieldZ - CloudLodLevel.SIZE_Z * level.voxelSize));
+        double width = (double) level.size * level.voxelSize;
+        double dx = Math.max(Math.abs(fieldX), Math.abs(fieldX - width));
+        double dz = Math.max(Math.abs(fieldZ), Math.abs(fieldZ - width));
         double dy = Math.max(Math.abs(fieldY), Math.abs(fieldY - height));
         return (float) Math.sqrt(dx * dx + dy * dy + dz * dz) + 2.0F * level.voxelSize;
     }
@@ -107,6 +112,15 @@ public final class CloudRenderer {
                     return;
                 }
             }
+            if (levels == null || levelSize != Config.lodSize) {
+                try {
+                    createLevels();
+                } catch (RuntimeException e) {
+                    failed = true;
+                    CloudedHorizons.LOG.error("GPU cloud level creation failed, clouds disabled", e);
+                    return;
+                }
+            }
             boolean voxelsChanged = false;
             for (CloudLodLevel level : levels) {
                 voxelsChanged |= level.update(morphTime, morphed);
@@ -138,18 +152,37 @@ public final class CloudRenderer {
         }
         generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
         interpolateProgram = Shaders.createComputeProgram("interpolate.comp");
-        meshProgram = Shaders.createComputeProgram("mesh.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
-        orderProgram = Shaders.createComputeProgram("order.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
-        // Each level is twice as wide as the one before; the coarsest must reach REACH from its centre.
+    }
+
+    /**
+     * (Re)creates the levels and the mesh for {@link Config#lodSize} chunks per level, with the programs that are
+     * compiled for the level size (mesh.comp, order.comp). Each level is twice as wide as the one before; there are as
+     * many as are needed for the coarsest to reach {@link #REACH} from its centre, at most up to level 3 (the coarsest
+     * level with whole workgroups of layers).
+     */
+    private static void createLevels() {
+        if (levels != null) {
+            for (CloudLodLevel level : levels) {
+                level.delete();
+            }
+            mesh.delete();
+            GL20.glDeleteProgram(meshProgram);
+            GL20.glDeleteProgram(orderProgram);
+        }
+        levelSize = Config.lodSize;
+        int size = levelSize * CloudLodLevel.CHUNK_SIZE;
+        String defines = "#define SIZE " + size + "\n";
+        meshProgram = Shaders.createComputeProgramWithDefines(defines, "mesh.comp");
+        orderProgram = Shaders.createComputeProgramWithDefines(defines, "order.comp");
         int count = 1;
-        while (CloudLodLevel.SIZE_X * (CloudLodLevel.VOXEL_SIZE << (count - 1)) / 2 < REACH) {
+        while (count < MAX_LEVELS && size * (CloudLodLevel.VOXEL_SIZE << (count - 1)) / 2 < REACH) {
             count++;
         }
         levels = new CloudLodLevel[count];
         for (int i = 0; i < count; i++) {
-            levels[i] = new CloudLodLevel(i);
+            levels[i] = new CloudLodLevel(i, size);
         }
         mesh = new CloudMesh(levels);
     }

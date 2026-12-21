@@ -26,26 +26,25 @@ final class CloudLodLevel {
     /** Voxel size in blocks at level 0: one unit. Level L has voxels of VOXEL_SIZE * 2^L blocks. */
     static final int VOXEL_SIZE = 8;
     /**
-     * Level size in voxels along X and Z, the same at every level; must match the shaders (mesh.comp, order.comp). Must
-     * be multiples of {@link #CHUNK_SIZE}, and X must match the mesher's workgroup size (one row; at most 1024 in GL
-     * 4.3).
-     */
-    static final int SIZE_X = 256;
-    static final int SIZE_Z = 256;
-    /**
      * Thickness of the clouds in units, the same at every level; a level has this many units / its voxel size layers,
      * which must be a multiple of 4 (generator workgroup) and at most 256 (face encoding).
      */
     static final int HEIGHT_UNITS = 32;
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
     static final int CHUNK_SIZE = 32;
-    static final int CHUNKS = (SIZE_X / CHUNK_SIZE) * (SIZE_Z / CHUNK_SIZE);
 
     /** Range of the seed's offset in noise units; both noises repeat every 289 units, so larger adds nothing. */
     private static final double SEED_RANGE = 289.0D;
 
     /** The level: its voxels are 2^level units. */
     final int level;
+    /**
+     * Level size in voxels along X and Z, the same at every level: {@link Config#lodSize} chunks. A multiple of 8
+     * (generator workgroup), and at most 1024: the mesher's workgroup is one row (SIZE in mesh.comp).
+     */
+    final int size;
+    /** Chunks of the level: (size / {@link #CHUNK_SIZE})^2. */
+    final int chunkCount;
     /** Voxel size in units and in blocks. */
     final int voxelUnits;
     final int voxelSize;
@@ -78,8 +77,10 @@ final class CloudLodLevel {
     private CloudChunk[] chunks;
 
     /** Creates the level's textures and chunks; needs a current GL 4.3 context (see {@link CloudRenderer}). */
-    CloudLodLevel(int level) {
+    CloudLodLevel(int level, int size) {
         this.level = level;
+        this.size = size;
+        chunkCount = (size / CHUNK_SIZE) * (size / CHUNK_SIZE);
         voxelUnits = 1 << level;
         voxelSize = VOXEL_SIZE * voxelUnits;
         layers = HEIGHT_UNITS / voxelUnits;
@@ -87,8 +88,8 @@ final class CloudLodLevel {
             throw new IllegalArgumentException(
                     "LOD level " + level + " has " + layers + " layers, needs a multiple of 4");
         }
-        originX = -SIZE_X * voxelSize / 2;
-        originZ = -SIZE_Z * voxelSize / 2;
+        originX = -size * voxelSize / 2;
+        originZ = -size * voxelSize / 2;
         voxelTexture = createVoxelTexture(GL30.GL_R8);
         noiseFromTexture = createVoxelTexture(GL30.GL_R16F);
         noiseToTexture = createVoxelTexture(GL30.GL_R16F);
@@ -97,9 +98,9 @@ final class CloudLodLevel {
     }
 
     private CloudChunk[] createChunks() {
-        int chunksX = SIZE_X / CHUNK_SIZE;
-        CloudChunk[] result = new CloudChunk[CHUNKS];
-        for (int i = 0; i < CHUNKS; i++) {
+        int chunksX = size / CHUNK_SIZE;
+        CloudChunk[] result = new CloudChunk[chunkCount];
+        for (int i = 0; i < chunkCount; i++) {
             int x = originX + i % chunksX * CHUNK_SIZE * voxelSize;
             int z = originZ + i / chunksX * CHUNK_SIZE * voxelSize;
             result[i] = new CloudChunk(x, 0, z, voxelSize);
@@ -117,8 +118,8 @@ final class CloudLodLevel {
                 GL12.GL_TEXTURE_3D,
                 0,
                 internalFormat,
-                SIZE_X,
-                SIZE_Z,
+                size,
+                size,
                 layers,
                 0,
                 GL11.GL_RED,
@@ -165,6 +166,14 @@ final class CloudLodLevel {
         return chunks;
     }
 
+    /** Frees the level's textures. */
+    void delete() {
+        GL11.glDeleteTextures(voxelTexture);
+        GL11.glDeleteTextures(noiseFromTexture);
+        GL11.glDeleteTextures(noiseToTexture);
+        GL11.glDeleteTextures(noiseNextTexture);
+    }
+
     private double interpolationFactor() {
         double span = toMorphTime - fromMorphTime;
         return span == 0.0D ? 0.0D : (morphTime - fromMorphTime) / span;
@@ -179,8 +188,8 @@ final class CloudLodLevel {
         toMorphTime = morphTime + CloudRenderer.snapshotStep();
         nextMorphTime = toMorphTime + CloudRenderer.snapshotStep();
         CloudRenderer.GENERATE_TIMER.begin();
-        generate(noiseFromTexture, fromMorphTime, 0, SIZE_Z);
-        generate(noiseToTexture, toMorphTime, 0, SIZE_Z);
+        generate(noiseFromTexture, fromMorphTime, 0, size);
+        generate(noiseToTexture, toMorphTime, 0, size);
         CloudRenderer.GENERATE_TIMER.end();
         nextRows = 0;
     }
@@ -200,7 +209,7 @@ final class CloudLodLevel {
         CloudRenderer.GENERATE_TIMER.begin();
         while (factor >= 1.0D) {
             // Finish the third snapshot and move on by one; the old first one is free for the new third.
-            generate(noiseNextTexture, nextMorphTime, nextRows, SIZE_Z);
+            generate(noiseNextTexture, nextMorphTime, nextRows, size);
             int texture = noiseFromTexture;
             noiseFromTexture = noiseToTexture;
             noiseToTexture = noiseNextTexture;
@@ -212,7 +221,7 @@ final class CloudLodLevel {
             factor = interpolationFactor();
         }
         // Whole workgroups of rows (8, see generate.comp).
-        int rows = Math.min(SIZE_Z, (int) Math.ceil(factor * SIZE_Z / 8.0D) * 8);
+        int rows = Math.min(size, (int) Math.ceil(factor * size / 8.0D) * 8);
         generate(noiseNextTexture, nextMorphTime, nextRows, rows);
         nextRows = Math.max(nextRows, rows);
         CloudRenderer.GENERATE_TIMER.end();
@@ -268,7 +277,7 @@ final class CloudLodLevel {
                     (float) layer.fadeBottom,
                     (float) layer.fadeTop);
         }
-        GL43.glDispatchCompute(SIZE_X / 8, (endRow - firstRow) / 8, layers / 4);
+        GL43.glDispatchCompute(size / 8, (endRow - firstRow) / 8, layers / 4);
         // The noise is read by interpolate.comp through imageLoad.
         GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
@@ -284,7 +293,7 @@ final class CloudLodLevel {
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFactor"), factor);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) Config.cloudType.cutoff);
-        GL43.glDispatchCompute(SIZE_X / 8, SIZE_Z / 8, layers / 4);
+        GL43.glDispatchCompute(size / 8, size / 8, layers / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);

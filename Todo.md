@@ -34,7 +34,8 @@ Steps:
 - [x] Levels, first version: per-level textures with cubic voxels, centred on 0/0, the hole skipped per voxel
   (`uHole`), all levels in one mesh, the coarsest drawn first. K = 8 chunks per level (256 x 256 columns), 3 levels
   for a 4096-block reach. The translucent order across levels only holds while the camera is inside level 0.
-- [ ] Level size (chunks per level, K) as a setting with a slider; the shaders get the size as a define.
+- [x] Level size (chunks per level, K) as a setting with a slider (`clouds.lodSize`, 4..32); the shaders get the size
+  as a define.
 - [ ] Snapped origins (follow the camera, see below).
 - [ ] Render distance: fade out at the render distance (default 4096 blocks).
 - [ ] Update budget: not every chunk every tick. Per tick, regenerate and remesh at most N chunks: chunks entering a

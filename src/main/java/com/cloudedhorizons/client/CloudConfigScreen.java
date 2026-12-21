@@ -52,16 +52,18 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
     /**
-     * Softness, height, noise, interpolation ticks, cutoff, the layer bar, the selected layer's nine rows and the
-     * status row.
+     * Softness, height, noise, interpolation ticks, LOD size, cutoff, the layer bar, the selected layer's nine rows
+     * and the status row.
      */
-    private static final int ROWS = 16;
+    private static final int ROWS = 17;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
     private static final int NOISE_BUTTON_WIDTH = 161;
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
+    /** Minimum time between LOD size changes, since each one recreates all levels. */
+    private static final long LOD_SIZE_INTERVAL_MS = 500L;
 
     /** Selected noise layer; kept when the screen is reopened. */
     private static int selectedLayer;
@@ -69,7 +71,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static String status;
 
     private boolean dirty;
+    /**
+     * The LOD size shown in its row. Changing the level size recreates all levels, so it goes to
+     * {@link Config#lodSize} at most twice a second, also while the slider is held (see {@link #onUpdate}).
+     */
+    private int pendingLodSize = Config.lodSize;
     private long lastSaveMs;
+    private long lastLodSizeMs;
     private int rows;
 
     private CloudConfigScreen() {
@@ -117,6 +125,11 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         SLIDER_MAX_INTERPOLATION_TICKS,
                         () -> Config.interpolationTicks,
                         this::setInterpolationTicks));
+        addRow(
+                panel,
+                "LOD size",
+                doubleField(() -> pendingLodSize, this::setLodSize, Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE),
+                slider(Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE, () -> pendingLodSize, this::setLodSize));
         addRow(
                 panel,
                 "Cutoff",
@@ -297,6 +310,11 @@ public final class CloudConfigScreen extends CustomModularScreen {
         dirty = true;
     }
 
+    /** Chunks per side of each LOD level; applied at most twice a second (see {@link #pendingLodSize}). */
+    private void setLodSize(double chunks) {
+        pendingLodSize = (int) Math.round(chunks);
+    }
+
     private void setSoftness(double softness) {
         Config.softness = softness;
         CloudRenderer.fieldChanged();
@@ -313,6 +331,9 @@ public final class CloudConfigScreen extends CustomModularScreen {
     public void onUpdate() {
         super.onUpdate();
         long now = System.currentTimeMillis();
+        if (now - lastLodSizeMs >= LOD_SIZE_INTERVAL_MS && applyLodSize()) {
+            lastLodSizeMs = now;
+        }
         if (dirty && now - lastSaveMs >= SAVE_INTERVAL_MS) {
             save();
             lastSaveMs = now;
@@ -322,9 +343,24 @@ public final class CloudConfigScreen extends CustomModularScreen {
     @Override
     public void onClose() {
         super.onClose();
+        applyLodSize();
         if (dirty) {
             save();
         }
+    }
+
+    /**
+     * Hands the LOD size to the renderer, which recreates the levels on the next frame.
+     *
+     * @return whether it changed
+     */
+    private boolean applyLodSize() {
+        if (pendingLodSize == Config.lodSize) {
+            return false;
+        }
+        Config.lodSize = pendingLodSize;
+        dirty = true;
+        return true;
     }
 
     private void save() {
