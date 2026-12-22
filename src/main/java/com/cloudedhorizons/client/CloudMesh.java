@@ -393,8 +393,6 @@ final class CloudMesh {
                 (float) (cameraX - blockX),
                 (float) (fieldY - blockY),
                 (float) (cameraZ - blockZ));
-        float fieldHeight = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
-        GL20.glUniform1f(GL20.glGetUniformLocation(drawProgram, "uFieldHeight"), fieldHeight);
         GL20.glUniform3f(
                 GL20.glGetUniformLocation(drawProgram, "uColour"),
                 (float) colour.xCoord,

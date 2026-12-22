@@ -29,9 +29,7 @@ uniform mat4 uProj;
 uniform mat4 uView;
 uniform ivec3 uCameraBlock;   // camera position in field coordinates, whole blocks (floor)
 uniform vec3 uCameraFraction; // and the remainder, 0..1
-uniform float uFieldHeight;   // in blocks, for the height-based lighting
 
-out float vHeight;
 flat out float vAlpha;
 flat out float vLight; // share of the light reaching the face through the cloud above (see mesh.comp)
 
@@ -63,7 +61,6 @@ void main() {
     vec3 p = voxel + max(N[d], vec3(0.0)) + U[d] * corner.x + W[d] * corner.y;
 
     vec3 local = p * float(chunk.w);
-    vHeight = (float(chunk.y) + local.y) / uFieldHeight;
     vAlpha = float(alpha) / 255.0;
     vLight = float(light) / 255.0;
     vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;

@@ -580,8 +580,13 @@ second, is generated in whole workgroups of eight rows as the interval progresse
 interval. When the ticks reach the second snapshot, the three textures rotate: the old first becomes the new
 third. Interpolation therefore always reads two complete snapshots.
 
-Lighting uses only a height ramp: `0.88 + 0.12 * smoothstep(height)`, multiplied by Minecraft's cloud colour.
-Storminess darkens it further by the cloud above each face (`uStorminess`, from `Config.cloudType`):
+Lighting shades each face by the cloud above it, multiplied by Minecraft's cloud colour:
+
+- `1 - 0.2 * smoothstep(0, 0.75, depth)`, with depth the opacity above in field heights (see below).
+- Thin clouds stay nearly white underneath; thick ones get greyer bottoms, down to 80 %. Tops are always white.
+- Storminess darkens it much more by the same light (`uStorminess`, from `Config.cloudType`).
+
+The light:
 
 - The depth is the summed opacity of the voxels above the face in its column. The bottom face also counts its own
   voxel, the sides half of it.
