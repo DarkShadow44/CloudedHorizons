@@ -41,16 +41,18 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   go out again with every morph time message, so their ages stay in step. The types go as
   their JSON, since a client may not have their files; a region whose type the server does not have is left out.
 - `CloudsServerCommand` is the server's `/clouds`, for operators (permission level 2). It acts on the sender's
-  dimension; positions and sizes are in world coordinates:
+  dimension; positions and sizes are in world coordinates. Without arguments, or with unknown ones, it lists its
+  subcommands, one per line (long ones over two lines); replies that do not fit a line go over two.
   - `spawn <type> [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]` adds a region on top: of the type
-    (required; without it, the syntax is shown), centred on x and z (default: the sender's position; `~` for relative
-    coordinates), of the size (default 1000 x 1000), rounded to whole voxels. It lives for the lifetime in ticks
-    (default one day, 24000; 0 for ever), grows and shrinks over the grow time in ticks (default 0), and moves in the
-    direction in degrees like a yaw (default random) at the speed in world coordinates per second (default 0.6, about
-    vanilla's cloud drift).
+    (required; without it, each argument is explained on a line of its own), centred on x and z (default: the
+    sender's position; `~` for relative coordinates), of the size (default 1000 x 1000), rounded to whole voxels. It
+    lives for the lifetime in ticks (default one day, 24000; 0 for ever), grows and shrinks over the grow time in
+    ticks (default 0), and moves in the direction in degrees like a yaw (default random) at the speed in world
+    coordinates per second (default 0.6, about vanilla's cloud drift; at most 100).
   - `info` lists the regions above the sender, with their age and motion; `remove above` deletes them; `remove all`
     deletes all of the dimension's.
-  - `morph [speed]` shows or sets and saves the server's `Config.morphSpeed`; `seed [seed]` the world's seed.
+  - `morph [speed]` shows or sets and saves the server's `Config.morphSpeed`; `speed [speed]` the same for
+    `Config.regionSpeed`, how fast all regions move and age; `seed [seed]` the world's seed.
 - `mixin/MixinWorld` turns off vanilla's global weather on the server, so it never rains or thunders everywhere at
   once; weather is meant to come from the clouds. Before `World.updateWeatherBody` (a Forge method), it switches rain
   and thunder off and keeps their countdowns from running out; vanilla fades a running rain out. It also overrides
@@ -98,7 +100,7 @@ Global settings:
 - `clouds.morphSpeed`: morph rate. Speed 1 means 0.05 noise-time units per second of game time; 0 stops morphing.
   Default: 1. `/clouds morph` also sets it.
 - `clouds.regionSpeed`: how fast the cloud regions move and age. 1 means at their own speed and lifetime; 0 keeps them
-  still. Default: 1.
+  still. Default: 1. The server's `/clouds speed` also sets it.
 - `clouds.interpolationTicks`: ticks between noise snapshots (1..1200, default 40), a client setting. Changing it
   restarts the snapshots. See Rendering.
 - `clouds.lodSize`: chunks per side of each LOD level (4..32, default 8). See Rendering.

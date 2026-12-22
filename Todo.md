@@ -18,8 +18,8 @@ Steps:
 
 ## Cloud types
 
-Types are loaded by id and edited on the screen (see `Architecture.md`). Regions will refer to types by id; in the
-GPU arrays a type is just its index in the loaded list.
+Types are loaded by id and edited on the screen, regions refer to them by id, and the server sends the types its
+regions use (see `Architecture.md`).
 
 - [ ] Base height per type: above the global `cloudHeight`, shifting all its layer bands together, per voxel the same
   as moving `cloudHeight` for that type only. The field must then reach the base height plus the highest band top (see
@@ -34,9 +34,8 @@ Open:
 - The type dropdown shows all types, since MUI2's dropdown list cannot scroll. With many types it runs off the
   screen; then it needs a scrolling list (or our own dropdown).
 - How players add their own types beyond "New": dropping a JSON file into `cloudtypes/` works but needs a restart
-  (a reload button?); "Import" could add the file as a new type instead of replacing the draft. On a server the types
-  come from the server later (see "Cloud regions"), so a player's own types would only be local until
-  then.
+  (a reload button?); "Import" could add the file as a new type instead of replacing the draft. On a server the
+  regions use the server's types, so a player's own types only show in the preview and in singleplayer.
 
 ## Cloud regions
 
@@ -44,63 +43,49 @@ Decided design (2026-12-22). Clouds exist only inside regions: rectangles that a
 and expire. Outside all regions there are no clouds. Regions merge at generation, so meshing and drawing only ever
 see one continuous grid per level and there are no seams between them.
 
-Regions with type, priority, motion, lifetime and grow time, on the server per dimension, with the server's
-`/clouds`: done (see `Architecture.md`). Open below: the strips, per-chunk masks, storminess per column, the speed
-limit.
+Done (see `Architecture.md`): regions with type, priority, motion (up to 100 world units per second, smooth),
+lifetime and grow time, on the server per dimension, the region map per snapshot and per tick, and the server's
+`/clouds`.
 
-Generation:
+Strips (the next step):
 
-- The region is decided per column first, then generated (not a loop over all regions per voxel):
-  1. Resolve pass (2D, per snapshot, over the same rows as its generation): one invocation per column goes through
-     the regions by priority, at their positions at the snapshot's time, and writes a region map (e.g. `RGBA8UI`,
-     4 bytes per column, 4 MB per level at LOD size 32): primary region, secondary region and the blend weight; a
-     "no cloud" value outside all regions. The region list and the priority logic live only here.
-  2. `generate.comp` reads its column's entry and a small region buffer (type and the offset the region has moved by
-     at the snapshot's time). Inside a region the weight is 1: exactly one type's noise. Only in the drop-off strip
-     between two regions it evaluates both types, each at its own region's offset, and mixes their summed noise, so
-     shapes reshape into each other instead of cross-fading. Where three regions meet, the resolve pass keeps the two
-     strongest.
-- Fast regions, up to 100 world units per second: done (see `Architecture.md`). Open: where two regions moving
-  differently touch, their faces are displaced differently (small gaps or overlaps); the strips must deal with it.
-- Spawning or removing a region regenerates the field (rare events). Movement does not: it is in the snapshots.
-- Drop-off (built for the one region, see `Architecture.md`): a region blends into the next region below it,
-  `w = clamp(distance to the edge / dropOff, 0, 1)`, `v = mix(below, value, w)`, and only into its own type's minimum
-  when there is none. The weight comes from the region map instead of `uRegionUnits`. The mesher's `uRegion` test
-  stays: it bounds the written part of the textures, not the cloud's edge.
-- Cloud types are in storage buffers already (see `Architecture.md`); the region buffer adds each region's type index.
-  An 8-bit index allows 255 regions in view plus "no cloud".
-- Cost (estimated): only generation pays, a strip voxel costs the layers of both types; interpolation, meshing and
-  drawing see only the noise. Columns in strips: one region 0 %, two 1024 x 1024 regions side by side ~1.6 %, a grid of
-  256 x 256 regions ~25 %, 128 x 128 ~50 %, regions as small as the drop-off ~100 % (at most 2x generation). Workgroups
-  straddling a strip's edge widen it by up to 8 voxels in effect.
-- Everything is per voxel, measured in level-0 voxels, so every LOD level evaluates the same function.
-- Each level generates the bounding box of the regions at both snapshot times, until per-chunk masks.
-
-Open: the cloud height, a rendering setting for now, but it moves the clouds every player sees.
-
-Commands: `remove storms` (later) deletes the stormy regions.
+- Between two regions, a region blends into the next region below it instead of into its own type's minimum:
+  `v = mix(below, value, w)`, with `w` the drop-off weight from the region map. `resolve.comp` writes the region below
+  into the map's secondary slot (still 255); where three regions meet, it keeps the two strongest.
+- `generate.comp` evaluates both types only in the strip, each at its own region's offset, and mixes their summed
+  noise, so shapes reshape into each other instead of cross-fading.
+- Moving regions: interpolation and the per-frame displacement take one region per column, so where two regions
+  moving differently touch, the strip's voxels follow only one of them, and their faces are displaced differently
+  (small gaps or overlaps). Until strips, a region's drop-off on top of another region thins that one out too.
+- Cost (estimated): only generation pays, a strip voxel costs the layers of both types. Columns in strips: one region
+  0 %, two 1024 x 1024 regions side by side ~1.6 %, a grid of 256 x 256 regions ~25 %, 128 x 128 ~50 %, regions as
+  small as the drop-off ~100 % (at most 2x generation). Workgroups straddling a strip's edge widen it by up to 8
+  voxels in effect.
 
 Steps:
 
 - [ ] Strips: blending into the region below.
 - [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per
   level, which wastes work for regions far apart).
-- [ ] Storminess per column (see Later), then `remove storms`.
+- [ ] Storminess per column: today one value (`uStorminess`) for all clouds, from the first region's type. With the
+  region map it must come per column, e.g. the draw shader reads the column's type (and the blend weight in the
+  strips). Then `/clouds remove storms` deletes the stormy regions.
 - [ ] Remove the temporary "Radius" slider and the region size settings: they only shape the one region drawn on a
   server without the mod now (also in singleplayer they do nothing any more).
 
 Open:
 
-- Global wind: shift the level origins to move all clouds together, at any speed and without resampling, with each
-  region's own motion on top of it, relative to the wind. Then only the relative speed has the snapshot limit.
+- Drop-off on small regions: it fades inside the edge, so a 1000-wide region (125 voxels) loses about half its width
+  to the default 32 voxels. A smaller default, or a cap at a share of the region's smaller side? (Fading beyond the
+  edge was tried and dropped: the region then reaches further than its size.)
+- The cloud height: a rendering setting for now, but it moves the clouds every player sees.
+- Empty worlds: a new world has no clouds until a region is spawned. A default region, or regions spawned
+  automatically (weather).
+- Global wind: shift the level origins to move all clouds together, with each region's own motion on top of it.
 - Editing regions on the config screen, and who may change the server's settings (softness etc.) in game.
-- Spawning regions automatically (weather).
 
 ## Performance
 
-- [ ] Frustum culling in `order.comp`: per row the visible X interval (a row is a line, the frustum cuts it into one
-  interval; the row offsets give the face sub-range), and per chunk a box test for the opaque commands (written into a
-  per-frame copy of the commands).
 - [ ] Skip empty translucent commands (~0.23 ms of the translucent draw), keeping the order: needs
   `glMultiDrawArraysIndirectCount` or a count readback.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
@@ -157,5 +142,3 @@ Open:
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far; vanilla's global weather is
   off): how heavily the clouds rain and whether they thunder, weakening towards the cloud's edge; a region may vary it
   later. Wind per cloud as well (from the `rain` branch Todo).
-- [ ] Storminess with several types: today one value (`uStorminess`) for all clouds. With the region map it must come
-  per column, e.g. the draw shader reads the column's type (and the blend weight in the strips).

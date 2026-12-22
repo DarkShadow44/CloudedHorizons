@@ -21,7 +21,7 @@ import com.cloudedhorizons.Config;
  */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | profile | spawn | info | remove | morph | seed>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | profile | spawn | info | remove | morph | speed | seed>";
     private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile>";
 
     @Override
@@ -141,6 +141,7 @@ public final class CloudsCommand extends CommandBase {
                     "info",
                     "remove",
                     "morph",
+                    "speed",
                     "seed");
         }
         return getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile");
