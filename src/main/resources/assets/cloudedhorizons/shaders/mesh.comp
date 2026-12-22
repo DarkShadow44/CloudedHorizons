@@ -147,17 +147,12 @@ void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float a
             | (uint(chunk) << 18);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
     uint regionBits = regionOf(voxel) << 24;
-    // The top face lies below only the voxels above, the bottom face also below the voxel itself, the sides halfway.
-    float above = opacityAbove(voxel);
-    float own = unweightedOpacity(voxel) * uDepthStep;
-    uint topDepth = depthBits(above);
-    uint bottomDepth = depthBits(above + own);
-    uint sideDepth = depthBits(above + 0.5 * own);
+    // All faces of a voxel get the same depth, the voxels above and the voxel itself, so a voxel looks the same from
+    // every side. Shading the top by only the voxels above and the sides by half the voxel made sides lighter than
+    // bottoms.
+    uint depth = depthBits(opacityAbove(voxel) + unweightedOpacity(voxel) * uDepthStep);
     for (int d = 0; d < 6; d++) {
         if ((mask & (1u << d)) != 0u && index < end) {
-            uint depth = sideDepth;
-            if (d == 2) depth = topDepth;
-            if (d == 3) depth = bottomDepth;
             faces[index] = uvec2(pos, uint(d) | opacityBits | depth | regionBits);
             index++;
         }

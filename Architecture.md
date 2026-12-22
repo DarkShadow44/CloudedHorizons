@@ -610,16 +610,17 @@ Lighting shades each face by the cloud above it, multiplied by Minecraft's cloud
 - Storminess darkens much more by the light through that depth, `exp(-16 * depth)` (`uStorminess`). A slab 20
   voxels thick is already clearly grey, a thick one dark. Full storminess takes all of the missing light away from
   red and green, 80 % from blue, so the dark bottoms turn dark blue rather than grey.
-- Each face gets a share of the darkening by its direction (`FACE_DARKNESS` in `mesh.vsh`): tops and bottoms fully,
-  sides 70 %. The voxel steps of an uneven underside then show as lighter edges instead of one flat tone.
+- Every direction is shaded alike: the reference clouds' voxels look the same from all sides. A per-direction share
+  (sides lighter) was tried and dropped.
 - Storminess is drawn as one value for all clouds; with several types it must come per column (see Todo).
 - Darkening by the height below the type's top instead (tried) made thin clouds too bright and every column of a
   flat-topped type the same grey; a slow falloff (`exp(-3 * depth)`) also left thin clouds nearly white.
 
 The depth:
 
-- The depth is the summed opacity of the voxels above the face in its column. The bottom face also counts its own
-  voxel, the sides half of it.
+- The depth is the summed opacity of the voxels above the face's voxel in its column, plus the voxel itself. All six
+  faces of a voxel share it, so a voxel looks the same from every side. Counting half the voxel for the sides made
+  them lighter than the bottoms.
 - `interpolate.comp` sums each column once, from the top down, and stores the sum above each voxel in its own R8
   texture (8 bits, steps of 256/255 level-0 voxels). `mesh.comp` only reads it, once per voxel with faces.
   - Summing it in the mesher, for every voxel with faces, cost about 1.3 ms per remesh (LOD size 16).
