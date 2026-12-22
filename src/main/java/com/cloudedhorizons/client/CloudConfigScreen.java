@@ -201,6 +201,19 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         CloudType.MAX_CUTOFF,
                         () -> Config.cloudType.cutoff,
                         typeChanged(v -> Config.cloudType.cutoff = round2(v))));
+        addRow(
+                type,
+                "Storminess",
+                doubleField(
+                        () -> Config.cloudType.storminess,
+                        drawChanged(v -> Config.cloudType.storminess = v),
+                        CloudType.MIN_STORMINESS,
+                        CloudType.MAX_STORMINESS),
+                slider(
+                        CloudType.MIN_STORMINESS,
+                        CloudType.MAX_STORMINESS,
+                        () -> Config.cloudType.storminess,
+                        drawChanged(v -> Config.cloudType.storminess = round2(v))));
         addLayerBar(type, layers.size());
         NoiseLayer layer = layers.get(selectedLayer);
         addScaleRow(type, "Scale X", () -> layer.scaleX, v -> layer.scaleX = v);
@@ -805,6 +818,20 @@ public final class CloudConfigScreen extends CustomModularScreen {
             }
             setter.accept(v);
             CloudRenderer.fieldChanged();
+            typeEdited = true;
+        };
+    }
+
+    /**
+     * Like {@link #typeChanged}, for a cloud type setting that only changes how the clouds are drawn (storminess):
+     * marks the draft as changed without regenerating the field.
+     */
+    private DoubleConsumer drawChanged(DoubleConsumer setter) {
+        return v -> {
+            if (!editable()) {
+                return;
+            }
+            setter.accept(v);
             typeEdited = true;
         };
     }

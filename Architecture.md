@@ -97,6 +97,8 @@ Cloud types (`CloudType`) describe what the clouds look like. A type only decide
 A type has:
 
 - `cutoff`: the summed-noise threshold (-1..1, default 0).
+- `storminess`: how stormy the clouds are (0..1, default 0). For now it only darkens them; rain and thunder are meant
+  to follow it.
 - 1..8 `NoiseLayer` entries (`MAX_NOISE_LAYERS`). Each has `scaleX/Y/Z` for feature size in voxels,
   `multiplier`, `offset`, `bottom`/`height` for its height band above the global cloud height, and
   `fadeBottom`/`fadeTop` for fall-off distances inside that band.
@@ -140,7 +142,8 @@ The cloud settings column:
 - Some space, then the title "Cloud Type Settings" over the type's own settings.
 - A built-in type is shown but cannot be changed: its fields and sliders stay at the saved values, and "+", "-" and
   "Import" are grey. A hint above the bottom buttons says to copy it with "New".
-- Cutoff, then a layer bar that selects layers. "+" adds an octave with half the last layer's scale and multiplier;
+- Cutoff and storminess (storminess only redraws, no regeneration).
+- A layer bar that selects layers. "+" adds an octave with half the last layer's scale and multiplier;
   "-" removes the selected layer. The screen reopens after either change.
 - Rows for the selected layer appear below the bar.
 - "Import" and "Export" at the bottom left use `client/CloudTypeFiles` and native LWJGL3 TinyFileDialogs. They read
@@ -320,9 +323,9 @@ the level's voxels. Opaque voxels become translucent near the edge and empty bey
 meshing, so moving the camera requires a remesh without regenerating noise. `CloudRenderer` remeshes when the camera is
 at least one level-0 voxel from the last mesh position, or when voxels change.
 
-Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction, and
-opacity byte. Drawing costs work per visible face. Meshing runs when voxels change or the camera moves enough to
-change the distance fade, rather than every rendered frame.
+Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction,
+opacity byte, and light byte. Drawing costs work per visible face. Meshing runs when voxels change or the camera
+moves enough to change the distance fade, rather than every rendered frame.
 
 The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage has two kinds of lists:
 
@@ -409,6 +412,17 @@ interval. When morph time reaches the second snapshot, the three textures rotate
 third. Interpolation therefore always reads two complete snapshots.
 
 Lighting uses only a height ramp: `0.88 + 0.12 * smoothstep(height)`, multiplied by Minecraft's cloud colour.
+Storminess darkens it further by the cloud above each face (`uStorminess`, from `Config.cloudType`):
+
+- `mesh.comp` sums the opacity of the voxels above the face in its column. The bottom face also counts its own voxel,
+  the sides half of it.
+- The sum is measured in field heights, so a column gives about the same depth in every level. A darkness based only
+  on height snapped to the layers instead, which banded and showed the level borders.
+- The light reaching the face is `exp(-3 * depth)`, stored in the face's light byte.
+- Full storminess takes up to 90 % of the missing light away. Blue darkens a little less than red and green (82 %),
+  so the dark bottoms look slate rather than grey.
+- The walk costs up to `layers - 1` extra texture reads per voxel with faces, only in the write pass. Storminess is drawn as one value for all clouds; with several types it must come per column (see
+Todo).
 
 `lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default
 is now 8).

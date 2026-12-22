@@ -16,8 +16,12 @@
 // needs no readback.
 //
 // Face encoding (uvec2): x = voxel x | z << 5 | y << 10 | chunk << 18, with x and z inside the chunk (0..31), y the
-// layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8. Must
-// match mesh.vsh.
+// layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
+// | light (0..255) << 16. Must match mesh.vsh.
+//
+// The light is the share that reaches the face through the cloud above it in its column: exp(-SHADOW_DENSITY * depth),
+// with depth the summed opacity above the face as a share of the field's height. Measured in field heights, a column
+// gives about the same depth in every level, so the levels shade alike.
 
 layout(local_size_x = SIZE) in; // one row along X. Workgroups: (1, z - uRegion.y, y)
 
@@ -70,6 +74,9 @@ const ivec3 DIRS[6] = ivec3[6](
 // of the last two steps; 0 always converts to exactly 0.
 const float OPAQUE = 254.5 / 255.0;
 
+// How quickly the light fades through the cloud above, per field height of full opacity.
+const float SHADOW_DENSITY = 3.0;
+
 float opacity(ivec3 voxel) {
     // Outside of the level and of the region counts as empty (the textures are only written inside the region).
     if (voxel.y < 0 || voxel.y >= uLayers) return 0.0;
@@ -90,13 +97,38 @@ float opacity(ivec3 voxel) {
     return alpha < 0.5 / 255.0 ? 0.0 : alpha;
 }
 
+// Summed opacity of the voxels above, in layers. The weights depend only on the column, so they are left out: a
+// faded column is drawn fainter, but not lit brighter.
+float opacityAbove(ivec3 voxel) {
+    ivec3 texel = ivec3((voxel.xz + uWrap) % SIZE, 0);
+    float sum = 0.0;
+    for (int y = voxel.y + 1; y < uLayers; y++) {
+        texel.z = y;
+        sum += texelFetch(uVoxels, texel, 0).r;
+    }
+    return sum;
+}
+
+uint lightBits(float depthLayers) {
+    float light = exp(-SHADOW_DENSITY * depthLayers / float(uLayers));
+    return uint(round(light * 255.0)) << 16;
+}
+
 void writeFaces(uint index, ivec3 voxel, int chunk, uint mask, float alpha) {
     uint pos = uint(voxel.x % CHUNK_SIZE) | (uint(voxel.z % CHUNK_SIZE) << 5) | (uint(voxel.y) << 10)
             | (uint(chunk) << 18);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
+    // The top face lies below only the voxels above, the bottom face also below the voxel itself, the sides halfway.
+    float above = opacityAbove(voxel);
+    uint topLight = lightBits(above);
+    uint bottomLight = lightBits(above + alpha);
+    uint sideLight = lightBits(above + 0.5 * alpha);
     for (int d = 0; d < 6; d++) {
         if ((mask & (1u << d)) != 0u) {
-            faces[index] = uvec2(pos, uint(d) | opacityBits);
+            uint light = sideLight;
+            if (d == 2) light = topLight;
+            if (d == 3) light = bottomLight;
+            faces[index] = uvec2(pos, uint(d) | opacityBits | light);
             index++;
         }
     }

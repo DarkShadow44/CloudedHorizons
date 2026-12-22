@@ -26,6 +26,7 @@ uniform float uFieldHeight;   // in blocks, for the height-based lighting
 
 out float vHeight;
 flat out float vAlpha;
+flat out float vLight; // share of the light reaching the face through the cloud above (see mesh.comp)
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
 // cross(U, W) = N, which makes the quad counter-clockwise when seen from outside.
@@ -44,6 +45,7 @@ void main() {
     ivec4 chunk = chunks[face.x >> 18];
     uint d = face.y & 7u;
     uint alpha = (face.y >> 8) & 0xffu;
+    uint light = (face.y >> 16) & 0xffu;
 
     vec2 corner = CORNERS[vertex % 6u];
     // Faces on the positive side lie on the voxel's far plane.
@@ -52,6 +54,7 @@ void main() {
     vec3 local = p * float(chunk.w);
     vHeight = (float(chunk.y) + local.y) / uFieldHeight;
     vAlpha = float(alpha) / 255.0;
+    vLight = float(light) / 255.0;
     vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;
     gl_Position = uProj * uView * vec4(position, 1.0);
 }

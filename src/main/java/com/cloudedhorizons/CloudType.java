@@ -16,6 +16,9 @@ public final class CloudType {
     /** Cutoff limits, the noise's range. */
     public static final double MIN_CUTOFF = -1.0D;
     public static final double MAX_CUTOFF = 1.0D;
+    /** Storminess limits. */
+    public static final double MIN_STORMINESS = 0.0D;
+    public static final double MAX_STORMINESS = 1.0D;
     /** Maximum number of noise layers; must match MAX_NOISE_LAYERS in generate.comp. */
     public static final int MAX_NOISE_LAYERS = 8;
 
@@ -23,6 +26,11 @@ public final class CloudType {
 
     /** Threshold for the summed noise layers, -1 to 1: a voxel is cloud where the sum is above it. */
     public double cutoff = 0.0D;
+    /**
+     * How stormy the clouds are, 0 to 1: fair-weather clouds at 0, darker clouds towards 1. Meant to also decide how
+     * heavily they rain and whether they thunder; for now it only darkens them.
+     */
+    public double storminess = 0.0D;
     /** Noise layers, summed before the cutoff test. Always holds 1 to {@link #MAX_NOISE_LAYERS} layers. */
     public List<NoiseLayer> noiseLayers = new ArrayList<>();
 
@@ -34,6 +42,7 @@ public final class CloudType {
     public CloudType copy() {
         CloudType c = new CloudType();
         c.cutoff = cutoff;
+        c.storminess = storminess;
         c.noiseLayers.clear();
         for (NoiseLayer layer : noiseLayers) {
             c.noiseLayers.add(layer.copy());
@@ -62,6 +71,9 @@ public final class CloudType {
         }
         if (!inRange(type.cutoff, MIN_CUTOFF, MAX_CUTOFF)) {
             throw new IllegalArgumentException("cutoff must be " + MIN_CUTOFF + " to " + MAX_CUTOFF);
+        }
+        if (!inRange(type.storminess, MIN_STORMINESS, MAX_STORMINESS)) {
+            throw new IllegalArgumentException("storminess must be " + MIN_STORMINESS + " to " + MAX_STORMINESS);
         }
         if (type.noiseLayers == null || type.noiseLayers.isEmpty() || type.noiseLayers.size() > MAX_NOISE_LAYERS) {
             throw new IllegalArgumentException("needs 1 to " + MAX_NOISE_LAYERS + " noise layers");

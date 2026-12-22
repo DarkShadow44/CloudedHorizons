@@ -118,4 +118,8 @@ of the cloud state must come from the server too; today each client still uses i
   as one indirect dispatch over (chunk, layer slab) items. Textures stay dense (memory is not the problem: 128 layers at
   level 0 is 8 MB). If memory gets tight later: vertical sections in a brick atlas. Faces already hold up to 256
   layers.
-- [ ] Wind and rain strength per cloud, weakening towards the cloud's edge (from the `rain` branch Todo).
+- [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far): how heavily the clouds rain and
+  whether they thunder, weakening towards the cloud's edge; a region may vary it later. Wind per cloud as well (from
+  the `rain` branch Todo).
+- [ ] Storminess with several types: today one value (`uStorminess`) for all clouds. With the type map it must come
+  per column, e.g. the draw shader reads the column's type (and the blend weight in the strips).
