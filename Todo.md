@@ -21,7 +21,7 @@ Steps:
 Decided design (2026-12-21). Several clouds can be in the world; they merge at generation, so meshing and drawing only
 ever see one continuous grid per level and there are no seams between clouds.
 
-- A cloud: a `CloudRegion` (X/Z rectangle in units) with a `CloudType` and a priority.
+- A cloud: a `CloudRegion` (X/Z rectangle in voxels) with a `CloudType` and a priority.
 - The type is decided per column first, then generated (not a loop over all regions per voxel). Regions are X/Z
   rectangles, so the type only depends on the column:
   1. Resolve pass (2D, per level, only when regions change): one invocation per column goes through the regions by
@@ -46,7 +46,7 @@ ever see one continuous grid per level and there are no seams between clouds.
   256 x 256 regions ~25 %, 128 x 128 ~50 %, regions as small as the drop-off ~100 % (at most 2x generation, i.e.
   ~0.3 ms per tick while morphing; a full regeneration after a change twice as slow). Workgroups straddling a strip's
   edge widen it by up to 8 voxels in effect.
-- Everything is per voxel in units, so every LOD level evaluates the same function.
+- Everything is per voxel, measured in level-0 voxels, so every LOD level evaluates the same function.
 
 Steps:
 

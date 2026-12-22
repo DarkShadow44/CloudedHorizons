@@ -1,16 +1,16 @@
 package com.cloudedhorizons;
 
 /**
- * The area of the world that has clouds: a rectangle in X and Z, in units (8 blocks). The clouds are cut off at its
+ * The area of the world that has clouds: a rectangle in X and Z, in voxels. The clouds are cut off at its
  * edge, and only the voxels inside it are generated, meshed and drawn. There is one region for now, centred on the
  * world origin with the size from the config ({@link Config#regionSizeX}, {@link Config#regionSizeZ}).
  */
 public final class CloudRegion {
 
-    /** Minimum corner in units. */
+    /** Minimum corner in voxels. */
     public final int minX;
     public final int minZ;
-    /** Size in units. */
+    /** Size in voxels. */
     public final int sizeX;
     public final int sizeZ;
 

@@ -62,14 +62,14 @@ Global settings:
 - `clouds.interpolationTicks`: ticks between noise snapshots (1..1200, default 40). Changing it restarts the
   snapshots. See Rendering.
 - `clouds.lodSize`: chunks per side of each LOD level (4..32, default 8). See Rendering.
-- `clouds.renderDistance`: cloud reach from the camera in units (32..3840, default 512 = 4096 blocks), independent of
+- `clouds.renderDistance`: cloud reach from the camera in voxels (32..3840, default 512), independent of
   LOD size. See Rendering.
-- `clouds.distanceFade`: fade width inside the render distance in units (0..1024, default 64 = 512 blocks). Zero
+- `clouds.distanceFade`: fade width inside the render distance in voxels (0..1024, default 64). Zero
   makes a hard cut.
-- `clouds.regionSizeX` and `clouds.regionSizeZ`: cloud-region dimensions in units (32..8192, default 1024 = 8192
-  blocks). See Rendering.
+- `clouds.regionSizeX` and `clouds.regionSizeZ`: cloud-region dimensions in voxels (32..8192, default 1024). See
+  Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
-- `clouds.dropOff`: fade width inside the cloud region's edge in units (0..1024, default 32). Zero makes a hard cut.
+- `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
 - `clouds.psrdNoise`: noise choice for all layers (default true). See Rendering.
 - `clouds.seed`: noise seed (default 0), also set by `/clouds seed`.
 
@@ -79,7 +79,7 @@ and the defaults are used. Missing JSON keys retain their defaults; `CloudType.f
 a whole. Limits for each setting are constants in `CloudType` and `NoiseLayer`.
 
 - `cutoff` is the summed-noise threshold (-1..1, default 0).
-- There are 1..8 `NoiseLayer` entries (`MAX_NOISE_LAYERS`). Each has `scaleX/Y/Z` for feature size in units,
+- There are 1..8 `NoiseLayer` entries (`MAX_NOISE_LAYERS`). Each has `scaleX/Y/Z` for feature size in voxels,
   `multiplier`, `offset`, `bottom`/`height` for its height band above the global cloud height, and
   `fadeBottom`/`fadeTop` for fall-off distances inside that band.
 
@@ -105,8 +105,8 @@ once a second and when the screen closes. Softness and cloud-type changes regene
 `client/CloudPreviewWidget` draws through `CloudRenderer.renderPreview` into its rectangle, with viewport and scissor
 from the GUI transform. It shows a noon plains sky (0x78A7FF), white clouds, and a camera orbiting, in field
 coordinates, the centre of the part of the cloud region the coarsest level covers. Only cloud settings affect the
-preview; world colours do not, and global cloud height does not move it. Drag to orbit and scroll to zoom from 64 to
-65536 blocks. The camera position survives screen reopenings.
+preview; world colours do not, and global cloud height does not move it. Drag to orbit and scroll to zoom from 8 to 8192
+voxels. The camera position survives screen reopenings.
 
 The preview draws the same mesh as the world and therefore shows the current morph time. `CloudRenderer.prepare`
 updates that mesh even on the main menu, without a world. LOD levels follow the player rather than the preview
@@ -134,13 +134,13 @@ Rendering uses Minecraft's matrices and cloud colour. The camera position comes 
 After drawing, the renderer restores GL state. It restores the program and vertex array explicitly because they are
 outside the attribute stack, and it leaves the current colour white, as vanilla does.
 
-Cloud settings and positions use units of 8 blocks. They do not depend on field size or voxel resolution.
+Cloud settings and positions are in voxels, the size of a level-0 voxel. They do not depend on field size or LOD level.
 
 ### Cloud region
 
 `CloudRegion` is the X/Z rectangle that can contain clouds. For now there is one, centred at the world origin.
 `CloudRenderer` builds it each frame from the configured size with `CloudRegion.centred`. A voxel belongs to it when
-its centre is inside. Clouds fade towards its edge over `Config.dropOff` units (see Generation); nothing is drawn
+its centre is inside. Clouds fade towards its edge over `Config.dropOff` voxels (see Generation); nothing is drawn
 past the edge. The far plane only extends as far as the region.
 
 Each level keeps the rectangle of its voxels inside the region. `CloudLodLevel.update` receives the region, and a
@@ -152,17 +152,17 @@ workgroups (`uOffset`). Meshing runs only on rows crossing the rectangle and tre
 
 Level L (`new CloudLodLevel(L, size)`) has:
 
-- Voxels `2^L` units wide (`VOXEL_SIZE * 2^L` blocks). Voxel width doubles with each level.
+- Voxels `2^L` level-0 voxels wide. Voxel width doubles with each level.
 - `size x size` voxel columns. `Config.lodSize` sets the number of chunks per side (4..32, default 8), giving
   256 x 256 columns by default.
-- `HEIGHT_UNITS / 2^L` voxel layers. All levels are 32 units (256 blocks) thick. The layer count must be a multiple
+- `HEIGHT_UNITS / 2^L` voxel layers. All levels are 32 level-0 voxels thick. The layer count must be a multiple
   of 4, which limits the system to levels 0 through 3.
 
 `CloudRenderer.levelChunks` chooses enough levels for the coarsest one to cover `Config.renderDistance`, regardless
 of LOD size. There are at most four. The last level can have a different size: it extends one chunk beyond the render
 distance on each side, because its centre can be one chunk from the camera. It must also contain the finer level and
 cannot exceed 32 chunks per side. Another level is added if needed; beyond level 3, render distance is cut short.
-With defaults, levels 0 through 2 are 2048, 4096, and 10240 blocks wide.
+With defaults, levels 0 through 2 are 256, 512, and 1280 voxels wide.
 
 Because the last level may differ in size, `CloudMesh` stores per-level bases for chunks, rows, and row offsets.
 `mesh.comp` and `order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`), with one pair
@@ -176,7 +176,7 @@ Meshing). The last level's edge and its snapping lie beyond that distance and ar
 every level is `Config.cloudHeight`.
 
 `CloudLodLevel.follow` moves each level before its update. The centre snaps to the nearest multiple of two of its
-own chunks (512 blocks for level 0 at the default size), so the player stays inside level 0. A finer level snaps to
+own chunks (64 voxels for level 0 at the default size), so the player stays inside level 0. A finer level snaps to
 single chunks of the coarser level. It remains inside that level and covers whole coarser voxels. Without a world,
 or with `clouds.lodCentreOrigin`, all levels stay centred at the world origin.
 
@@ -217,14 +217,14 @@ Generation has two steps:
    an R8 3D voxel texture: 1 above the cutoff, a linear fade to 0 across `uSoftness` below it, and 0 elsewhere.
    Blending noise rather than opacity reshapes the clouds instead of cross-fading them.
 
-Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the
-voxel centre in units. Layers have separate height bands (`uLayerBand`) above the field bottom at
-`Config.cloudHeight`. Moving that height moves every band together. Within a band's top and bottom fade distances,
-its contribution falls linearly to `offset - |multiplier|`. It stays at that minimum outside the band; portions of
-a band outside the field are cut off.
+Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the voxel
+centre (positions and scales in voxels). Layers have separate height bands (`uLayerBand`) above the field bottom at
+`Config.cloudHeight`. Moving that height moves every band together. Within a band's top and bottom fade distances, its
+contribution falls linearly to `offset - |multiplier|`. It stays at that minimum outside the band; portions of a band
+outside the field are cut off.
 
 Near the cloud region's edge, summed noise fades linearly to the sum of the layers' minimums. `uDropOff` sets the
-width inside the edge, and `uRegionUnits` gives the region in units. A zero drop-off makes a hard cut. The fade thins
+width inside the edge, and `uRegionUnits` gives the region in voxels. A zero drop-off makes a hard cut. The fade thins
 clouds instead of slicing them. A cloud type whose minimum remains above the cutoff stays solid up to the edge.
 
 `Config.psrdNoise` selects one of two functions in `noise.glsl` for all layers:
@@ -244,12 +244,11 @@ therefore produce the same clouds, apart from floating-point differences between
 as empty. Opaque voxels show through translucent neighbours. Translucent voxels are full cubes, so their opacity
 builds up through the shell.
 
-Meshing fades each voxel's opacity near render distance by
-`clamp((renderDistance - d) / distanceFade, 0, 1)`, where `d` is horizontal distance from the camera to the voxel
-centre. `uFadeCentre`, `uFadeEnd`, and `uFadeWidth` express this in the level's voxels. Opaque voxels become
-translucent near the edge and empty beyond it. This fade is applied during meshing, so moving the camera requires a
-remesh without regenerating noise. `CloudRenderer` remeshes when the camera is at least one level-0 voxel (8 blocks)
-from the last mesh position, or when voxels change.
+Meshing fades each voxel's opacity near render distance by `clamp((renderDistance - d) / distanceFade, 0, 1)`, where `d`
+is horizontal distance from the camera to the voxel centre. `uFadeCentre`, `uFadeEnd`, and `uFadeWidth` express this in
+the level's voxels. Opaque voxels become translucent near the edge and empty beyond it. This fade is applied during
+meshing, so moving the camera requires a remesh without regenerating noise. `CloudRenderer` remeshes when the camera is
+at least one level-0 voxel from the last mesh position, or when voxels change.
 
 Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction, and
 opacity byte. Drawing costs work per visible face. Meshing runs when voxels change or the camera moves enough to
@@ -270,8 +269,8 @@ Meshing has three passes and no readback:
 1. **Count:** `mesh.comp` with `uCount` adds vertices to each list's command. There is one workgroup per row; its
    size equals the level's X dimension (`SIZE`).
 2. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
-   prefix sum in one workgroup of 1024: invocations sum blocks of commands, shared memory scans the block sums, and
-   invocations assign first vertices within their blocks.
+   prefix sum in one workgroup of 1024: invocations sum groups of commands, shared memory scans the group sums, and
+   invocations assign first vertices within their groups.
 3. **Write:** `mesh.comp` without `uCount` writes faces into the reserved ranges. Opaque voxels use one `atomicAdd`
    on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row. The pass
    also records, for each voxel, how many translucent faces precede it in that row. These row offsets split the rows
@@ -285,11 +284,11 @@ and a corner of its two triangles. The only vertex attribute is instanced `aMirr
 `f` as `aMirror - 1 - f`. Reversing a range supports back-to-front drawing with GL 4.2, without a draw-parameters
 extension. Mirror-buffer entry 0 is always 0, so opaque commands with `baseInstance` 0 draw forward.
 
-A chunk buffer provides one `ivec4` per `CloudChunk`: origin in blocks and voxel size. `CloudMesh` rewrites it on
-each mesh build as levels move. Vertex positions are relative to the camera in field coordinates, with Y measured
+A chunk buffer provides one `ivec4` per `CloudChunk`: origin and voxel size in world coordinates. `CloudMesh` rewrites
+it on each mesh build as levels move. Vertex positions are relative to the camera in field coordinates, with Y measured
 from the field bottom. Moving the field therefore changes only camera uniforms. The shader subtracts the camera's
-whole-block position from chunk origins using integers, then handles the fractional position using floats. This
-preserves precision far from the world origin.
+integer position from chunk origins using integers, then handles the fractional position using floats. This preserves
+precision far from the world origin.
 
 Two `glMultiDrawArraysIndirect` calls draw all opaque faces with depth writes, then all translucent faces back to
 front with alpha blending and no depth writes. Back-face culling makes the cloud invisible from inside it.
@@ -375,7 +374,7 @@ Why things are the way they are, and what was tried and dropped, so it is not tr
 ## Measurements
 
 GPU times from `/clouds profile` on the user's machine, with three LOD levels of 256 x 256 columns
-(8192 x 8192 blocks):
+(1024 x 1024 voxels):
 
 | pass | ms |
 |---|---|

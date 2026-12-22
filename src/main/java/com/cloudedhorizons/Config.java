@@ -32,25 +32,25 @@ public final class Config {
     public static final int MIN_LOD_SIZE = 4;
     public static final int MAX_LOD_SIZE = 32;
     /**
-     * How far the clouds reach from the camera in units (8 blocks), the same whatever the LOD size (the last level is
-     * sized to it). At most what 32 chunks of level 3 guarantee: 15 of its chunks on each side.
+     * How far the clouds reach from the camera in voxels, the same whatever the LOD size (the last level is sized to
+     * it). At most what 32 chunks of level 3 guarantee: 15 of its chunks on each side.
      */
     public static int renderDistance = 512;
     public static final int MIN_RENDER_DISTANCE = 32;
     public static final int MAX_RENDER_DISTANCE = 3840;
-    /** Distance in units inside the render distance over which the clouds fade out; 0 = cut off hard. */
+    /** Distance in voxels inside the render distance over which the clouds fade out; 0 = cut off hard. */
     public static double distanceFade = 64.0D;
     public static final double MIN_DISTANCE_FADE = 0.0D;
     public static final double MAX_DISTANCE_FADE = 1024.0D;
     /**
-     * Size of the cloud region ({@link CloudRegion}) along X and Z in units (8 blocks), centred on the world origin;
-     * the clouds are cut off at its edge. At most what the coarsest LOD level can cover: 32 chunks of level 3.
+     * Size of the cloud region ({@link CloudRegion}) along X and Z in voxels, centred on the world origin; the clouds
+     * are cut off at its edge. At most what the coarsest LOD level can cover: 32 chunks of level 3.
      */
     public static int regionSizeX = 1024;
     public static int regionSizeZ = 1024;
     public static final int MIN_REGION_SIZE = 32;
     public static final int MAX_REGION_SIZE = 8192;
-    /** Distance in units inside the cloud region's edge over which the clouds fade out; 0 = cut off hard. */
+    /** Distance in voxels inside the cloud region's edge over which the clouds fade out; 0 = cut off hard. */
     public static double dropOff = 32.0D;
     public static final double MIN_DROP_OFF = 0.0D;
     public static final double MAX_DROP_OFF = 1024.0D;
@@ -213,8 +213,7 @@ public final class Config {
                 CATEGORY_CLOUDS,
                 "renderDistance",
                 512,
-                "How far the clouds reach from the camera in units of 8 blocks (512 = 4096 blocks), whatever the "
-                        + "level of detail size.",
+                "How far the clouds reach from the camera in voxels, whatever the level of detail size.",
                 MIN_RENDER_DISTANCE,
                 MAX_RENDER_DISTANCE);
     }
@@ -224,7 +223,7 @@ public final class Config {
                 CATEGORY_CLOUDS,
                 "distanceFade",
                 64.0D,
-                "Distance in units of 8 blocks inside the render distance over which the clouds fade out. "
+                "Distance in voxels inside the render distance over which the clouds fade out. "
                         + "0 cuts them off hard.",
                 MIN_DISTANCE_FADE,
                 MAX_DISTANCE_FADE);
@@ -244,7 +243,7 @@ public final class Config {
                 key,
                 1024,
                 "Size of the cloud area along " + axis
-                        + " in units of 8 blocks, centred on the world origin. The clouds are cut off at its edge.",
+                        + " in voxels, centred on the world origin. The clouds are cut off at its edge.",
                 MIN_REGION_SIZE,
                 MAX_REGION_SIZE);
     }
@@ -254,7 +253,7 @@ public final class Config {
                 CATEGORY_CLOUDS,
                 "dropOff",
                 32.0D,
-                "Distance in units of 8 blocks inside the cloud area's edge over which the clouds fade out. "
+                "Distance in voxels inside the cloud area's edge over which the clouds fade out. "
                         + "0 cuts them off hard.",
                 MIN_DROP_OFF,
                 MAX_DROP_OFF);

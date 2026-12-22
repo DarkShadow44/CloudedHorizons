@@ -26,11 +26,14 @@ import com.cloudedhorizons.NoiseLayer;
  */
 final class CloudLodLevel {
 
-    /** Voxel size in blocks at level 0: one unit. Level L has voxels of VOXEL_SIZE * 2^L blocks. */
+    /**
+     * Voxel size in blocks at level 0, which all sizes are measured in. Level L has voxels of VOXEL_SIZE * 2^L
+     * blocks.
+     */
     static final int VOXEL_SIZE = 8;
     /**
-     * Thickness of the clouds in units, the same at every level; a level has this many units / its voxel size layers,
-     * which must be a multiple of 4 (generator workgroup) and at most 256 (face encoding).
+     * Thickness of the clouds in level-0 voxels, the same at every level; a level has this many / its voxel size
+     * layers, which must be a multiple of 4 (generator workgroup) and at most 256 (face encoding).
      */
     static final int HEIGHT_UNITS = 32;
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
@@ -39,7 +42,7 @@ final class CloudLodLevel {
     /** Range of the seed's offset in noise units; both noises repeat every 289 units, so larger adds nothing. */
     private static final double SEED_RANGE = 289.0D;
 
-    /** The level: its voxels are 2^level units. */
+    /** The level: its voxels are 2^level level-0 voxels. */
     final int level;
     /**
      * Level size in voxels along X and Z, the same at every level: {@link Config#lodSize} chunks. A multiple of 8
@@ -48,7 +51,7 @@ final class CloudLodLevel {
     final int size;
     /** Chunks of the level: (size / {@link #CHUNK_SIZE})^2. */
     final int chunkCount;
-    /** Voxel size in units and in blocks. */
+    /** Voxel size in level-0 voxels and in blocks. */
     final int voxelUnits;
     final int voxelSize;
     /** Voxel layers: {@link #HEIGHT_UNITS} / voxel size. */

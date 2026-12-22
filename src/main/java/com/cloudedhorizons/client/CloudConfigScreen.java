@@ -47,7 +47,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double SLIDER_MAX_OFFSET = 1.0D;
     /** Half of today's 32 layers. */
     private static final double SLIDER_MAX_FADE = 16.0D;
-    /** Today's field is 32 units high. */
+    /** Today's field is 32 voxels high. */
     private static final double SLIDER_MAX_BAND = 32.0D;
     /** The text field accepts up to {@link Config#MAX_DISTANCE_FADE}. */
     private static final double SLIDER_MAX_DISTANCE_FADE = 256.0D;
@@ -394,16 +394,16 @@ public final class CloudConfigScreen extends CustomModularScreen {
     }
 
     /**
-     * How far the clouds reach from the camera in units, whatever the LOD size; applied at most twice a second (see
+     * How far the clouds reach from the camera in voxels, whatever the LOD size; applied at most twice a second (see
      * {@link #pendingLodSize}).
      */
-    private void setRenderDistance(double units) {
-        pendingRenderDistance = (int) Math.round(units);
+    private void setRenderDistance(double voxels) {
+        pendingRenderDistance = (int) Math.round(voxels);
     }
 
-    /** Fade width in units inside the render distance; only remeshes. */
-    private void setDistanceFade(double units) {
-        Config.distanceFade = units;
+    /** Fade width in voxels inside the render distance; only remeshes. */
+    private void setDistanceFade(double voxels) {
+        Config.distanceFade = voxels;
         CloudRenderer.meshChanged();
         dirty = true;
     }
@@ -414,8 +414,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
     }
 
     /**
-     * Size of the cloud region in units; the levels pick it up on the next frame (more or fewer levels are created when
-     * the coarsest no longer fits).
+     * Size of the cloud region in voxels; the levels pick it up on the next frame (more or fewer levels are created
+     * when the coarsest no longer fits).
      */
     private void setRegionSize(double sizeX, double sizeZ) {
         Config.regionSizeX = (int) Math.round(sizeX);
@@ -423,7 +423,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
         dirty = true;
     }
 
-    /** Fade width in units inside the region's edge; global, regenerates the field. */
+    /** Fade width in voxels inside the region's edge; global, regenerates the field. */
     private void setDropOff(double dropOff) {
         Config.dropOff = dropOff;
         CloudRenderer.fieldChanged();
