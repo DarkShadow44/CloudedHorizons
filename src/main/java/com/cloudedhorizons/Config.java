@@ -39,6 +39,10 @@ public final class Config {
     public static int regionSizeZ = 1024;
     public static final int MIN_REGION_SIZE = 32;
     public static final int MAX_REGION_SIZE = 8192;
+    /** Distance in units inside the cloud region's edge over which the clouds fade out; 0 = cut off hard. */
+    public static double dropOff = 32.0D;
+    public static final double MIN_DROP_OFF = 0.0D;
+    public static final double MAX_DROP_OFF = 1024.0D;
     /**
      * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
      * of 4D simplex noise (morphs along its fourth axis).
@@ -72,6 +76,7 @@ public final class Config {
             lodSize = lodSizeProperty().getInt();
             regionSizeX = regionSizeXProperty().getInt();
             regionSizeZ = regionSizeZProperty().getInt();
+            dropOff = dropOffProperty().getDouble();
             psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
@@ -123,6 +128,7 @@ public final class Config {
         lodSizeProperty().set(lodSize);
         regionSizeXProperty().set(regionSizeX);
         regionSizeZProperty().set(regionSizeZ);
+        dropOffProperty().set(dropOff);
         psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
         configuration.save();
@@ -198,6 +204,17 @@ public final class Config {
                         + " in units of 8 blocks, centred on the world origin. The clouds are cut off at its edge.",
                 MIN_REGION_SIZE,
                 MAX_REGION_SIZE);
+    }
+
+    private static Property dropOffProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "dropOff",
+                32.0D,
+                "Distance in units of 8 blocks inside the cloud area's edge over which the clouds fade out. "
+                        + "0 cuts them off hard.",
+                MIN_DROP_OFF,
+                MAX_DROP_OFF);
     }
 
     private static Property seedProperty() {

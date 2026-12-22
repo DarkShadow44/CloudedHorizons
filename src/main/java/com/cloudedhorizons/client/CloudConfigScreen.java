@@ -48,14 +48,16 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double SLIDER_MAX_FADE = 16.0D;
     /** Today's field is 32 units high. */
     private static final double SLIDER_MAX_BAND = 32.0D;
+    /** The text field accepts up to {@link Config#MAX_DROP_OFF}. */
+    private static final double SLIDER_MAX_DROP_OFF = 256.0D;
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
     /**
-     * Softness, height, noise, interpolation ticks, LOD size, the region size along X and Z, the region radius, cutoff,
-     * the layer bar, the selected layer's nine rows and the status row.
+     * Softness, height, noise, interpolation ticks, LOD size, the region size along X and Z, the region radius, the
+     * drop-off, cutoff, the layer bar, the selected layer's nine rows and the status row.
      */
-    private static final int ROWS = 20;
+    private static final int ROWS = 21;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
     private static final int NOISE_BUTTON_WIDTH = 161;
@@ -170,6 +172,11 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         Config.MAX_REGION_SIZE / 2,
                         () -> Config.regionSizeX / 2,
                         v -> setRegionSize(2 * Math.round(v), 2 * Math.round(v))));
+        addRow(
+                panel,
+                "Drop-off",
+                doubleField(() -> Config.dropOff, this::setDropOff, Config.MIN_DROP_OFF, Config.MAX_DROP_OFF),
+                slider(Config.MIN_DROP_OFF, SLIDER_MAX_DROP_OFF, () -> Config.dropOff, v -> setDropOff(Math.round(v))));
         addRow(
                 panel,
                 "Cutoff",
@@ -362,6 +369,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private void setRegionSize(double sizeX, double sizeZ) {
         Config.regionSizeX = (int) Math.round(sizeX);
         Config.regionSizeZ = (int) Math.round(sizeZ);
+        dirty = true;
+    }
+
+    /** Fade width in units inside the region's edge; global, regenerates the field. */
+    private void setDropOff(double dropOff) {
+        Config.dropOff = dropOff;
+        CloudRenderer.fieldChanged();
         dirty = true;
     }
 

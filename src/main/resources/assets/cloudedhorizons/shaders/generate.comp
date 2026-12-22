@@ -4,8 +4,9 @@
 // a snapshot can be spread over several ticks.
 // interpolate.comp turns two snapshots into opacity. The noise is the sum of up to MAX_NOISE_LAYERS layers of simplex
 // noise, each with its own scale, multiplier and offset. Positions and scales are in units (8 blocks); a voxel of LOD
-// level L is 2^L units (uVoxelUnits), so every level samples the same noise at its voxel centres. Linked together with
-// noise.glsl.
+// level L is 2^L units (uVoxelUnits), so every level samples the same noise at its voxel centres. Towards the cloud
+// region's edge, the summed noise falls linearly to its minimum over uDropOff, so the clouds thin out instead of being
+// cut off. Linked together with noise.glsl.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
 layout(binding = 0, r16f) uniform writeonly image3D uNoise; // layout (x, z, y)
@@ -27,12 +28,15 @@ uniform vec2 uLayerFade[MAX_NOISE_LAYERS];      // fall-off in units inside the 
 
 uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in units
 uniform float uVoxelUnits; // the level's voxel size in units
+uniform vec4 uRegionUnits; // the cloud region in units (min x, min z, max x, max z)
+uniform float uDropOff;    // fall-off in units inside the region's edge
 
 void main() {
     ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y)
     // Voxel centre in world units (x, y, z); the level's origin is a whole number of its voxels.
     vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(texel.xzy) + 0.5) * uVoxelUnits;
     float noise = 0.0;
+    float minimum = 0.0;
     for (int i = 0; i < uNoiseLayers; i++) {
         vec2 mulOffset = uLayerMulOffset[i];
         vec3 p = centre / uLayerScale[i] + uSeedOffset;
@@ -48,7 +52,14 @@ void main() {
         vec2 band = uLayerBand[i];
         vec2 edge = vec2(centre.y - band.x, band.x + band.y - centre.y) / max(uLayerFade[i], vec2(1e-6));
         float fade = clamp(min(edge.x, edge.y), 0.0, 1.0);
-        noise += mix(mulOffset.y - abs(mulOffset.x), value, fade);
+        float layerMinimum = mulOffset.y - abs(mulOffset.x);
+        noise += mix(layerMinimum, value, fade);
+        minimum += layerMinimum;
     }
+    // Linear fall-off to the summed minimum towards the region's edge, the same way; a drop-off of 0 is a hard cut.
+    vec2 low = centre.xz - uRegionUnits.xy;
+    vec2 high = uRegionUnits.zw - centre.xz;
+    float edgeDistance = min(min(low.x, low.y), min(high.x, high.y));
+    noise = mix(minimum, noise, clamp(edgeDistance / max(uDropOff, 1e-6), 0.0, 1.0));
     imageStore(uNoise, texel, vec4(noise));
 }

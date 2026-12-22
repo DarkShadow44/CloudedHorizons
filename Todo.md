@@ -39,7 +39,7 @@ Steps:
 - [ ] Snapped origins (follow the camera, see below).
 - [x] Cloud region (`CloudRegion`, X/Z rectangle in units, size in the config): hard cut at its edge, only the voxels
   inside are generated, interpolated and meshed, the level count follows from it.
-- [ ] Fade out towards the region's edge (fade width as a setting), instead of the hard cut.
+- [x] Fade out towards the region's edge (`clouds.dropOff`, global, in units), instead of the hard cut.
 - [ ] Skip the hole in generation and interpolation too (today only the mesher skips it).
 - [ ] Update budget: not every chunk every tick. Per tick, regenerate and remesh at most N chunks: chunks entering a
   window first, then the ones with the oldest morph time near the camera; far levels less often. While morphing,
@@ -92,7 +92,7 @@ only ever see one continuous grid per level and there are no seams between cloud
 
 Steps:
 
-- [ ] Fade at the edge of the one region (drop-off setting) instead of the hard cut.
+- [x] Fade at the edge of the one region (drop-off setting) instead of the hard cut.
 - [ ] Cutoff into the noise (`noise - cutoff`, interpolate.comp against 0).
 - [ ] Cloud types in storage buffers (layers array + types array) instead of the uniforms in `CloudLodLevel.generate`.
 - [ ] Region list (rectangle, type, priority); one default region.

@@ -309,6 +309,13 @@ final class CloudLodLevel {
                 (float) originX / VOXEL_SIZE,
                 (float) originZ / VOXEL_SIZE);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uVoxelUnits"), voxelUnits);
+        GL20.glUniform4f(
+                GL20.glGetUniformLocation(program, "uRegionUnits"),
+                region.minX,
+                region.minZ,
+                region.maxX(),
+                region.maxZ());
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uDropOff"), (float) Config.dropOff);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPsrdNoise"), Config.psrdNoise ? 1 : 0);
         // java.util.Random's sequence is fixed by its specification, so a seed gives the same offset everywhere.
         Random seedRandom = new Random(Config.seed);

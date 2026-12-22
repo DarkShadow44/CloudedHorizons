@@ -47,7 +47,8 @@ same change. Details that only matter inside one file belong in that file's comm
   per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.interpolationTicks` (ticks between
   two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.lodSize`
   (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.regionSizeX`/`regionSizeZ` (size of the
-  cloud region in units, 32..8192, default 1024 = 8192 blocks; see Rendering), `clouds.psrdNoise` (the noise of all
+  cloud region in units, 32..8192, default 1024 = 8192 blocks; see Rendering), `clouds.dropOff` (fade width inside the
+  region's edge in units, 0..1024, default 32, 0 = hard cut; see Rendering), `clouds.psrdNoise` (the noise of all
   layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()` writes
   them back, together with the cloud type.
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
@@ -64,11 +65,12 @@ same change. Details that only matter inside one file belong in that file's comm
   closes. Rows: softness, height ("Cloud Y"), the noise button, the interpolation ticks ("Interp.") and the LOD size
   (global; it recreates all levels, so it is applied at most twice a second, also while the slider is held, and when the
   screen closes), the region size ("Size X", "Size Z", applied right away; "Radius", temporary for testing, sets
-  both to twice its value), cutoff (cloud type). Below them, a layer bar (a button per layer selects it, "+" adds one
-  octave finer: half the scale and multiplier of the last layer, "-" removes the selected one; the screen is reopened
-  after each) and the selected layer's rows. "Import" and "Export" in the title row (`client/CloudTypeFiles`) read or
-  write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`,
-  next to `default.json`; the result shows in the bottom row.
+  both to twice its value), the drop-off ("Drop-off", regenerates the field), cutoff (cloud type). Below them, a
+  layer bar (a button per layer selects it, "+" adds one octave finer: half the scale and multiplier of the last
+  layer, "-" removes the selected one; the screen is reopened after each) and the selected layer's rows. "Import" and
+  "Export" in the title row (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native
+  LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom
+  row.
 
 ## Rendering
 
@@ -89,8 +91,9 @@ like vanilla.
 Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
 
 `CloudRegion` is the area that has clouds: a rectangle in X and Z in units. There is one for now, centred on the world
-origin with the size from the config (`CloudRegion.centred`, built by `CloudRenderer` every frame). The clouds are cut
-off hard at its edge: a voxel is inside when its centre is. Each level keeps the voxels the region covers
+origin with the size from the config (`CloudRegion.centred`, built by `CloudRenderer` every frame). Towards its edge
+the clouds fade out over the global drop-off (`Config.dropOff`, in units, see Generation); nothing is drawn past the
+edge: a voxel is inside when its centre is. Each level keeps the voxels the region covers
 (`CloudLodLevel` region rectangle, given on `update`; a changed region regenerates the level), and only those are
 generated, interpolated and meshed: generation and interpolation run over that rectangle rounded out to whole 8 x 8
 workgroups (`uOffset`), the mesher only over the rows that cross it, and it counts everything outside as empty
@@ -120,7 +123,10 @@ draws it.
    layer has its own height band (`uLayerBand`, in units above the field's bottom, which is the global
    `Config.cloudHeight`, so that height moves all layers together); within the layer's fade distances inside the band's
    bottom and top its value falls linearly to its minimum `offset - |multiplier|`, reached at the edge and kept outside
-   the band. Parts of a band outside the field are cut off. `snoise` is one of two noises in `noise.glsl`, the same for
+   the band. Parts of a band outside the field are cut off. Towards the region's edge the summed noise falls the same
+   way to the sum of the layers' minimums, linearly over `uDropOff` from the edge (`uRegionUnits`, the region in units;
+   a drop-off of 0 is a hard cut), so the clouds thin out instead of being sliced. A type whose minimum is above the
+   cutoff stays solid up to the edge. `snoise` is one of two noises in `noise.glsl`, the same for
    all layers (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex
    noise whose gradients rotate by the time (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D
    simplex noise from webgl-noise (MIT, header kept) with the time as its fourth axis, its spatial frequency and output
