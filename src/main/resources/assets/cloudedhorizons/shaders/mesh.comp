@@ -32,12 +32,17 @@ uniform int uLayers;         // the level's voxel layers
 uniform int uChunkBase;      // index of the level's first chunk (and its opaque command) among all levels' chunks
 uniform int uRowCommandBase; // index of the command of the level's first row
 uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
-uniform ivec4 uHole;         // the finer level's area in this level's voxels (x0, z0, x1, z1), counts as empty
 uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, z1); the rest counts as empty
 uniform ivec2 uWrap;         // texel of the level's voxel 0: the textures are addressed by world voxel modulo SIZE
 uniform vec2 uFadeCentre;    // the camera (x, z) in this level's voxels
 uniform float uFadeEnd;      // the render distance in this level's voxels: nothing is drawn beyond it
 uniform float uFadeWidth;    // the distance inside it over which the opacity fades out, in this level's voxels
+// Blend bands between the levels, by the larger of the X and Z distances to the camera, in this level's voxels: the
+// level fades out from uBlendOut.x - uBlendOut.y to uBlendOut.x (where the next coarser level takes over), and fades
+// in from uBlendIn.x to uBlendIn.x + uBlendIn.y (where the finer level hands over). Inside uBlendIn.x the finer level
+// draws alone, so the voxels there count as empty (the old hole); the generator skips most of them.
+uniform vec2 uBlendOut;
+uniform vec2 uBlendIn;
 
 layout(std430, binding = 0) writeonly buffer Faces { uvec2 faces[]; };
 // DrawArraysIndirectCommand; only the vertex count is written here.
@@ -66,16 +71,21 @@ const ivec3 DIRS[6] = ivec3[6](
 const float OPAQUE = 254.5 / 255.0;
 
 float opacity(ivec3 voxel) {
-    // Outside of the level and of the region counts as empty (the textures are only written inside the region), and
-    // so does the hole, which the finer level draws.
+    // Outside of the level and of the region counts as empty (the textures are only written inside the region).
     if (voxel.y < 0 || voxel.y >= uLayers) return 0.0;
     if (any(lessThan(voxel.xz, uRegion.xy)) || any(greaterThanEqual(voxel.xz, uRegion.zw))) return 0.0;
-    if (all(greaterThanEqual(voxel.xz, uHole.xy)) && all(lessThan(voxel.xz, uHole.zw))) return 0.0;
 
+    // The weights first: where they are 0 the texture may hold no data (the generator skips the inner area).
+    vec2 offset = abs(vec2(voxel.xz) + 0.5 - uFadeCentre);
+    float blendDistance = max(offset.x, offset.y);
+    float blend = clamp((blendDistance - uBlendIn.x) / uBlendIn.y, 0.0, 1.0)
+            * clamp((uBlendOut.x - blendDistance) / uBlendOut.y, 0.0, 1.0);
     // Horizontal distance from the camera to the voxel's centre; a fade width of 0 is a hard cut.
-    float distanceFade = clamp((uFadeEnd - distance(vec2(voxel.xz) + 0.5, uFadeCentre)) / uFadeWidth, 0.0, 1.0);
+    float distanceFade = clamp((uFadeEnd - length(offset)) / uFadeWidth, 0.0, 1.0);
+    float weight = blend * distanceFade;
+    if (weight <= 0.0) return 0.0;
     ivec3 texel = ivec3((voxel.xz + uWrap) % SIZE, voxel.y);
-    float alpha = texelFetch(uVoxels, texel, 0).r * distanceFade;
+    float alpha = texelFetch(uVoxels, texel, 0).r * weight;
     // Below half an opacity step the voxel would be stored as 0: empty.
     return alpha < 0.5 / 255.0 ? 0.0 : alpha;
 }

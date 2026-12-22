@@ -68,8 +68,19 @@ final class CloudLodLevel {
     /** Set when the level moved; the next {@link #update} interpolates and reports changed voxels. */
     private boolean moved;
     /**
-     * The hole: the finer level's area in this level's voxels (x0, z0, x1, z1), multiples of 8, empty for level 0. Its
-     * voxels are never read (see mesh.comp), so they are neither generated nor interpolated.
+     * The blend bands with the neighbouring levels, in blocks, by the larger of the X and Z distances to the camera
+     * (set by {@link CloudRenderer} every frame, see mesh.comp). The level fades out over {@code blendOutWidth} up to
+     * {@code blendOutEnd}, and fades in over {@code blendInWidth} from {@code blendInStart}. The coarsest level never
+     * fades out, the finest never in.
+     */
+    double blendOutEnd;
+    double blendOutWidth;
+    double blendInStart;
+    double blendInWidth;
+    /**
+     * The hole: the voxels (x0, z0, x1, z1) entirely inside {@link #blendInStart} around the camera, rounded inwards to
+     * multiples of 8 like the generator's workgroups; empty for level 0. The finer level draws them alone, so they are
+     * never read (see mesh.comp), and neither generated nor interpolated. It moves with the camera.
      */
     private final int[] hole = new int[4];
     /**
@@ -209,30 +220,26 @@ final class CloudLodLevel {
         moved = true;
     }
 
-    /**
-     * Sets the hole: the finer level's area in this level's voxels, or none for level 0. Both levels snap to whole
-     * chunks of the finer level, so its edges are multiples of 8 voxels of this level, like the generator's workgroups.
-     */
-    private void setHole(CloudLodLevel finer) {
-        if (finer == null) {
+    /** Sets the hole (see {@link #hole}) around the camera (world blocks). */
+    private void setHole(double cameraX, double cameraZ) {
+        if (blendInStart <= 0.0D) {
             setRect(hole, 0, 0, 0, 0);
             return;
         }
-        int x0 = (finer.originX - originX) / voxelSize;
-        int z0 = (finer.originZ - originZ) / voxelSize;
-        int width = finer.size * finer.voxelSize / voxelSize;
-        setRect(hole, x0, z0, x0 + width, z0 + width);
-    }
-
-    /** The hole in this level's voxels (x0, z0, x1, z1), for the mesher (uHole); see {@link #hole}. */
-    int[] hole() {
-        return hole;
+        double centreX = (cameraX - originX) / voxelSize;
+        double centreZ = (cameraZ - originZ) / voxelSize;
+        double half = blendInStart / voxelSize;
+        int x0 = (int) Math.ceil((centreX - half) / 8.0D) * 8;
+        int z0 = (int) Math.ceil((centreZ - half) / 8.0D) * 8;
+        int x1 = (int) Math.floor((centreX + half) / 8.0D) * 8;
+        int z1 = (int) Math.floor((centreZ + half) / 8.0D) * 8;
+        setRect(hole, x0, z0, Math.max(x0, x1), Math.max(z0, z1));
     }
 
     /**
      * Generates, in all three snapshots, what the generated area minus the hole needs beyond what the snapshots hold
      * ({@link #validArea}): the area that entered it (a move, see {@link #follow}), and the part of the old hole that
-     * is no longer in the hole (the finer level snapped). The third snapshot gets it completely too, even ahead of its
+     * is no longer in the hole (the camera moved). The third snapshot gets it completely too, even ahead of its
      * row-by-row progress. Returns whether anything was generated.
      */
     private boolean generateMissing() {
@@ -312,14 +319,13 @@ final class CloudLodLevel {
 
     /**
      * Brings the level up to the morph time before it is drawn: after a setting or the region changed, generates the
-     * snapshots from scratch; otherwise generates what a move or the finer level's move ({@code finer}, null for level
-     * 0; its area is this level's hole) added, and after the morph time advanced ({@code morphed}), continues the
-     * snapshots. The voxels are interpolated when anything changed. Returns whether they changed, so the mesh must be
-     * rebuilt.
+     * snapshots from scratch; otherwise generates what a move of the level or of the hole around the camera (world
+     * coordinates) added, and after the morph time advanced ({@code morphed}), continues the snapshots. The voxels are
+     * interpolated when anything changed. Returns whether they changed, so the mesh must be rebuilt.
      */
-    boolean update(double time, boolean morphed, CloudRegion newRegion, CloudLodLevel finer) {
+    boolean update(double time, boolean morphed, CloudRegion newRegion, double cameraX, double cameraZ) {
         morphTime = time;
-        setHole(finer);
+        setHole(cameraX, cameraZ);
         if (!newRegion.equals(region)) {
             setRegion(newRegion);
         }

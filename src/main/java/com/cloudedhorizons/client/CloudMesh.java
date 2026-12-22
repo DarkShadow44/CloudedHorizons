@@ -227,8 +227,6 @@ final class CloudMesh {
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uChunkBase"), chunkBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowOffsetBase"), rowOffsetBases[i]);
-            int[] hole = level.hole();
-            GL20.glUniform4i(GL20.glGetUniformLocation(meshProgram, "uHole"), hole[0], hole[1], hole[2], hole[3]);
             GL20.glUniform2i(GL20.glGetUniformLocation(meshProgram, "uWrap"), level.wrapX(), level.wrapZ());
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(meshProgram, "uFadeCentre"),
@@ -241,6 +239,14 @@ final class CloudMesh {
             GL20.glUniform1f(
                     GL20.glGetUniformLocation(meshProgram, "uFadeWidth"),
                     Math.max(1e-6F, (float) Config.distanceFade / blocksPerVoxel));
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(meshProgram, "uBlendOut"),
+                    (float) (level.blendOutEnd / level.voxelSize),
+                    (float) Math.max(1e-6D, level.blendOutWidth / level.voxelSize));
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(meshProgram, "uBlendIn"),
+                    (float) (level.blendInStart / level.voxelSize),
+                    (float) Math.max(1e-6D, level.blendInWidth / level.voxelSize));
             GL20.glUniform4i(
                     GL20.glGetUniformLocation(meshProgram, "uRegion"),
                     level.regionX0(),

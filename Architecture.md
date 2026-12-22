@@ -64,6 +64,8 @@ Global settings:
 - `clouds.lodSize`: chunks per side of each LOD level (4..32, default 8). See Rendering.
 - `clouds.renderDistance`: cloud reach from the camera in voxels (32..3840, default 512), independent of
   LOD size. See Rendering.
+- `clouds.lodBlend`: width in voxels of the band in which a LOD level blends into the next coarser one (0..1024,
+  default 16; each band is clamped to what its level always covers). Zero switches hard.
 - `clouds.distanceFade`: fade width inside the render distance in voxels (0..1024, default 64). Zero
   makes a hard cut.
 - `clouds.regionSizeX` and `clouds.regionSizeZ`: cloud-region dimensions in voxels (32..8192, default 1024). See
@@ -88,11 +90,11 @@ Each setting has a text field and slider that edit the same value. Changes apply
 once a second and when the screen closes. Softness and cloud-type changes regenerate the field through
 `CloudRenderer.fieldChanged()`; height only moves it.
 
-- The main rows are softness, height ("Cloud Y"), the noise button, interpolation ticks ("Interp."), LOD size, render
-  distance ("Distance"), distance fade ("Dist. fade"), region size ("Size X", "Size Z", and a temporary "Radius"
-  control), drop-off, and cutoff.
+- The main rows are softness, height ("Cloud Y"), the noise button, interpolation ticks ("Interp."), LOD size, LOD
+  blend, render distance ("Distance"), distance fade ("Dist. fade"), region size ("Size X", "Size Z", and a temporary
+  "Radius" control), drop-off, and cutoff.
 - LOD size and distance recreate all levels. They apply at most twice a second, even while a slider is held, and
-  again when the screen closes. Distance fade only remeshes through `CloudRenderer.meshChanged()`.
+  again when the screen closes. Distance fade and LOD blend only remesh through `CloudRenderer.meshChanged()`.
 - Region size applies immediately. The temporary "Radius" control sets both dimensions to twice its value.
   Drop-off regenerates the field.
 - Below the main rows, a layer bar selects layers. "+" adds an octave with half the last layer's scale and
@@ -180,11 +182,23 @@ own chunks (64 voxels for level 0 at the default size), so the player stays insi
 single chunks of the coarser level. It remains inside that level and covers whole coarser voxels. Without a world,
 or with `clouds.lodCentreOrigin`, all levels stay centred at the world origin.
 
-The finer level forms a hole in the coarser level (`CloudLodLevel.hole`, set on each update from the finer level, so
-levels are updated finest first). The coarser level treats voxels inside that hole as empty when meshing (`uHole` in
-`mesh.comp`), so each location is drawn by exactly one level. Those voxels are never read, so generation and
-interpolation skip them too: they cover the generated area minus the hole, as up to four rectangles. The hole's
-edges are multiples of 8 voxels, like the workgroups, because both levels snap to whole chunks of the finer level.
+Neighbouring levels blend into each other in a band around the camera (`CloudRenderer.setBlendBands`):
+
+- The band is placed by distance from the camera, not by the levels' edges. The transition therefore moves smoothly
+  with the camera instead of jumping when a level snaps.
+- Distance is the larger of the X and Z distances, so each band is a square ring.
+- A level hands over at the distance it always covers: half its width minus one chunk, because its centre can be one
+  chunk off the camera. For level 0 at the default size that is 96 voxels.
+- The band is `Config.lodBlend` wide, inside that distance. There the mesher fades the level out and the next coarser
+  level in with the complementary weight (`uBlendOut`, `uBlendIn`; `CloudLodLevel.blendOutEnd`/`blendInStart`).
+  Both levels draw the band, translucent. The coarser level is drawn first, so the two levels' faces are not in exact
+  depth order there.
+- The coarsest level never fades out; the render distance fade ends it. The finest level never fades in.
+
+Inside the band, the finer level draws alone. The coarser level's weight is 0 there, which counts as empty and is
+checked before any texture read. The coarser voxels entirely inside, rounded inwards to multiples of 8, form its hole
+(`CloudLodLevel.hole`). The hole moves with the camera. Generation and interpolation skip it: they cover the generated
+area minus the hole, as up to four rectangles.
 
 ### Moving levels and texture reuse
 
@@ -197,9 +211,9 @@ When a level moves, the world voxels still inside it retain their texture data:
 - The move generates only the entering area. One snap exposes two chunks along X, Z, or both. All three noise
   snapshots receive the new area. The third snapshot's new area is completed immediately, while its existing
   row-by-row progress moves with the level.
-- The same applies when the finer level snaps and the hole moves inside the coarser level: the part of the old hole
-  that is no longer in the hole is generated. Each level remembers, in world voxels, the area and hole its snapshots
-  hold, and `CloudLodLevel.generateMissing` generates what the current area minus the current hole adds to that.
+- The same applies when the camera moves and the hole moves with it: the part of the old hole that is no longer in the
+  hole is generated. Each level remembers, in world voxels, the area and hole its snapshots hold, and
+  `CloudLodLevel.generateMissing` generates what the current area minus the current hole adds to that.
 - A move by a whole level or more, or before the first generation, regenerates the level from scratch.
 
 Only texture addresses wrap. The generator and mesher use voxel positions within the level (0..size-1) to calculate

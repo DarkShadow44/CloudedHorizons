@@ -38,6 +38,13 @@ public final class Config {
     public static int renderDistance = 512;
     public static final int MIN_RENDER_DISTANCE = 32;
     public static final int MAX_RENDER_DISTANCE = 3840;
+    /**
+     * Width in voxels of the band in which one LOD level blends into the next coarser one, around the camera; 0 =
+     * switch hard. Each band is clamped to what its level always covers.
+     */
+    public static double lodBlend = 16.0D;
+    public static final double MIN_LOD_BLEND = 0.0D;
+    public static final double MAX_LOD_BLEND = 1024.0D;
     /** Distance in voxels inside the render distance over which the clouds fade out; 0 = cut off hard. */
     public static double distanceFade = 64.0D;
     public static final double MIN_DISTANCE_FADE = 0.0D;
@@ -91,6 +98,7 @@ public final class Config {
             lodSize = lodSizeProperty().getInt();
             renderDistance = renderDistanceProperty().getInt();
             distanceFade = distanceFadeProperty().getDouble();
+            lodBlend = lodBlendProperty().getDouble();
             regionSizeX = regionSizeXProperty().getInt();
             regionSizeZ = regionSizeZProperty().getInt();
             dropOff = dropOffProperty().getDouble();
@@ -146,6 +154,7 @@ public final class Config {
         lodSizeProperty().set(lodSize);
         renderDistanceProperty().set(renderDistance);
         distanceFadeProperty().set(distanceFade);
+        lodBlendProperty().set(lodBlend);
         regionSizeXProperty().set(regionSizeX);
         regionSizeZProperty().set(regionSizeZ);
         dropOffProperty().set(dropOff);
@@ -227,6 +236,17 @@ public final class Config {
                         + "0 cuts them off hard.",
                 MIN_DISTANCE_FADE,
                 MAX_DISTANCE_FADE);
+    }
+
+    private static Property lodBlendProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "lodBlend",
+                16.0D,
+                "Width in voxels of the band in which one level of detail blends into the next coarser one. "
+                        + "0 switches hard.",
+                MIN_LOD_BLEND,
+                MAX_LOD_BLEND);
     }
 
     private static Property regionSizeXProperty() {

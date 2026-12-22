@@ -49,6 +49,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double SLIDER_MAX_FADE = 16.0D;
     /** Today's field is 32 voxels high. */
     private static final double SLIDER_MAX_BAND = 32.0D;
+    /** The text field accepts up to {@link Config#MAX_LOD_BLEND}. */
+    private static final double SLIDER_MAX_LOD_BLEND = 128.0D;
     /** The text field accepts up to {@link Config#MAX_DISTANCE_FADE}. */
     private static final double SLIDER_MAX_DISTANCE_FADE = 256.0D;
     /** The text field accepts up to {@link Config#MAX_DROP_OFF}. */
@@ -142,6 +144,15 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 "LOD size",
                 doubleField(() -> pendingLodSize, this::setLodSize, Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE),
                 slider(Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE, () -> pendingLodSize, this::setLodSize));
+        addRow(
+                panel,
+                "LOD blend",
+                doubleField(() -> Config.lodBlend, this::setLodBlend, Config.MIN_LOD_BLEND, Config.MAX_LOD_BLEND),
+                slider(
+                        Config.MIN_LOD_BLEND,
+                        SLIDER_MAX_LOD_BLEND,
+                        () -> Config.lodBlend,
+                        v -> setLodBlend(Math.round(v))));
         addRow(
                 panel,
                 "Distance",
@@ -399,6 +410,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
      */
     private void setRenderDistance(double voxels) {
         pendingRenderDistance = (int) Math.round(voxels);
+    }
+
+    /** Width in voxels of the blend band between neighbouring LOD levels; remeshes (and generates what it uncovers). */
+    private void setLodBlend(double voxels) {
+        Config.lodBlend = voxels;
+        CloudRenderer.meshChanged();
+        dirty = true;
     }
 
     /** Fade width in voxels inside the render distance; only remeshes. */

@@ -62,6 +62,9 @@ public final class CloudRenderer {
      */
     static int[] meshPrograms;
     static int[] orderPrograms;
+    /** A blend distance in blocks beyond any level: the coarsest level never fades out, the finest never in.
+     * */
+    private static final double NO_BLEND = 1.0E9D;
     /** At most 4 levels: level 3 has 4 layers, the fewest the generator's workgroups allow. */
     private static final int MAX_LEVELS = 4;
     /** At most 32 chunks per level: a level's row of voxels is one workgroup of the mesher (1024 in GL 4.3). */
@@ -211,10 +214,10 @@ public final class CloudRenderer {
         double followX = centred ? 0.0D : camera.posX;
         double followZ = centred ? 0.0D : camera.posZ;
         boolean voxelsChanged = false;
-        // Finest first: a level's hole is the finer level's area, so the finer level has to have moved already.
-        for (int i = 0; i < levels.length; i++) {
-            levels[i].follow(followX, followZ);
-            voxelsChanged |= levels[i].update(morphTime, morphed, region, i > 0 ? levels[i - 1] : null);
+        setBlendBands();
+        for (CloudLodLevel level : levels) {
+            level.follow(followX, followZ);
+            voxelsChanged |= level.update(morphTime, morphed, region, followX, followZ);
         }
         boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
                 || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE;
@@ -369,6 +372,36 @@ public final class CloudRenderer {
             }
         }
         mesh = new CloudMesh(levels);
+    }
+
+    /**
+     * Sets the blend bands between neighbouring levels ({@link CloudLodLevel#blendOutEnd}): a level hands over to the
+     * next coarser one at the distance it always covers, whatever its snapping (half its width minus one chunk, since
+     * its centre can be one chunk off the camera), over {@link Config#lodBlend} inside that distance (at most all of
+     * it). The bands are around the camera, not at the levels' edges, so the transition moves smoothly with the camera
+     * instead of jumping when a level snaps.
+     */
+    private static void setBlendBands() {
+        double blend = Config.lodBlend * CloudLodLevel.VOXEL_SIZE;
+        for (int i = 0; i < levels.length; i++) {
+            CloudLodLevel level = levels[i];
+            if (i == levels.length - 1) {
+                level.blendOutEnd = NO_BLEND;
+                level.blendOutWidth = 1.0D;
+            } else {
+                double covered = level.size * level.voxelSize / 2.0D - CloudLodLevel.CHUNK_SIZE * level.voxelSize;
+                level.blendOutEnd = covered;
+                level.blendOutWidth = Math.min(blend, covered);
+            }
+            if (i == 0) {
+                level.blendInStart = -NO_BLEND;
+                level.blendInWidth = 1.0D;
+            } else {
+                CloudLodLevel finer = levels[i - 1];
+                level.blendInStart = finer.blendOutEnd - finer.blendOutWidth;
+                level.blendInWidth = finer.blendOutWidth;
+            }
+        }
     }
 
     /**

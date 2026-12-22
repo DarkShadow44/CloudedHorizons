@@ -83,9 +83,6 @@ of the cloud state must come from the server too; today each client still uses i
 
 ## Checks
 
-- [ ] Seams between LOD levels: the level's edge and its hole count as empty, so at a level border the face culling
-  ignores the neighbouring level. Check for gaps, walls showing through, and translucent faces stacking up into a
-  visible line along the border (looked fine from above on a first test).
 - [ ] Distant Horizons: the far plane covers the clouds (`MixinEntityRenderer`), but DH draws its LOD terrain with its
   own projections and depth; check how clouds and DH terrain occlude each other. Shader packs that linearise depth
   with their own `far` uniform may also disagree with the moved far plane.
