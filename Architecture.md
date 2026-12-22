@@ -247,9 +247,13 @@ Neighbouring levels blend into each other in a band around the camera (`CloudRen
 - Distance is the larger of the X and Z distances, so each band is a square ring.
 - A level hands over at the distance it always covers: half its width minus one chunk, because its centre can be one
   chunk off the camera. For level 0 at the default size that is 96 voxels.
-- The band is `Config.lodBlend` wide, inside that distance. There the mesher fades the level out and the next coarser
-  level in with the complementary weight (`uBlendOut`, `uBlendIn`; `CloudLodLevel.blendOutEnd`/`blendInStart`).
-  Both levels draw the band, translucent. The coarser level is drawn first, so the two levels' faces are not in exact
+- The band is `Config.lodBlend` wide, inside that distance (`uBlendOut`, `uBlendIn`;
+  `CloudLodLevel.blendOutEnd`/`blendInStart`). The fades are staggered:
+  - over the band's first half, the coarser level fades in while the finer one stays fully there;
+  - over its second half, the finer level fades out while the coarser one stays fully there.
+  So one level is always opaque. A plain cross-fade draws two half see-through surfaces in the middle, which add up to
+  only 75 % opacity: a see-through ring.
+- Both levels draw the band. The coarser level is drawn first, so the two levels' faces are not in exact
   depth order there.
 - The coarsest level never fades out; the render distance fade ends it. The finest level never fades in.
 
@@ -316,6 +320,13 @@ therefore produce the same clouds, apart from floating-point differences between
 `mesh.comp` makes a face for each voxel side whose neighbour is not opaque. Outside the level or cloud region counts
 as empty. Opaque voxels show through translucent neighbours. Translucent voxels are full cubes, so their opacity
 builds up through the shell.
+
+Whether a neighbour is opaque is decided before the fades (distance fade and blend bands, below):
+
+- A faded cloud is drawn as its see-through surface, without the faces inside it.
+- Otherwise a faded voxel is translucent, and every voxel in a fade gets all six faces. The faces deep inside the
+  cloud then show through the faded surface, darkened by the cloud above them, as grey bands and a grey rim.
+- The light also leaves the fades out (see the lighting below), so both levels in a blend band light a column alike.
 
 Meshing fades each voxel's opacity near render distance by `clamp((renderDistance - d) / distanceFade, 0, 1)`, where `d`
 is horizontal distance from the camera to the voxel centre. `uFadeCentre`, `uFadeEnd`, and `uFadeWidth` express this in
@@ -421,8 +432,8 @@ Storminess darkens it further by the cloud above each face (`uStorminess`, from 
 - The light reaching the face is `exp(-3 * depth)`, stored in the face's light byte.
 - Full storminess takes up to 90 % of the missing light away. Blue darkens a little less than red and green (82 %),
   so the dark bottoms look slate rather than grey.
-- The walk costs up to `layers - 1` extra texture reads per voxel with faces, only in the write pass. Storminess is drawn as one value for all clouds; with several types it must come per column (see
-Todo).
+- The walk costs up to `layers - 1` extra texture reads per voxel with faces, only in the write pass.
+- Storminess is drawn as one value for all clouds; with several types it must come per column (see Todo).
 
 `lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default
 is now 8).

@@ -19,6 +19,9 @@
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
 // | light (0..255) << 16. Must match mesh.vsh.
 //
+// Whether a neighbour is opaque is decided before the fades (blend bands, distance fade): a faded cloud is drawn as
+// its see-through surface, without the faces inside it, which would show through darkened by the cloud above.
+//
 // The light is the share that reaches the face through the cloud above it in its column: exp(-SHADOW_DENSITY * depth),
 // with depth the summed opacity above the face as a share of the field's height. Measured in field heights, a column
 // gives about the same depth in every level, so the levels shade alike.
@@ -42,8 +45,9 @@ uniform vec2 uFadeCentre;    // the camera (x, z) in this level's voxels
 uniform float uFadeEnd;      // the render distance in this level's voxels: nothing is drawn beyond it
 uniform float uFadeWidth;    // the distance inside it over which the opacity fades out, in this level's voxels
 // Blend bands between the levels, by the larger of the X and Z distances to the camera, in this level's voxels: the
-// level fades out from uBlendOut.x - uBlendOut.y to uBlendOut.x (where the next coarser level takes over), and fades
-// in from uBlendIn.x to uBlendIn.x + uBlendIn.y (where the finer level hands over). Inside uBlendIn.x the finer level
+// level fades out in the second half of uBlendOut.x - uBlendOut.y to uBlendOut.x (where the next coarser level takes
+// over), and fades in over the first half of uBlendIn.x to uBlendIn.x + uBlendIn.y (where the finer level hands
+// over). Inside uBlendIn.x the finer level
 // draws alone, so the voxels there count as empty (the old hole); the generator skips most of them.
 uniform vec2 uBlendOut;
 uniform vec2 uBlendIn;
@@ -77,34 +81,49 @@ const float OPAQUE = 254.5 / 255.0;
 // How quickly the light fades through the cloud above, per field height of full opacity.
 const float SHADOW_DENSITY = 3.0;
 
-float opacity(ivec3 voxel) {
-    // Outside of the level and of the region counts as empty (the textures are only written inside the region).
+// Opacity of the voxel without the weights (the fades). The weights depend only on the column, so the light and the
+// face culling leave them out: a faded column is drawn fainter, but neither lit brighter nor opened up.
+float unweightedOpacity(ivec3 voxel) {
+    return texelFetch(uVoxels, ivec3((voxel.xz + uWrap) % SIZE, voxel.y), 0).r;
+}
+
+// The fades of the voxel's column, 0 to 1: the blend bands times the distance fade. 0 outside of the level and of the
+// region (the textures are only written inside the region).
+float weight(ivec3 voxel) {
     if (voxel.y < 0 || voxel.y >= uLayers) return 0.0;
     if (any(lessThan(voxel.xz, uRegion.xy)) || any(greaterThanEqual(voxel.xz, uRegion.zw))) return 0.0;
-
-    // The weights first: where they are 0 the texture may hold no data (the generator skips the inner area).
     vec2 offset = abs(vec2(voxel.xz) + 0.5 - uFadeCentre);
     float blendDistance = max(offset.x, offset.y);
-    float blend = clamp((blendDistance - uBlendIn.x) / uBlendIn.y, 0.0, 1.0)
-            * clamp((uBlendOut.x - blendDistance) / uBlendOut.y, 0.0, 1.0);
+    // Staggered, so one of the two levels is always fully there: the coarser level fades in over the band's first
+    // half, the finer one fades out over its second half. A plain cross-fade would draw two half see-through surfaces
+    // in the band's middle, which add up to only 75 % opacity.
+    float blend = clamp(2.0 * (blendDistance - uBlendIn.x) / uBlendIn.y, 0.0, 1.0)
+            * clamp(2.0 * (uBlendOut.x - blendDistance) / uBlendOut.y, 0.0, 1.0);
     // Horizontal distance from the camera to the voxel's centre; a fade width of 0 is a hard cut.
     float distanceFade = clamp((uFadeEnd - length(offset)) / uFadeWidth, 0.0, 1.0);
-    float weight = blend * distanceFade;
-    if (weight <= 0.0) return 0.0;
-    ivec3 texel = ivec3((voxel.xz + uWrap) % SIZE, voxel.y);
-    float alpha = texelFetch(uVoxels, texel, 0).r * weight;
+    return blend * distanceFade;
+}
+
+// The voxel's opacity with the fades, as drawn.
+float opacity(ivec3 voxel) {
+    // The weight first: where it is 0 the texture may hold no data (the generator skips the inner area).
+    float fade = weight(voxel);
+    if (fade <= 0.0) return 0.0;
+    float alpha = unweightedOpacity(voxel) * fade;
     // Below half an opacity step the voxel would be stored as 0: empty.
     return alpha < 0.5 / 255.0 ? 0.0 : alpha;
 }
 
-// Summed opacity of the voxels above, in layers. The weights depend only on the column, so they are left out: a
-// faded column is drawn fainter, but not lit brighter.
+// Whether the voxel hides its neighbours' faces towards it: opaque before the fades, and drawn at all.
+bool hidesFaces(ivec3 voxel) {
+    return weight(voxel) > 0.0 && unweightedOpacity(voxel) > OPAQUE;
+}
+
+// Summed unweighted opacity of the voxels above, in layers.
 float opacityAbove(ivec3 voxel) {
-    ivec3 texel = ivec3((voxel.xz + uWrap) % SIZE, 0);
     float sum = 0.0;
     for (int y = voxel.y + 1; y < uLayers; y++) {
-        texel.z = y;
-        sum += texelFetch(uVoxels, texel, 0).r;
+        sum += unweightedOpacity(ivec3(voxel.x, y, voxel.z));
     }
     return sum;
 }
@@ -120,9 +139,10 @@ void writeFaces(uint index, ivec3 voxel, int chunk, uint mask, float alpha) {
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
     // The top face lies below only the voxels above, the bottom face also below the voxel itself, the sides halfway.
     float above = opacityAbove(voxel);
+    float own = unweightedOpacity(voxel);
     uint topLight = lightBits(above);
-    uint bottomLight = lightBits(above + alpha);
-    uint sideLight = lightBits(above + 0.5 * alpha);
+    uint bottomLight = lightBits(above + own);
+    uint sideLight = lightBits(above + 0.5 * own);
     for (int d = 0; d < 6; d++) {
         if ((mask & (1u << d)) != 0u) {
             uint light = sideLight;
@@ -141,9 +161,8 @@ void main() {
     uint mask = 0u;
     if (alpha > 0.0) {
         for (int d = 0; d < 6; d++) {
-            // Only an opaque neighbour hides the face.
-            bool neighbourOpaque = opacity(voxel + DIRS[d]) > OPAQUE;
-            if (!neighbourOpaque) mask |= 1u << d;
+            // Only an opaque neighbour hides the face, opaque before the fades.
+            if (!hidesFaces(voxel + DIRS[d])) mask |= 1u << d;
         }
     }
     uint faceCount = uint(bitCount(mask));
