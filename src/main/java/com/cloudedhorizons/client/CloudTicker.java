@@ -18,8 +18,14 @@ public final class CloudTicker {
     @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
         Minecraft mc = Minecraft.getMinecraft();
-        // The client tick also runs while the game is paused; the clouds stop then, like the world.
-        if (event.phase == TickEvent.Phase.END && mc.theWorld != null && !mc.isGamePaused()) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        if (mc.theWorld == null) {
+            // Left the world: the next server sends its own morph time, or has none.
+            CloudRenderer.disconnected();
+        } else if (!mc.isGamePaused()) {
+            // The client tick also runs while the game is paused; the clouds stop then, like the world.
             CloudRenderer.tick();
         }
     }

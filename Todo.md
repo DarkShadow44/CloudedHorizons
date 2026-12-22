@@ -77,25 +77,15 @@ Steps:
 - [ ] Editing clouds (where they come from: config, world data, commands) is still open.
 - [ ] Remove the temporary "Radius" slider once regions are edited another way.
 
-## Global morph time
+## Server-authoritative clouds
 
-Decided (2026-12-22): the morph time is global and saved, so two players in the same world see the same clouds (up to
-float differences between GPUs). Today it is a client counter that starts at 0 each session (`CloudRenderer.tick`).
+The morph time is server owned and synced (see `Architecture.md`). For two players to see the same clouds, the rest
+of the cloud state must come from the server too; today each client still uses its own config for it.
 
-- Derive it from the world's total time: `morphTime = world.getTotalWorldTime() * morphSpeed * 0.00025` (0.005 per
-  second at speed 1). Vanilla already saves the total time in level.dat and syncs it to every client (time update
-  packets), and it keeps running with `doDaylightCycle` off, so this needs no saving or networking of our own and works
-  with the mod on the client only.
-- Snapshot times on a global grid: snapshots at multiples of the snapshot step, not at the moment a client started
-  them. Otherwise two clients interpolate between different snapshots and the shapes differ slightly.
-- Same clouds also need the same seed, cloud types, regions and morph speed on every client. Changing the morph speed
-  makes the clouds jump (the same total time lands elsewhere in the noise); acceptable for a setting. Later, a server
-  side could send these settings to its clients.
-
-Steps:
-
-- [ ] Morph time from the world's total time (plus the partial tick for smooth interpolation, or per tick as today).
-- [ ] Snapshot times aligned to the global grid of snapshot steps.
+- [ ] Send the other settings that shape the clouds from the server: seed, cloud types, regions, drop-off, softness
+  and `interpolationTicks` (it spaces the snapshot grid). Rendering settings (LOD size) stay per client.
+- [ ] Changing them in game: on a server, the config screen and `/clouds morph`/`seed` only change the local config;
+  decide who may change the server's settings (operators, a server command) and how.
 
 ## Performance
 

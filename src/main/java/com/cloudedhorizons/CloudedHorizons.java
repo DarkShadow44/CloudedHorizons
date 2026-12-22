@@ -14,7 +14,9 @@ import cpw.mods.fml.common.event.FMLServerStartingEvent;
         modid = CloudedHorizons.MOD_ID,
         name = CloudedHorizons.MOD_NAME,
         version = Tags.VERSION,
-        acceptedMinecraftVersions = "[1.7.10]")
+        acceptedMinecraftVersions = "[1.7.10]",
+        // Either side may lack the mod: without it on the server, each client morphs its clouds on its own.
+        acceptableRemoteVersions = "*")
 public final class CloudedHorizons {
 
     public static final String MOD_ID = "cloudedhorizons";

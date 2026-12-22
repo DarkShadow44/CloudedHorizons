@@ -1,5 +1,7 @@
 package com.cloudedhorizons;
 
+import com.cloudedhorizons.network.CloudNetwork;
+
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import cpw.mods.fml.common.event.FMLPostInitializationEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
@@ -12,9 +14,15 @@ public class CommonProxy {
         CloudedHorizons.LOG.info("Initializing {} {}", CloudedHorizons.MOD_NAME, Tags.VERSION);
     }
 
-    public void init(FMLInitializationEvent event) {}
+    public void init(FMLInitializationEvent event) {
+        CloudNetwork.register();
+        CloudServerTicker.register();
+    }
 
     public void postInit(FMLPostInitializationEvent event) {}
 
     public void serverStarting(FMLServerStartingEvent event) {}
+
+    /** The server's morph time arrived; only the client uses it. */
+    public void receiveMorphTime(double morphTime, double speed) {}
 }

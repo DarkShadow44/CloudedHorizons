@@ -7,7 +7,9 @@ same change. Details that only matter inside one file belong in that file's comm
 
 ## Environment
 
-- Minecraft 1.7.10 (Forge), client side only for now.
+- Minecraft 1.7.10 (Forge). The clouds are server authoritative: the server owns their state (for now the morph
+  time) and sends it to the clients, which render. Either side may lack the mod (`acceptableRemoteVersions = "*"`);
+  without it on the server, each client morphs its clouds on its own.
 - Runs with Angelica, LWJGL3ify and modern OpenGL; the clouds need OpenGL 4.3 (compute shaders, storage buffers,
   indirect draws). Without it the renderer logs an error and stays off.
 - Angelica redirects every GL call of the mod through its `GLStateManager`. Getters are answered from its cache, and
@@ -17,8 +19,14 @@ same change. Details that only matter inside one file belong in that file's comm
 
 ## Entry points
 
-- `CloudedHorizons`: the Forge mod; `CommonProxy` loads `Config`, `ClientProxy` registers the key bindings and the
-  `/clouds` command.
+- `CloudedHorizons`: the Forge mod; `CommonProxy` loads `Config` and registers the network channel and the server
+  ticker (on both sides, so also for the integrated server), `ClientProxy` registers the key bindings, the `/clouds`
+  command and the client ticker, and hands the server's messages to the renderer.
+- `CloudTime`: the morph time, `WorldSavedData` of the save (`data/cloudedhorizons_time.dat`, shared by all
+  dimensions), independent of the world time. `CloudServerTicker` (FML server tick) advances it by `Config.morphSpeed`
+  every server tick (the integrated server stops while the game is paused) and sends it with the speed to the clients
+  (`network/MorphTimeMessage` on the `network/CloudNetwork` channel) when they log in, every 100 ticks and right after
+  the speed changes.
 - `mixin/MixinRenderGlobal`: cancels `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on and
   calls `CloudRenderer.render` instead.
 - `mixin/MixinEntityRenderer`: moves the world projection's far plane (vanilla: twice the render distance) out to
@@ -186,12 +194,19 @@ draws it.
 4. Updates: `CloudRenderer.fieldChanged()` regenerates both snapshots completely (from the current morph time and one
    step later) and remeshes the whole field on the next frame; also when the morph speed changes. Morphing:
    `client/CloudTicker` (FML client tick, registered by `ClientProxy`) calls `CloudRenderer.tick()` once per tick while
-   a world is loaded and the game is not paused; it advances the morph time by `Config.morphSpeed * 0.005` per second of
-   game time (0.00025 per tick at the default speed 1). The time goes to `generate.comp` as the noise's gradient
-   rotation in radians, folded into 0..1000 for float precision as a triangle wave (up, then down), so it never jumps;
-   every 1000 units (56 hours of play at the default speed) the clouds just morph backwards for a while. With psrdnoise
-   the rotation repeats every 2 pi, so the clouds return to the same shape every 21 minutes at the default speed.
-   Snapshots are `Config.interpolationTicks` ticks apart (default 40). While the speed is not 0, the voxels are
+   a world is loaded and the game is not paused; it advances the morph time by the morph speed times 0.005 per second of
+   game time (0.00025 per tick at the default speed 1). The morph time follows the server's (`CloudTime`): on a message
+   (handled on the client thread, 1.7.10 queues packets for the main loop) the client uses the server's speed and
+   eases the difference out (a tenth of the rest per tick), and jumps instead (restarting the snapshots) on the first
+   message from a server, when the speed changed, or when it is more than 100 ticks of morphing off. Without a message
+   (no mod on the server) it counts on its own with `Config.morphSpeed`; leaving the world resets that. The time goes
+   to `generate.comp` as the noise's gradient rotation in radians, folded into 0..1000 for float precision as a
+   triangle wave (up, then down), so it never jumps; every 1000 units (56 hours of play at the default speed) the
+   clouds just morph backwards for a while. With psrdnoise the rotation repeats every 2 pi, so the clouds return to
+   the same shape every 21 minutes at the default speed.
+   Snapshots are `Config.interpolationTicks` ticks apart (default 40), on a global grid (multiples of the snapshot
+   step), so clients with the same settings interpolate between the same snapshots; after a jump of more than a step
+   they start over instead of catching up. While the speed is not 0, the voxels are
    interpolated and the whole field remeshed once per tick (20 per second, independent of the frame rate; the change per
    tick is far below one opacity step), and a third snapshot, one step after the second, is generated as far as the
    interval has progressed, in whole workgroups of 8 rows, so its cost is spread over the interval's ticks. When the

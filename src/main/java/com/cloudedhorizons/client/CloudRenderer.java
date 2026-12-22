@@ -15,6 +15,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import com.cloudedhorizons.CloudRegion;
+import com.cloudedhorizons.CloudTime;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
 
@@ -29,10 +30,22 @@ public final class CloudRenderer {
 
     private static boolean initialized;
     private static boolean failed;
-    /** Noise time units per second of game time at morph speed 1, so the speed reads as 1 by default. */
-    private static final double MORPH_UNITS_PER_SECOND = 0.005D;
-    /** Position on the noise's time axis, advanced by morph speed * MORPH_UNITS_PER_SECOND per second of game time. */
+    /**
+     * Position on the noise's time axis. The server owns it ({@link CloudTime}); the client advances it per tick by the
+     * server's speed between two messages and eases out the difference when one arrives. Without the mod on the
+     * server, the client counts on its own with {@link Config#morphSpeed}.
+     */
     private static double morphTime;
+    /** Whether the morph time follows the server; false until its first message and after leaving the world. */
+    private static boolean synced;
+    /** The server's morph speed, while {@link #synced}. */
+    private static double serverSpeed;
+    /** Difference to the server's morph time still to be eased out, a fraction {@link #EASE} per tick. */
+    private static double correction;
+    /** Fraction of the remaining difference to the server's morph time made up per tick (about 2 seconds in all). */
+    private static final double EASE = 0.1D;
+    /** Differences larger than this many ticks of morphing are not eased out but jumped. */
+    private static final double MAX_EASED_TICKS = 100.0D;
     /** Set by {@link #tick()} when the morph time advanced; the fields catch up on the next frame. */
     private static boolean morphed;
     /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
@@ -328,19 +341,53 @@ public final class CloudRenderer {
     }
 
     /**
-     * Called once per unpaused client tick (see {@link CloudTicker}): advances the morph time by one tick. While the
-     * clouds morph, the voxels are interpolated and remeshed on the next frame, so once per tick, not per frame: the
-     * changes per tick are far below one opacity step, so the steps do not show.
+     * Called once per unpaused client tick (see {@link CloudTicker}): advances the morph time by one tick. While the clouds morph, the voxels are interpolated and remeshed on the next
+     * frame, so once per tick, not per frame: the changes per tick are far below one opacity step, so the steps do not
+     * show.
      */
     static void tick() {
-        if (Config.morphSpeed != 0.0D) {
-            morphTime += Config.morphSpeed * MORPH_UNITS_PER_SECOND / 20.0D;
+        double eased = correction * EASE;
+        correction -= eased;
+        double step = morphSpeed() * CloudTime.UNITS_PER_TICK + eased;
+        if (step != 0.0D) {
+            morphTime += step;
             morphed = true;
         }
     }
 
+    /**
+     * The server's morph time and speed arrived (on the client thread: 1.7.10 handles packets from the main loop). The
+     * difference is eased out over the next ticks, unless this is the first message, the speed changed (the snapshots
+     * are spaced by it) or the difference is too large; then the morph time jumps and the snapshots start over.
+     */
+    public static void receiveMorphTime(double time, double speed) {
+        double error = time - morphTime;
+        double maxEased = MAX_EASED_TICKS * Math.abs(speed) * CloudTime.UNITS_PER_TICK;
+        if (!synced || speed != serverSpeed || Math.abs(error) > maxEased) {
+            morphTime = time;
+            correction = 0.0D;
+            serverSpeed = speed;
+            synced = true;
+            fieldChanged();
+        } else {
+            correction = error;
+        }
+    }
+
+    /** Called while there is no world: the next server sends its own morph time, or none (then the client counts). */
+    static void disconnected() {
+        synced = false;
+        correction = 0.0D;
+    }
+
+    /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */
+    static double morphSpeed() {
+        return synced ? serverSpeed : Config.morphSpeed;
+    }
+
+    /** Morph time between two noise snapshots. */
     static double snapshotStep() {
-        return Config.morphSpeed * MORPH_UNITS_PER_SECOND / 20.0D * Config.interpolationTicks;
+        return morphSpeed() * CloudTime.UNITS_PER_TICK * Config.interpolationTicks;
     }
 
     /**

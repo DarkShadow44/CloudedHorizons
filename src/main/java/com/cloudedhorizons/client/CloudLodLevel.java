@@ -242,13 +242,15 @@ final class CloudLodLevel {
     }
 
     /**
-     * Generates the first two snapshots completely, from the current morph time on, and starts the third; after a
-     * setting changed.
+     * Generates the first two snapshots completely, around the current morph time, and starts the third; after a
+     * setting changed. The snapshots are on a global grid of snapshot steps, not where the morph time happens to be, so
+     * every client interpolates between the same snapshots and sees the same clouds.
      */
     private void startSnapshots() {
-        fromMorphTime = morphTime;
-        toMorphTime = morphTime + CloudRenderer.snapshotStep();
-        nextMorphTime = toMorphTime + CloudRenderer.snapshotStep();
+        double step = CloudRenderer.snapshotStep();
+        fromMorphTime = step == 0.0D ? morphTime : Math.floor(morphTime / step) * step;
+        toMorphTime = fromMorphTime + step;
+        nextMorphTime = toMorphTime + step;
         CloudRenderer.GENERATE_TIMER.begin();
         generate(noiseFromTexture, fromMorphTime, activeZ0, activeZ1);
         generate(noiseToTexture, toMorphTime, activeZ0, activeZ1);
@@ -263,8 +265,9 @@ final class CloudLodLevel {
      */
     private void advanceSnapshots() {
         double factor = interpolationFactor();
-        if (factor < 0.0D) {
-            // The morph time went backwards past the first snapshot; start over from here.
+        if (factor < 0.0D || factor >= 2.0D) {
+            // The morph time went backwards past the first snapshot, or jumped ahead by more than a step; start over
+            // from here instead of catching up snapshot by snapshot.
             startSnapshots();
             return;
         }

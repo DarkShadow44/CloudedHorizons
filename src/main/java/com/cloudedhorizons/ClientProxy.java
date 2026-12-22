@@ -2,6 +2,7 @@ package com.cloudedhorizons;
 
 import net.minecraftforge.client.ClientCommandHandler;
 
+import com.cloudedhorizons.client.CloudRenderer;
 import com.cloudedhorizons.client.CloudTicker;
 import com.cloudedhorizons.client.CloudsCommand;
 import com.cloudedhorizons.client.KeyBindings;
@@ -16,5 +17,10 @@ public class ClientProxy extends CommonProxy {
         ClientCommandHandler.instance.registerCommand(new CloudsCommand());
         KeyBindings.register();
         CloudTicker.register();
+    }
+
+    @Override
+    public void receiveMorphTime(double morphTime, double speed) {
+        CloudRenderer.receiveMorphTime(morphTime, speed);
     }
 }
