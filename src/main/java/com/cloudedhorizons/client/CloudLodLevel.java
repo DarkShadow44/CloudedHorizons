@@ -51,9 +51,12 @@ final class CloudLodLevel {
     final int voxelSize;
     /** Voxel layers: {@link #HEIGHT_UNITS} / voxel size. */
     final int layers;
-    /** World position of the level's minimum corner in blocks, centred on the world origin for now. */
-    final int originX;
-    final int originZ;
+    /**
+     * World position of the level's minimum corner in blocks. The level follows the camera: its centre snaps to whole
+     * pairs of its own chunks (see {@link #follow}).
+     */
+    int originX;
+    int originZ;
 
     /** Set when a setting of the field changes; the snapshots are generated again before the field is drawn next. */
     private boolean dirty = true;
@@ -151,6 +154,26 @@ final class CloudLodLevel {
     /** Call after changing a setting that affects the voxel field: both snapshots are generated again. */
     void markDirty() {
         dirty = true;
+    }
+
+    /**
+     * Moves the level so its centre is the multiple of two of its chunks nearest to the camera (world blocks). The
+     * finer level snaps to single chunks of this one, so its area (this level's hole) is always made of whole voxels of
+     * this level and inside it. A level that moves is generated again from scratch on the next {@link #update}.
+     */
+    void follow(double cameraX, double cameraZ) {
+        int snap = 2 * CHUNK_SIZE * voxelSize;
+        int halfWidth = size * voxelSize / 2;
+        int x = (int) Math.round(cameraX / snap) * snap - halfWidth;
+        int z = (int) Math.round(cameraZ / snap) * snap - halfWidth;
+        if (x == originX && z == originZ) {
+            return;
+        }
+        originX = x;
+        originZ = z;
+        chunks = createChunks();
+        // The region covers other voxels now; update() sets them again and generates from scratch.
+        region = null;
     }
 
     /**

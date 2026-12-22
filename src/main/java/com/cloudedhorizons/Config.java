@@ -44,6 +44,10 @@ public final class Config {
     public static final double MIN_DROP_OFF = 0.0D;
     public static final double MAX_DROP_OFF = 1024.0D;
     /**
+     * Debug: keep the LOD levels centred on the world origin instead of following the camera, to look at their seams.
+     */
+    public static boolean lodCentreOrigin = false;
+    /**
      * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
      * of 4D simplex noise (morphs along its fourth axis).
      */
@@ -77,6 +81,7 @@ public final class Config {
             regionSizeX = regionSizeXProperty().getInt();
             regionSizeZ = regionSizeZProperty().getInt();
             dropOff = dropOffProperty().getDouble();
+            lodCentreOrigin = lodCentreOriginProperty().getBoolean();
             psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
@@ -129,6 +134,7 @@ public final class Config {
         regionSizeXProperty().set(regionSizeX);
         regionSizeZProperty().set(regionSizeZ);
         dropOffProperty().set(dropOff);
+        lodCentreOriginProperty().set(lodCentreOrigin);
         psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
         configuration.save();
@@ -215,6 +221,15 @@ public final class Config {
                         + "0 cuts them off hard.",
                 MIN_DROP_OFF,
                 MAX_DROP_OFF);
+    }
+
+    private static Property lodCentreOriginProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "lodCentreOrigin",
+                false,
+                "Debug: keep the levels of detail centred on the world origin instead of following the camera, so "
+                        + "their borders stand still.");
     }
 
     private static Property seedProperty() {

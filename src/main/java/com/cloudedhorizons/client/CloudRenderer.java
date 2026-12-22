@@ -22,9 +22,9 @@ import com.cloudedhorizons.Config;
 /**
  * GPU cloud renderer (needs OpenGL 4.3), the entry from the mixins. Owns what all LOD levels share: the programs, the
  * morph time and the GPU timers, and the levels ({@link CloudLodLevel}) with their mesh ({@link CloudMesh}), created on
- * the first frame: as many levels as are needed to cover the cloud region ({@link CloudRegion}) from the world origin,
- * where the levels are centred for now. The config screen's preview draws the same mesh with its own camera
- * ({@link #renderPreview}).
+ * the first frame: as many levels as are needed to cover the cloud region ({@link CloudRegion}) from its centre. The
+ * levels follow the camera ({@link CloudLodLevel#follow}). The config screen's preview draws the same mesh with its own
+ * camera ({@link #renderPreview}).
  */
 public final class CloudRenderer {
 
@@ -180,8 +180,16 @@ public final class CloudRenderer {
                 return false;
             }
         }
+        // The levels follow the player, also for the preview; without a world, or for looking at the levels' seams
+        // (Config.lodCentreOrigin), they stay on the world origin.
+        Minecraft mc = Minecraft.getMinecraft();
+        EntityLivingBase camera = mc.renderViewEntity;
+        boolean centred = Config.lodCentreOrigin || mc.theWorld == null || camera == null;
+        double followX = centred ? 0.0D : camera.posX;
+        double followZ = centred ? 0.0D : camera.posZ;
         boolean voxelsChanged = false;
         for (CloudLodLevel level : levels) {
+            level.follow(followX, followZ);
             voxelsChanged |= level.update(morphTime, morphed, region);
         }
         if (voxelsChanged) {
@@ -323,9 +331,9 @@ public final class CloudRenderer {
 
     /**
      * The levels needed for the region with {@link Config#lodSize} chunks per level: each level is twice as wide as the
-     * one before, and there are as many as are needed for the coarsest to cover the region from its centre (the world
-     * origin), at most up to level 3 (the coarsest level with whole workgroups of layers). A region larger than that is
-     * cut off at the coarsest level's edge.
+     * one before, and there are as many as are needed for the coarsest to cover the region from the world origin (the
+     * region's centre), at most up to level 3 (the coarsest level with whole workgroups of layers). A region larger
+     * than that is cut off at the coarsest level's edge.
      */
     private static int levelCount(CloudRegion region) {
         int size = Config.lodSize * CloudLodLevel.CHUNK_SIZE;
@@ -341,9 +349,9 @@ public final class CloudRenderer {
     }
 
     /**
-     * Called once per unpaused client tick (see {@link CloudTicker}): advances the morph time by one tick. While the clouds morph, the voxels are interpolated and remeshed on the next
-     * frame, so once per tick, not per frame: the changes per tick are far below one opacity step, so the steps do not
-     * show.
+     * Called once per unpaused client tick (see {@link CloudTicker}): advances the morph time by one tick. While the
+     * clouds morph, the voxels are interpolated and remeshed on the next frame, so once per tick, not per frame: the
+     * changes per tick are far below one opacity step, so the steps do not show.
      */
     static void tick() {
         double eased = correction * EASE;

@@ -55,8 +55,9 @@ same change. Details that only matter inside one file belong in that file's comm
   per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.interpolationTicks` (ticks between
   two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.lodSize`
   (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.regionSizeX`/`regionSizeZ` (size of the
-  cloud region in units, 32..8192, default 1024 = 8192 blocks; see Rendering), `clouds.dropOff` (fade width inside the
-  region's edge in units, 0..1024, default 32, 0 = hard cut; see Rendering), `clouds.psrdNoise` (the noise of all
+  cloud region in units, 32..8192, default 1024 = 8192 blocks; see Rendering), `clouds.lodCentreOrigin` (debug: keep the
+  LOD levels on the world origin instead of following the camera, default false), `clouds.dropOff` (fade width inside
+  the region's edge in units, 0..1024, default 32, 0 = hard cut; see Rendering), `clouds.psrdNoise` (the noise of all
   layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()` writes
   them back, together with the cloud type.
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
@@ -86,8 +87,8 @@ same change. Details that only matter inside one file belong in that file's comm
   Only the cloud settings affect it: no world colours, and the global cloud height does not move it. Drag to orbit,
   scroll to zoom (64 to 65536 blocks); the camera is kept when the screen reopens. It draws the same mesh as the world
   (`CloudRenderer.prepare` brings both up to date; also without a world, from the main menu), so it shows the current
-  morph time. The translucent order across levels is only right while the camera is inside level 0, which the
-  preview's camera usually is not, so the shell may blend wrongly there until the levels follow the camera.
+  morph time. The levels follow the player, not the preview's camera, which usually orbits outside level 0; the
+  translucent order across levels is only right from inside it, so the shell may blend wrongly in the preview.
 
 ## Rendering
 
@@ -122,13 +123,17 @@ columns, `Config.lodSize` chunks per side (`clouds.lodSize`, 4..32, default 8: 2
 level is twice as wide as the one before; `CloudRenderer` creates as many as are needed for the coarsest to cover the
 region from its centre, at most 4 (a larger region is cut off at the coarsest level's edge): with the default sizes
 levels 0 to 2, 2048 / 4096 / 8192 blocks wide. When `Config.lodSize` changes, or the region needs a different number of
-levels, it frees the levels and the mesh and creates them again on the next frame. For now all levels are centred on
-the world origin, their bottom at `Config.cloudHeight`. The size reaches `mesh.comp` and `order.comp` as `#define SIZE`
+levels, it frees the levels and the mesh and creates them again on the next frame. The levels follow the player
+(`CloudLodLevel.follow`, every frame before the update): each level's centre snaps to the nearest multiple of two of its
+own chunks (level 0: 512 blocks at the default size), so the player is always inside level 0, and the finer level, which
+snaps to single chunks of the coarser one, is always inside it and made of whole coarser voxels. A level that moves is
+generated again from scratch (for now; next: only the chunks that enter it), and `CloudMesh.build` rewrites the chunk
+records every build. Without a world, or with the debug setting `clouds.lodCentreOrigin`, the levels stay centred on the
+world origin. Their bottom is at `Config.cloudHeight`. The size reaches `mesh.comp` and `order.comp` as `#define SIZE`
 (`Shaders.createComputeProgramWithDefines`, recompiled with the levels), since the mesher's workgroup is one row (so at
 most 1024 columns, 32 chunks); the layers, origin and voxel size are uniforms (`uLayers`, `uOriginUnits`,
-`uVoxelUnits`). A level's hole is the area of the next finer level: its voxels
-count as empty for meshing (`uHole` in `mesh.comp`), so every place is drawn by exactly one level, and the finer level
-draws it.
+`uVoxelUnits`). A level's hole is the area of the next finer level: its voxels count as empty for meshing (`uHole` in
+`mesh.comp`), so every place is drawn by exactly one level, and the finer level draws it.
 
 1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
    summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows of the region's

@@ -5,28 +5,22 @@ entry here is removed.
 
 ## Follow the camera
 
-Today all levels are centred on the world origin, so far from it there are only coarse clouds or none, and the
-translucent order across levels is only right while the camera is inside level 0 (the preview's camera usually is
-not).
+The levels follow the player with snapped origins (see `Architecture.md`), but a level that moves is generated again
+from scratch: a spike every time level 0 moves (every 512 blocks at the default size).
 
 - The chunk grid is world-global: chunk (cx, cz) of a level always covers the same world area, so a chunk's voxels are
   a pure function of seed, morph time, world position and the clouds there. Only the window of chunks that exist
   follows the camera.
-- Each level's origin snaps to 2 of its own chunks around the camera, so the finer level covers exactly the inner
-  K/2 x K/2 chunks (K = `Config.lodSize`); those form the hole. The camera can be 1 chunk off centre, so the guaranteed
-  reach is K/2 - 1 chunks of the outermost level.
 - Toroidal addressing in the per-level textures (texel = world voxel mod size): moving the camera only generates the
   chunks that enter a level, the others stay in place. Neighbours across chunk borders are in the same texture; only
   the level's outer edge counts as empty. Faces already store a chunk index and the position inside the chunk, and the
   chunk buffer gives each chunk's world origin, so drawing never sees the wrap.
 - A level and the region intersect differently as the level moves: the generated area becomes per chunk (see the
   per-chunk active masks under Clouds and priorities).
-- Debug setting: keep the levels centred on 0/0, so the LOD windows stand still and their borders and seams can be
-  looked at from anywhere.
 
 Steps:
 
-- [ ] Snapped origins with toroidal textures, generating only the chunks that enter a level; the 0/0 debug setting.
+- [ ] Toroidal textures, generating only the chunks that enter a level instead of the whole level.
 - [ ] Update budget: not every chunk every tick. Per tick, regenerate and remesh at most N chunks: chunks entering a
   window first, then the ones with the oldest morph time near the camera; far levels less often. While morphing, each
   chunk then advances in larger, rarer steps; neighbours briefly at different morph times can show a small step at

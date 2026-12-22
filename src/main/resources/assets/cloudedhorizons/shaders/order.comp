@@ -15,8 +15,8 @@
 //
 // Runs once per LOD level, each writing its commands into its own range of the ordered commands: the coarsest level
 // first, the finest last. The camera is in the finest level and a ray never re-enters a finer level's area once it
-// has left it, so the coarser levels are behind (for now the levels are centred on the world origin, so this only
-// holds while the camera is inside level 0).
+// has left it, so the coarser levels are behind. The levels follow the player, so this holds for the world's camera;
+// not for the preview's camera outside level 0, or with the levels kept on the world origin (Config.lodCentreOrigin).
 
 layout(local_size_x = 64) in;
 

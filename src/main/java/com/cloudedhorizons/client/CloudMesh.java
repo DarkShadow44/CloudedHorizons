@@ -75,8 +75,9 @@ final class CloudMesh {
      */
     private int orderedBuffer;
     private int mirrorBuffer;
-    /** One {@link CloudChunk} record per chunk; see mesh.vsh. */
+    /** One {@link CloudChunk} record per chunk; see mesh.vsh. Rewritten with every build, since the levels move. */
     private int chunkBuffer;
+    private final IntBuffer chunkRecords;
 
     /** Creates the mesh's GPU objects for the levels' chunks; needs a current GL 4.3 context. */
     CloudMesh(CloudLodLevel[] levels) {
@@ -84,6 +85,7 @@ final class CloudMesh {
         size = levels[0].size;
         levelChunks = levels[0].chunkCount;
         chunks = levels.length * levelChunks;
+        chunkRecords = GLAllocation.createDirectIntBuffer(chunks * CloudChunk.RECORD_BYTES / 4);
         rowBases = new int[levels.length];
         int rowCount = 0;
         for (int i = 0; i < levels.length; i++) {
@@ -117,7 +119,10 @@ final class CloudMesh {
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, commands, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
-        chunkBuffer = createChunkBuffer(levels);
+        chunkBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, chunkBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) chunks * CloudChunk.RECORD_BYTES, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         orderedBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, orderedBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 2L * rows * 16L, GL15.GL_DYNAMIC_DRAW);
@@ -145,24 +150,23 @@ final class CloudMesh {
         return vao;
     }
 
-    /** The chunk records of all levels, in the levels' order. */
-    private int createChunkBuffer(CloudLodLevel[] levels) {
-        IntBuffer records = GLAllocation.createDirectIntBuffer(chunks * CloudChunk.RECORD_BYTES / 4);
+    /** Writes the chunk records of all levels, in the levels' order; the levels move with the camera. */
+    private void writeChunkBuffer() {
+        chunkRecords.clear();
         for (CloudLodLevel level : levels) {
             for (CloudChunk chunk : level.chunks()) {
-                chunk.writeRecord(records);
+                chunk.writeRecord(chunkRecords);
             }
         }
-        records.flip();
-        int buffer = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, buffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, records, GL15.GL_STATIC_DRAW);
+        chunkRecords.flip();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, chunkBuffer);
+        GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, chunkRecords);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
-        return buffer;
     }
 
     /** Builds the face buffer and the draw commands from the levels' voxel textures (see mesh.comp). */
     void build() {
+        writeChunkBuffer();
         int meshProgram = CloudRenderer.meshProgram;
         // Start both lists empty again.
         CloudRenderer.MESH_CLEAR_TIMER.begin();
