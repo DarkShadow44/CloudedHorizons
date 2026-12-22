@@ -70,8 +70,8 @@ Steps:
 - [ ] Storminess per column: today one value (`uStorminess`) for all clouds, from the first region's type. With the
   region map it must come per column, e.g. the draw shader reads the column's type (and the blend weight in the
   strips). Then `/clouds remove storms` deletes the stormy regions.
-- [ ] Remove the temporary "Radius" slider and the region size settings: they only shape the one region drawn on a
-  server without the mod now (also in singleplayer they do nothing any more).
+- [ ] Remove the temporary "Radius" slider. The region size settings stay: they shape the preview's region (and the
+  one region drawn on a server without the mod).
 
 Open:
 

@@ -110,8 +110,8 @@ Global settings:
   default 16; each band is clamped to what its level always covers). Zero switches hard.
 - `clouds.distanceFade`: fade width inside the render distance in voxels (0..1024, default 64). Zero
   makes a hard cut.
-- `clouds.regionSizeX` and `clouds.regionSizeZ`: the dimensions in voxels of the one region a client draws on a server
-  without the mod (32..8192, default 1024). See Rendering.
+- `clouds.regionSizeX` and `clouds.regionSizeZ`: the dimensions in voxels of the preview's region, and of the one
+  region a client draws on a server without the mod (32..8192, default 1024). See Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
 - `clouds.frustumCulling`: debug setting for frustum culling (default true). False draws everything, to compare.
 - `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
@@ -199,7 +199,8 @@ The global settings column has three groups, each under a title:
 - Base: height ("Cloud Y"), softness, and render distance ("Distance").
 - Expert: the noise button, interpolation ticks ("Interp."), LOD size, LOD blend, distance fade ("Dist. fade"), and
   drop-off.
-- Debug: region size ("Size X", "Size Z", and a temporary "Radius" control that sets both to twice its value),
+- Debug: region size ("Size X", "Size Z", and a temporary "Radius" control that sets both to twice its value; the
+  preview's region, and the region on servers without the mod),
   "Centre", a switch for `Config.lodCentreOrigin`, and "Culling", a switch for `Config.frustumCulling`.
 
 LOD size and distance recreate all levels. They apply at most twice a second, even while a slider is held, and again
@@ -208,14 +209,23 @@ applies immediately. Drop-off regenerates the field.
 
 `client/CloudPreviewWidget` draws through `CloudRenderer.renderPreview` into its rectangle, with viewport and scissor
 from the GUI transform. It shows a noon plains sky (0x78A7FF), white clouds, and a camera orbiting, in field
-coordinates, the centre of the part of the cloud region the coarsest level covers. Only cloud settings affect the
-preview; world colours do not, and global cloud height does not move it. Drag to orbit and scroll to zoom from 8 to 8192
-voxels. The camera position survives screen reopenings.
+coordinates, the centre of the part of its field the coarsest level covers. Only cloud settings affect the
+preview; world colours do not, and global cloud height does not move it. Drag to orbit and scroll to zoom from 8 to
+8192 voxels. The camera position survives screen reopenings.
 
-The preview draws the same mesh as the world and therefore shows the current morph time. `CloudRenderer.prepare`
-updates that mesh even on the main menu, without a world. LOD levels follow the player rather than the preview
-camera. The preview camera often orbits outside level 0, where cross-level translucent ordering can blend the shell
-incorrectly.
+The preview shows its own field, which stays put whatever the regions and the player do:
+
+- While it is drawn (`CloudRenderer.previewing`: in this frame or the last one, so the screen reopening after a
+  button press does not switch back and forth), the clouds show one region of the edited type (`Config.cloudType`)
+  and the configured size ("Size X", "Size Z"), centred on the world origin and standing still, in the world's seed.
+  The LOD levels stay on the origin too, whatever the player and "Centre" do.
+- Its morph time is always 0 and its snapshots stand still, so its shapes do not change either, and a type always
+  looks the same in it (`CloudRenderer.morphTimeAt`, `snapshotStep`).
+- It is the same mesh as the world's, so the world behind the screen shows the preview's field too while the screen
+  is open. Opening and closing the screen regenerates the field once.
+- `CloudRenderer.prepare` updates that mesh even on the main menu, without a world.
+- The preview camera often orbits outside level 0, where cross-level translucent ordering can blend the shell
+  incorrectly.
 
 ## Rendering
 

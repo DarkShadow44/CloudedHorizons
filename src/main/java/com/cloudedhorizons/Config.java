@@ -49,8 +49,9 @@ public final class Config {
     public static final double MIN_DISTANCE_FADE = 0.0D;
     public static final double MAX_DISTANCE_FADE = 1024.0D;
     /**
-     * Size of the cloud region ({@link CloudRegion}) along X and Z in voxels, centred on the world origin; the clouds
-     * are cut off at its edge. At most what the coarsest LOD level can cover: 32 chunks of level 3.
+     * Size along X and Z in voxels of the region centred on the world origin ({@link CloudRegion}) that the config
+     * screen's preview shows, and that a client draws on a server without the mod. At most what the coarsest LOD level
+     * can cover: 32 chunks of level 3.
      */
     public static int regionSizeX = 1024;
     public static int regionSizeZ = 1024;

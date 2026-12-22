@@ -81,6 +81,11 @@ public final class CloudRenderer {
     private static CloudState serverState;
     /** The tick {@link #serverState} arrived at. */
     private static double stateTick;
+    /** Frames drawn in the world, and the frame the preview was last drawn in (see {@link #previewing}). */
+    private static long frames;
+    private static long previewFrame = Long.MIN_VALUE / 2;
+    /** Whether the last {@link #prepare} was for the preview's field, to regenerate when that changes. */
+    private static boolean preparedPreview;
     /** The cloud types for generate.comp: those of {@link #state}, in its order. */
     static CloudTypeBuffers types;
     /** The cloud regions for resolve.comp and generate.comp, at a snapshot's tick. */
@@ -224,6 +229,7 @@ public final class CloudRenderer {
 
     public static void render(Minecraft mc, World world, float partialTicks) {
         GpuTimer.frame();
+        frames++;
         if (failed) {
             return;
         }
@@ -275,9 +281,11 @@ public final class CloudRenderer {
         }
         // Always the newest state, even an equal one: its regions' ages count from when it arrived (stateTick).
         CloudState newState = currentState();
-        if (!newState.equals(state)) {
+        // Also when only the preview starts or ends: its field may equal the world's, but its morph time is 0.
+        if (!newState.equals(state) || previewing() != preparedPreview) {
             fieldChanged();
         }
+        preparedPreview = previewing();
         state = newState;
         if (typesChanged) {
             typesChanged = false;
@@ -294,11 +302,11 @@ public final class CloudRenderer {
                 return false;
             }
         }
-        // The levels follow the player, also for the preview; without a world, or for looking at the levels' seams
+        // The levels follow the player; for the preview's field, without a world, or for looking at the levels' seams
         // (Config.lodCentreOrigin), they stay on the world origin.
         Minecraft mc = Minecraft.getMinecraft();
         EntityLivingBase camera = mc.renderViewEntity;
-        boolean centred = Config.lodCentreOrigin || mc.theWorld == null || camera == null;
+        boolean centred = previewing() || Config.lodCentreOrigin || mc.theWorld == null || camera == null;
         double followX = centred ? 0.0D : camera.posX;
         double followZ = centred ? 0.0D : camera.posZ;
         boolean voxelsChanged = false;
@@ -320,8 +328,9 @@ public final class CloudRenderer {
     }
 
     /**
-     * Draws the clouds into a rectangle of the screen for the config screen's preview: the sky colour, then the clouds
-     * seen from a camera that orbits the centre of the cloud region. Only the cloud settings affect it, not the world:
+     * Draws the clouds into a rectangle of the screen for the config screen's preview: the sky colour, then the
+     * preview's field ({@link #previewing}) seen from a camera that orbits its centre, the world origin. Only the cloud
+     * settings affect it, not the world:
      * white clouds, a fixed sky, and the global cloud height is ignored (field coordinates). Also works without a
      * world. The rectangle is in framebuffer pixels from the bottom left; yaw and pitch are the camera's direction in
      * degrees, like an entity's rotation, and distance is its distance from the centre in blocks.
@@ -330,6 +339,7 @@ public final class CloudRenderer {
         if (failed) {
             return;
         }
+        previewFrame = frames;
         GL11.glPushAttrib(
                 GL11.GL_ENABLE_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_TEXTURE_BIT);
         int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
@@ -558,7 +568,8 @@ public final class CloudRenderer {
         correction -= eased;
         double morphStep = morphSpeed() * CloudTime.UNITS_PER_TICK + eased;
         morphTime += morphStep;
-        if (morphStep != 0.0D || regionSpeed() != 0.0D) {
+        // The preview's field does not change with the clocks (see previewing).
+        if ((morphStep != 0.0D || regionSpeed() != 0.0D) && !previewing()) {
             morphed = true;
         }
     }
@@ -600,13 +611,30 @@ public final class CloudRenderer {
     }
 
     /**
-     * What shapes the clouds now. Without the mod on the server, the local config's ({@link CloudState#fromConfig}).
-     * On a remote server, the server's state. When the integrated server runs (singleplayer, or hosting a LAN game),
-     * its regions and seed with this side's types and settings: it reads the same Config, but it stops ticking while a
-     * screen pauses the game, so the config screen's edits would only arrive with its state after closing it. A
-     * changed state regenerates the field ({@link #prepare}).
+     * Whether the config screen's preview is being drawn: in this frame or the last one, so the screen reopening
+     * after a button press does not switch back and forth. Then the clouds show the preview's field instead of the
+     * world's regions: one region of the edited type ({@link Config#cloudType}) and the configured size, centred on
+     * the world origin and standing still, with the levels on the origin too, so the preview stays put whatever the
+     * regions and the player do. Its morph time is always 0, so its shapes do not change either, and a type always
+     * looks the same in it. The world behind the screen shows it too, while the screen is open.
+     */
+    static boolean previewing() {
+        return frames - previewFrame <= 1L;
+    }
+
+    /**
+     * What shapes the clouds now. While the preview is drawn, its own field ({@link #previewing}). Without the mod on
+     * the server, the local config's ({@link CloudState#fromConfig}). On a remote server, the server's state. When the
+     * integrated server runs (singleplayer, or hosting a LAN game), its regions and seed with this side's types and
+     * settings: it reads the same Config, but it stops ticking while a screen pauses the game, so the config screen's
+     * edits would only arrive with its state after closing it. A changed state regenerates the field
+     * ({@link #prepare}).
      */
     private static CloudState currentState() {
+        if (previewing()) {
+            // The preview's own field, in the world's seed if there is one.
+            return CloudState.of(CloudState.fromConfig().regions, serverState != null ? serverState.seed : Config.seed);
+        }
         if (serverState == null) {
             return CloudState.fromConfig();
         }
@@ -637,9 +665,12 @@ public final class CloudRenderer {
     /**
      * Ticks between two noise snapshots: {@link Config#interpolationTicks}, a setting of this client, on a grid of its
      * multiples of this client's ticks. 0 while the morph time does not advance and the regions do not age (both
-     * speeds 0): then the clouds do not change, and the snapshots stay as they are.
+     * speeds 0), and for the preview's field: then the clouds do not change, and the snapshots stay as they are.
      */
     static double snapshotStep() {
+        if (previewing()) {
+            return 0.0D;
+        }
         return morphSpeed() != 0.0D || regionSpeed() != 0.0D ? Config.interpolationTicks : 0.0D;
     }
 
@@ -693,9 +724,12 @@ public final class CloudRenderer {
 
     /**
      * The morph time at one of this client's ticks, from the current morph time and speed. A snapshot at a tick ahead
-     * gets the morph time it will have then.
+     * gets the morph time it will have then. Always 0 for the preview's field (see {@link #previewing}).
      */
     static double morphTimeAt(double tick) {
+        if (previewing()) {
+            return 0.0D;
+        }
         return morphTime + (tick - ticks) * morphSpeed() * CloudTime.UNITS_PER_TICK;
     }
 
