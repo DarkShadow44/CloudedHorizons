@@ -2,8 +2,8 @@
 // Writes a noise snapshot: per voxel the summed noise at the morph time uTime, one invocation per voxel, for the
 // columns from uOffset on (the dispatch decides how many), so only the voxels inside the cloud region are generated and
 // a snapshot can be spread over several ticks.
-// interpolate.comp turns two snapshots into opacity. The noise is the sum of up to MAX_NOISE_LAYERS layers of simplex
-// noise, each with its own scale, multiplier and offset. Positions and scales are in voxels; a voxel of LOD level L
+// interpolate.comp turns two snapshots into opacity. The noise is the sum of the cloud type's layers of simplex noise,
+// each with its own scale, multiplier and offset. Positions and scales are in voxels; a voxel of LOD level L
 // is 2^L level-0 voxels (uVoxelUnits), so every level samples the same noise at its voxel centres. Each layer adds
 // only inside its height band, and below the lowest band and above the highest one there is no cloud. Towards the
 // cloud region's edge, the summed noise falls linearly to its minimum over uDropOff, so the clouds thin out instead
@@ -23,14 +23,21 @@ uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's
 uniform ivec2 uWrap;     // texel of the level's voxel 0: textures are addressed by world voxel modulo the level size
 uniform int uSize;       // the level's size in voxels along X and Z
 
-const int MAX_NOISE_LAYERS = 8; // must match CloudType.MAX_NOISE_LAYERS
-uniform int uNoiseLayers;
-uniform vec3 uLayerScale[MAX_NOISE_LAYERS];     // noise feature size per axis (x, y, z), in voxels
-uniform vec2 uLayerMulOffset[MAX_NOISE_LAYERS]; // layer value = noise * x + y
-uniform vec2 uLayerBand[MAX_NOISE_LAYERS];      // height band in voxels: bottom above the field bottom (x), height (y)
-uniform vec2 uLayerFade[MAX_NOISE_LAYERS];      // fall-off in voxels inside the band's bottom (x) and top (y)
-uniform float uCutoff; // the cloud type's cutoff, subtracted from the summed noise
-uniform vec2 uExtent;  // the cloud type's lowest band bottom (x) and highest band top (y), in voxels
+// The cloud types (CloudTypeBuffers): the noise layers of all types one after the other, and the types, each pointing
+// at its range of layers.
+struct NoiseLayer {
+    vec4 scale; // noise feature size per axis (x, y, z), in voxels
+    vec4 value; // layer value = noise * x + y
+    vec4 band;  // height band in voxels: bottom above the field bottom (x), height (y); fall-off inside its bottom (z)
+                // and top (w)
+};
+struct CloudType {
+    vec4 extent;  // cutoff (x), subtracted from the summed noise; lowest band bottom (y) and highest band top (z)
+    ivec4 layers; // first layer (x) and number of layers (y)
+};
+layout(std430, binding = 0) readonly buffer NoiseLayers { NoiseLayer noiseLayers[]; };
+layout(std430, binding = 1) readonly buffer CloudTypes { CloudType cloudTypes[]; };
+uniform int uType; // index of the cloud type in cloudTypes
 
 uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in level-0 voxels
 uniform float uVoxelUnits; // the level's voxel size in level-0 voxels
@@ -46,21 +53,23 @@ void main() {
     ivec3 texel = ivec3((voxel.xy + uWrap) % uSize, voxel.z);
     // Voxel centre in level-0 voxels (x, y, z); the level's origin is a whole number of its voxels.
     vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(voxel.xzy) + 0.5) * uVoxelUnits;
-    if (centre.y < uExtent.x || centre.y > uExtent.y) {
+    CloudType type = cloudTypes[uType];
+    if (centre.y < type.extent.y || centre.y > type.extent.z) {
         imageStore(uNoise, texel, vec4(EMPTY));
         return;
     }
     float noise = 0.0;
     float minimum = 0.0;
-    for (int i = 0; i < uNoiseLayers; i++) {
+    for (int i = type.layers.x; i < type.layers.x + type.layers.y; i++) {
+        NoiseLayer layer = noiseLayers[i];
         // Linear fall-off to 0 at the band's bottom and top, 0 outside the band. A fade of 0 divides by the tiny
         // epsilon instead, which cuts the layer off flat at the band's edges.
-        vec2 band = uLayerBand[i];
+        vec4 band = layer.band;
         vec2 edge = vec2(centre.y - band.x, band.x + band.y - centre.y);
         if (edge.x < 0.0 || edge.y < 0.0) continue;
-        float fade = clamp(min(edge.x / max(uLayerFade[i].x, 1e-6), edge.y / max(uLayerFade[i].y, 1e-6)), 0.0, 1.0);
-        vec2 mulOffset = uLayerMulOffset[i];
-        vec3 p = centre / uLayerScale[i] + uSeedOffset;
+        float fade = clamp(min(edge.x / max(band.z, 1e-6), edge.y / max(band.w, 1e-6)), 0.0, 1.0);
+        vec2 mulOffset = layer.value.xy;
+        vec3 p = centre / layer.scale.xyz + uSeedOffset;
         float n;
         if (uPsrdNoise) {
             n = snoise3(p, uTime);
@@ -75,5 +84,5 @@ void main() {
     vec2 high = uRegionUnits.zw - centre.xz;
     float edgeDistance = min(min(low.x, low.y), min(high.x, high.y));
     noise = mix(minimum, noise, clamp(edgeDistance / max(uDropOff, 1e-6), 0.0, 1.0));
-    imageStore(uNoise, texel, vec4(noise - uCutoff));
+    imageStore(uNoise, texel, vec4(noise - type.extent.x));
 }

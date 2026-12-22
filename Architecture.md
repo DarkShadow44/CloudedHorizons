@@ -297,6 +297,10 @@ Generation has two steps:
    time into an R16F 3D texture laid out as (x, z, y). The work is dispatched over ranges of Z rows within the
    region's columns.
    The snapshot holds the noise minus the cloud type's cutoff, so each type can have its own cutoff in one grid.
+   - The cloud types come from two storage buffers (`client/CloudTypeBuffers`): the noise layers of all types one
+     after the other, and the types, each with its cutoff, its extent and its range of layers. They are uploaded only
+     when a type changes (`CloudRenderer.fieldChanged()`). `uType` picks the type; for now there is one,
+     `Config.cloudType`, as type 0.
 2. `interpolate.comp` blends the two snapshots in use to the current morph time (see Updates). It writes opacity to
    an R8 3D voxel texture: 1 above 0, a linear fade to 0 across `uSoftness` below it, and 0 elsewhere.
    Blending noise rather than opacity reshapes the clouds instead of cross-fading them.
@@ -304,14 +308,14 @@ Generation has two steps:
      the voxels above, for the light (below).
 
 Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the voxel
-centre (positions and scales in voxels). Layers have separate height bands (`uLayerBand`) above the field bottom at
+centre (positions and scales in voxels). Layers have separate height bands above the field bottom at
 `Config.cloudHeight`. Moving that height moves every band together.
 
 - Within a band's top and bottom fade distances, a layer's contribution falls linearly to 0.
 - Outside its band, a layer adds nothing.
 - Below the lowest band and above the highest one there is no cloud (`EMPTY`, far below any cutoff). Otherwise a
   negative cutoff would make the layers' sum of 0 solid there. `CloudType.bottom()`/`top()` give that extent
-  (`uExtent`); a gap between two bands is inside it, so it sums to 0 there.
+  (the type's extent); a gap between two bands is inside it, so it sums to 0 there.
 - Portions of a band outside the field are cut off.
 
 Near the cloud region's edge, summed noise fades linearly to the sum of the layers' minimums (`offset - |multiplier|`,
@@ -506,7 +510,7 @@ Why things are the way they are, and what was tried and dropped, so it is not tr
   allocator, chunk-to-brick table, or border cells.
 - **Meshing granularity:** Meshing runs across all levels per tick while morphing (about 0.5 ms). Each voxel changes
   every tick, and faces on chunk borders depend on neighbouring chunks, so per-chunk meshing is not used yet.
-- **Regions:** Cloud regions merge during generation (see "Clouds and priorities" in `Todo.md`). Meshing and drawing
+- **Regions:** Cloud regions merge during generation (see "Cloud regions" in `Todo.md`). Meshing and drawing
   see one continuous grid per level. Looping over regions for every voxel was rejected. Assigning strictly one cloud
   type per voxel was also rejected because it creates a gap or wall where regions meet.
 

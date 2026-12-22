@@ -19,7 +19,7 @@ public final class CloudType {
     /** Storminess limits. */
     public static final double MIN_STORMINESS = 0.0D;
     public static final double MAX_STORMINESS = 1.0D;
-    /** Maximum number of noise layers; must match MAX_NOISE_LAYERS in generate.comp. */
+    /** Maximum number of noise layers. */
     public static final int MAX_NOISE_LAYERS = 8;
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();

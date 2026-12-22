@@ -14,9 +14,7 @@ import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
 import com.cloudedhorizons.CloudRegion;
-import com.cloudedhorizons.CloudType;
 import com.cloudedhorizons.Config;
-import com.cloudedhorizons.NoiseLayer;
 
 /**
  * One LOD level of the clouds: a grid of voxels of one size, made of chunks ({@link CloudChunk}), with its textures.
@@ -554,37 +552,14 @@ final class CloudLodLevel {
                 (float) (seedRandom.nextDouble() * SEED_RANGE),
                 (float) (seedRandom.nextDouble() * SEED_RANGE),
                 (float) (seedRandom.nextDouble() * SEED_RANGE));
-        CloudType cloudType = Config.cloudType;
-        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) cloudType.cutoff);
-        GL20.glUniform2f(
-                GL20.glGetUniformLocation(program, "uExtent"),
-                (float) cloudType.bottom(),
-                (float) cloudType.top());
-        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uNoiseLayers"), cloudType.noiseLayers.size());
-        for (int i = 0; i < cloudType.noiseLayers.size(); i++) {
-            NoiseLayer layer = cloudType.noiseLayers.get(i);
-            GL20.glUniform3f(
-                    GL20.glGetUniformLocation(program, "uLayerScale[" + i + "]"),
-                    (float) layer.scaleX,
-                    (float) layer.scaleY,
-                    (float) layer.scaleZ);
-            GL20.glUniform2f(
-                    GL20.glGetUniformLocation(program, "uLayerMulOffset[" + i + "]"),
-                    (float) layer.multiplier,
-                    (float) layer.offset);
-            GL20.glUniform2f(
-                    GL20.glGetUniformLocation(program, "uLayerBand[" + i + "]"),
-                    (float) layer.bottom,
-                    (float) layer.height);
-            GL20.glUniform2f(
-                    GL20.glGetUniformLocation(program, "uLayerFade[" + i + "]"),
-                    (float) layer.fadeBottom,
-                    (float) layer.fadeTop);
-        }
+        // The one cloud type for now (CloudRenderer.types).
+        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uType"), 0);
+        CloudRenderer.types.bind();
         GL43.glDispatchCompute((x1 - x0) / 8, (z1 - z0) / 8, layers / 4);
         // The noise is read by interpolate.comp through imageLoad.
         GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
+        CloudRenderer.types.unbind();
     }
 
     /** Interpolates the voxels of the generated area, except the hole. */

@@ -3,6 +3,7 @@ package com.cloudedhorizons.client;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.Arrays;
+import java.util.Collections;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GLAllocation;
@@ -62,6 +63,10 @@ public final class CloudRenderer {
      */
     static int[] meshPrograms;
     static int[] orderPrograms;
+    /** The cloud types for generate.comp; for now only {@link Config#cloudType}, as type 0. */
+    static CloudTypeBuffers types;
+    /** Set by {@link #fieldChanged()}: the types are uploaded again before the levels generate. */
+    private static boolean typesChanged = true;
     /** A blend distance in blocks beyond any level: the coarsest level never fades out, the finest never in.
      * */
     private static final double NO_BLEND = 1.0E9D;
@@ -185,6 +190,7 @@ public final class CloudRenderer {
 
     /** Call after changing a setting that affects the voxel field. */
     public static void fieldChanged() {
+        typesChanged = true;
         if (levels == null) {
             return;
         }
@@ -238,6 +244,10 @@ public final class CloudRenderer {
                 CloudedHorizons.LOG.error("GPU cloud initialisation failed, clouds disabled", e);
                 return false;
             }
+        }
+        if (typesChanged) {
+            typesChanged = false;
+            types.upload(Collections.singletonList(Config.cloudType));
         }
         region = CloudRegion.centred(Config.regionSizeX, Config.regionSizeZ);
         if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance) {
@@ -376,6 +386,7 @@ public final class CloudRenderer {
         interpolateProgram = Shaders.createComputeProgram("interpolate.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
+        types = new CloudTypeBuffers();
     }
 
     /**

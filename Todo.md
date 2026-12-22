@@ -35,58 +35,112 @@ Open:
   screen; then it needs a scrolling list (or our own dropdown).
 - How players add their own types beyond "New": dropping a JSON file into `cloudtypes/` works but needs a restart
   (a reload button?); "Import" could add the file as a new type instead of replacing the draft. On a server the types
-  come from the server later (see "Server-authoritative clouds"), so a player's own types would only be local until
+  come from the server later (see "Cloud regions"), so a player's own types would only be local until
   then.
 
-## Clouds and priorities
+## Cloud regions
 
-Decided design (2026-12-21). Several clouds can be in the world; they merge at generation, so meshing and drawing only
-ever see one continuous grid per level and there are no seams between clouds.
+Decided design (2026-12-22). Clouds exist only inside regions: rectangles that are spawned on the server, move, grow
+and expire. Outside all regions there are no clouds. Regions merge at generation, so meshing and drawing only ever
+see one continuous grid per level and there are no seams between them.
 
-- A cloud: a `CloudRegion` (X/Z rectangle in voxels) with a `CloudType` and a priority.
-- The type is decided per column first, then generated (not a loop over all regions per voxel). Regions are X/Z
-  rectangles, so the type only depends on the column:
-  1. Resolve pass (2D, per level, only when regions change): one invocation per column goes through the regions by
-     priority and writes a type map (e.g. `RGBA8UI`, 256 KB per level at the default size): primary type, secondary
-     type and the blend weight; a "no cloud" value outside all regions. The region list and the priority logic live
-     only here.
-  2. `generate.comp` reads its column's entry. Inside a region the weight is 1: exactly one type's noise, as today.
-     Only in the drop-off strip between two regions it evaluates both types and mixes their summed noise, so shapes
-     reshape into each other instead of cross-fading. Where three regions meet, the resolve pass keeps the two
+A region:
+
+- Type (by id), centre and size (X/Z, in world coordinates), priority, start time, lifetime, grow time, direction
+  (an angle in degrees, like yaw) and speed.
+- Its position and size at any time follow from these, so it is sent once (when spawned, and at login), not per tick.
+- It moves along its direction at its speed. The noise moves with it: the region samples its type's noise in its
+  own coordinates (the voxel position minus how far it has moved), so a cloud keeps its shape while it travels
+  instead of the region being a window sliding over still clouds.
+- Over its grow time it grows from its centre to full size, and shrinks back over the same time before its lifetime
+  ends. A grow time of 0 appears and disappears at full size.
+
+Clock:
+
+- Regions age and move on their own clock, the region time: saved per world in `CloudTime` next to the morph time,
+  advanced by its own speed setting (e.g. `clouds.regionSpeed`) and synced with it. `/clouds morph 0` stops the
+  shapes changing while the regions keep drifting; region speed 0 freezes the regions.
+- The snapshot grid moves from morph-time steps to ticks: one snapshot every `interpolationTicks` ticks, evaluated at
+  the morph time and the region time of that tick. Interpolation stops only when both speeds are 0; a change of
+  either speed restarts the snapshots.
+
+Generation:
+
+- The region is decided per column first, then generated (not a loop over all regions per voxel):
+  1. Resolve pass (2D, per snapshot, over the same rows as its generation): one invocation per column goes through
+     the regions by priority, at their positions at the snapshot's time, and writes a region map (e.g. `RGBA8UI`,
+     4 bytes per column, 4 MB per level at LOD size 32): primary region, secondary region and the blend weight; a
+     "no cloud" value outside all regions. The region list and the priority logic live only here.
+  2. `generate.comp` reads its column's entry and a small region buffer (type and the offset the region has moved by
+     at the snapshot's time). Inside a region the weight is 1: exactly one type's noise. Only in the drop-off strip
+     between two regions it evaluates both types, each at its own region's offset, and mixes their summed noise, so
+     shapes reshape into each other instead of cross-fading. Where three regions meet, the resolve pass keeps the two
      strongest.
-- Drop-off (built for the one region, see `Architecture.md`): with several regions, a region blends into the next
-  region below it, `w = clamp(distance to the edge / dropOff, 0, 1)`, `v = mix(below, value, w)`, and only into its
-  own type's minimum when there is none. The weight then comes from the type map instead of `uRegionUnits`. The
-  mesher's `uRegion` test stays: it bounds the written part of the textures, not the cloud's edge.
-- Cloud types go to the shader as storage buffers (std430, only `vec4`/`ivec4` fields): one shared array of noise
-  layers and one array of types, each type pointing at its range of layers (so no fixed `MAX_NOISE_LAYERS`). Written
-  only when a type changes; morphing only changes `uTime`. The regions themselves only go to the resolve pass.
+- Interpolating between two snapshots moves the regions' edges and noise smoothly. It only blends the noise at fixed
+  voxels, though: it looks like motion while a region moves less than about one level-0 voxel per snapshot (8 world
+  units per 40 ticks, 0.2 per tick). Vanilla's cloud drift (0.03 per tick) moves about 0.15 voxels per snapshot.
+  Faster regions cross-fade between positions (ghosting). Open: cap the speed, or space the snapshots closer when the
+  fastest region needs it (more generation).
+- The field stays fixed to the world, so a moving cloud is resampled on fixed voxels: its surface voxels flip as it
+  moves, faded by the interpolation and the shell.
+- Spawning or removing a region regenerates the field (rare events). Movement does not: it is in the snapshots.
+- Drop-off (built for the one region, see `Architecture.md`): a region blends into the next region below it,
+  `w = clamp(distance to the edge / dropOff, 0, 1)`, `v = mix(below, value, w)`, and only into its own type's minimum
+  when there is none. The weight comes from the region map instead of `uRegionUnits`. The mesher's `uRegion` test
+  stays: it bounds the written part of the textures, not the cloud's edge.
+- Cloud types are in storage buffers already (see `Architecture.md`); the region buffer adds each region's type index.
+  An 8-bit index allows 255 regions in view plus "no cloud".
 - Cost (estimated): only generation pays, a strip voxel costs the layers of both types; interpolation, meshing and
   drawing see only the noise. Columns in strips: one region 0 %, two 1024 x 1024 regions side by side ~1.6 %, a grid of
-  256 x 256 regions ~25 %, 128 x 128 ~50 %, regions as small as the drop-off ~100 % (at most 2x generation, i.e.
-  ~0.3 ms per tick while morphing; a full regeneration after a change twice as slow). Workgroups straddling a strip's
-  edge widen it by up to 8 voxels in effect.
+  256 x 256 regions ~25 %, 128 x 128 ~50 %, regions as small as the drop-off ~100 % (at most 2x generation). Workgroups
+  straddling a strip's edge widen it by up to 8 voxels in effect.
 - Everything is per voxel, measured in level-0 voxels, so every LOD level evaluates the same function.
+- Each level generates the bounding box of the regions at both snapshot times, until per-chunk masks.
+
+Server:
+
+- The server owns the regions, per dimension (per-world storage), and drops expired ones. Types come from the
+  server's `cloudtypes/` and are sent by content (JSON), since the client may not have the file. The seed is saved
+  per world next to the morph time; softness, drop-off and `interpolationTicks` come from the server's config.
+  Rendering settings (LOD size, distance) stay per client.
+- One message sends the regions, the types they use and these settings: at login and on every change. The renderer
+  reads them from one state object instead of `Config`. In singleplayer the integrated server reads the same
+  `cloudtypes/` folder.
+- Without the mod on the server, the client keeps today's behaviour: the region and type from its own config.
+
+Commands: `/clouds` moves to the server.
+
+- `spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]`: x and z default to the player's
+  position, the size to 1000 x 1000 world coordinates, the lifetime to one Minecraft day (24000 ticks), the grow time
+  to 0, the direction to random and the speed to about vanilla's cloud drift.
+- `info`: shows the regions above the player. `remove`: deletes them. `remove all`: deletes every region.
+  `remove storms` (later): deletes the stormy ones.
+- `morph` and `seed` as today, on the server.
+- `profile` and `flyspeed` stay on the client (GPU, client player). A client command hides a server command of the
+  same name in 1.7.10, so the client `/clouds` handles those two and passes every other line to the server
+  (`EntityClientPlayerMP.sendChatMessage` goes straight to the server).
 
 Steps:
 
-- [ ] Cloud types in storage buffers (layers array + types array) instead of the uniforms in `CloudLodLevel.generate`.
-- [ ] Region list (rectangle, type, priority); one default region.
-- [ ] Resolve pass and type map per level; `generate.comp` reads it, one type inside regions, two in the strips.
+- [ ] Region list (type, motion, lifetime) and resolve pass with the region map per snapshot, one type per column;
+  positions per snapshot time. Still only the config region, standing still.
+- [ ] Server state and sync: regions per dimension, types from the server, seed per world, the region clock; the
+  renderer reads one state object.
+- [ ] The server `/clouds` (spawn, info, remove, remove all, morph, seed) and the client forwarding. From here several
+  moving regions can be tested.
+- [ ] Grow time.
+- [ ] Strips: blending into the region below.
 - [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per
   level, which wastes work for regions far apart).
-- [ ] Editing clouds (where they come from: config, world data, commands) is still open.
-- [ ] Remove the temporary "Radius" slider once regions are edited another way.
+- [ ] Storminess per column (see Later), then `remove storms`.
+- [ ] Remove the temporary "Radius" slider and the region size settings once regions come from the server.
 
-## Server-authoritative clouds
+Open:
 
-The morph time is server owned and synced (see `Architecture.md`). For two players to see the same clouds, the rest
-of the cloud state must come from the server too; today each client still uses its own config for it.
-
-- [ ] Send the other settings that shape the clouds from the server: seed, cloud types, regions, drop-off, softness
-  and `interpolationTicks` (it spaces the snapshot grid). Rendering settings (LOD size) stay per client.
-- [ ] Changing them in game: on a server, the config screen and `/clouds morph`/`seed` only change the local config;
-  decide who may change the server's settings (operators, a server command) and how.
+- Global wind: shift the level origins to move all clouds together, at any speed and without resampling, with each
+  region's own motion on top of it, relative to the wind. Then only the relative speed has the snapshot limit.
+- Editing regions on the config screen, and who may change the server's settings (softness etc.) in game.
+- Spawning regions automatically (weather).
 
 ## Performance
 
@@ -149,5 +203,5 @@ of the cloud state must come from the server too; today each client still uses i
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far): how heavily the clouds rain and
   whether they thunder, weakening towards the cloud's edge; a region may vary it later. Wind per cloud as well (from
   the `rain` branch Todo).
-- [ ] Storminess with several types: today one value (`uStorminess`) for all clouds. With the type map it must come
+- [ ] Storminess with several types: today one value (`uStorminess`) for all clouds. With the region map it must come
   per column, e.g. the draw shader reads the column's type (and the blend weight in the strips).
