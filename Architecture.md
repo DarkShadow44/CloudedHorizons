@@ -59,7 +59,8 @@ same change. Details that only matter inside one file belong in that file's comm
   `fadeBottom`/`fadeTop` fall-off distance inside the band in units). The limits of each setting are constants in
   `CloudType` and `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid types
   as a whole.
-- `client/CloudConfigScreen` (ModularUI2): one row per setting, a text field and a slider that edit the same value.
+- `client/CloudConfigScreen` (ModularUI2): fullscreen, the settings in a column on the left, the preview on the right.
+  One row per setting, a text field and a slider that edit the same value.
   Changes apply right away (softness and the cloud type's settings regenerate the field through
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
   closes. Rows: softness, height ("Cloud Y"), the noise button, the interpolation ticks ("Interp.") and the LOD size
@@ -71,6 +72,14 @@ same change. Details that only matter inside one file belong in that file's comm
   "Export" in the title row (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native
   LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom
   row.
+- `client/CloudPreviewWidget`: the preview, a view of the clouds drawn by `CloudRenderer.renderPreview` into the
+  widget's rectangle (viewport and scissor from the GUI transform): Minecraft's plains sky at noon (0x78A7FF), white
+  clouds, a camera orbiting the centre of the cloud region (the part the coarsest level covers) in field coordinates.
+  Only the cloud settings affect it: no world colours, and the global cloud height does not move it. Drag to orbit,
+  scroll to zoom (64 to 65536 blocks); the camera is kept when the screen reopens. It draws the same mesh as the world
+  (`CloudRenderer.prepare` brings both up to date; also without a world, from the main menu), so it shows the current
+  morph time. The translucent order across levels is only right while the camera is inside level 0, which the
+  preview's camera usually is not, so the shell may blend wrongly there until the levels follow the camera.
 
 ## Rendering
 

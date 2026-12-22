@@ -1,7 +1,12 @@
 package com.cloudedhorizons.client;
 
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GLAllocation;
 import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.util.Vec3;
 import net.minecraft.world.World;
 
 import org.lwjgl.opengl.GL;
@@ -17,7 +22,8 @@ import com.cloudedhorizons.Config;
  * GPU cloud renderer (needs OpenGL 4.3), the entry from the mixins. Owns what all LOD levels share: the programs, the
  * morph time and the GPU timers, and the levels ({@link CloudLodLevel}) with their mesh ({@link CloudMesh}), created on
  * the first frame: as many levels as are needed to cover the cloud region ({@link CloudRegion}) from the world origin,
- * where the levels are centred for now.
+ * where the levels are centred for now. The config screen's preview draws the same mesh with its own camera
+ * ({@link #renderPreview}).
  */
 public final class CloudRenderer {
 
@@ -48,6 +54,16 @@ public final class CloudRenderer {
     private static CloudRegion region;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
+
+    private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
+    private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
+    private static final IntBuffer SCISSOR = GLAllocation.createDirectIntBuffer(16);
+    /** Sky of the preview: Minecraft's plains sky at noon, BiomeGenBase.getSkyColorByTemp(0.8F) = 0x78A7FF. */
+    private static final float SKY_R = 0x78 / 255.0F;
+    private static final float SKY_G = 0xA7 / 255.0F;
+    private static final float SKY_B = 0xFF / 255.0F;
+    /** Vertical field of view of the preview in degrees, like Minecraft's default FOV setting. */
+    private static final float PREVIEW_FOV = 70.0F;
 
     static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate");
     static final GpuTimer INTERPOLATE_TIMER = new GpuTimer("field interpolate");
@@ -107,33 +123,9 @@ public final class CloudRenderer {
         int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         try {
-            if (!initialized) {
-                try {
-                    initialize();
-                } catch (RuntimeException e) {
-                    failed = true;
-                    CloudedHorizons.LOG.error("GPU cloud initialisation failed, clouds disabled", e);
-                    return;
-                }
+            if (!prepare()) {
+                return;
             }
-            region = CloudRegion.centred(Config.regionSizeX, Config.regionSizeZ);
-            if (levels == null || levelSize != Config.lodSize || levels.length != levelCount(region)) {
-                try {
-                    createLevels();
-                } catch (RuntimeException e) {
-                    failed = true;
-                    CloudedHorizons.LOG.error("GPU cloud level creation failed, clouds disabled", e);
-                    return;
-                }
-            }
-            boolean voxelsChanged = false;
-            for (CloudLodLevel level : levels) {
-                voxelsChanged |= level.update(morphTime, morphed, region);
-            }
-            if (voxelsChanged) {
-                mesh.build();
-            }
-            morphed = false;
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
             // below Y 128 (before the entities).
             EntityLivingBase camera = mc.renderViewEntity;
@@ -148,6 +140,135 @@ public final class CloudRenderer {
             // Vanilla renderClouds leaves the current colour white, and the code after it may rely on that.
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         }
+    }
+
+    /**
+     * Initialises on first use, (re)creates the levels when needed and brings them and the mesh up to the morph time.
+     * Returns false if the clouds cannot be drawn: then they are disabled for the session. Called by the world's render
+     * and the preview; the second call in a frame finds nothing to do.
+     */
+    private static boolean prepare() {
+        if (!initialized) {
+            try {
+                initialize();
+            } catch (RuntimeException e) {
+                failed = true;
+                CloudedHorizons.LOG.error("GPU cloud initialisation failed, clouds disabled", e);
+                return false;
+            }
+        }
+        region = CloudRegion.centred(Config.regionSizeX, Config.regionSizeZ);
+        if (levels == null || levelSize != Config.lodSize || levels.length != levelCount(region)) {
+            try {
+                createLevels();
+            } catch (RuntimeException e) {
+                failed = true;
+                CloudedHorizons.LOG.error("GPU cloud level creation failed, clouds disabled", e);
+                return false;
+            }
+        }
+        boolean voxelsChanged = false;
+        for (CloudLodLevel level : levels) {
+            voxelsChanged |= level.update(morphTime, morphed, region);
+        }
+        if (voxelsChanged) {
+            mesh.build();
+        }
+        morphed = false;
+        return true;
+    }
+
+    /**
+     * Draws the clouds into a rectangle of the screen for the config screen's preview: the sky colour, then the clouds
+     * seen from a camera that orbits the centre of the cloud region. Only the cloud settings affect it, not the world:
+     * white clouds, a fixed sky, and the global cloud height is ignored (field coordinates). Also works without a
+     * world. The rectangle is in framebuffer pixels from the bottom left; yaw and pitch are the camera's direction in
+     * degrees, like an entity's rotation, and distance is its distance from the centre in blocks.
+     */
+    public static void renderPreview(int x, int y, int width, int height, float yaw, float pitch, float distance) {
+        if (failed) {
+            return;
+        }
+        GL11.glPushAttrib(
+                GL11.GL_ENABLE_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_TEXTURE_BIT);
+        int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
+        GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, SCISSOR);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        try {
+            GL11.glViewport(x, y, width, height);
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(x, y, width, height);
+            GL11.glClearColor(SKY_R, SKY_G, SKY_B, 1.0F);
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            if (!prepare()) {
+                return;
+            }
+            // The fixed-function alpha test of the GUI would drop faint translucent faces.
+            GL11.glDisable(GL11.GL_ALPHA_TEST);
+
+            // The part of the region the coarsest level covers, in blocks; the camera orbits its centre.
+            CloudLodLevel level = levels[levels.length - 1];
+            int levelWidth = level.size * level.voxelSize;
+            int minX = Math.max(level.originX, region.minX * CloudLodLevel.VOXEL_SIZE);
+            int minZ = Math.max(level.originZ, region.minZ * CloudLodLevel.VOXEL_SIZE);
+            int maxX = Math.min(level.originX + levelWidth, region.maxX() * CloudLodLevel.VOXEL_SIZE);
+            int maxZ = Math.min(level.originZ + levelWidth, region.maxZ() * CloudLodLevel.VOXEL_SIZE);
+            double centreX = (minX + maxX) / 2.0D;
+            double centreY = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE / 2.0D;
+            double centreZ = (minZ + maxZ) / 2.0D;
+            double yawRad = Math.toRadians(yaw);
+            double pitchRad = Math.toRadians(pitch);
+            double lookX = -Math.sin(yawRad) * Math.cos(pitchRad);
+            double lookY = -Math.sin(pitchRad);
+            double lookZ = Math.cos(yawRad) * Math.cos(pitchRad);
+            // Half the diagonal of that box: the near and far planes enclose all clouds.
+            double halfX = (maxX - minX) / 2.0D;
+            double halfZ = (maxZ - minZ) / 2.0D;
+            double radius = Math.sqrt(halfX * halfX + halfZ * halfZ + centreY * centreY);
+            float far = (float) (distance + radius);
+            float near = (float) Math.max(1.0D, distance - radius);
+
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            loadPerspective(PREVIEW_FOV, (float) width / height, near, far);
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            // Like EntityRenderer.orientCamera; positions are relative to the camera, so there is no translation.
+            GL11.glLoadIdentity();
+            GL11.glRotatef(pitch, 1.0F, 0.0F, 0.0F);
+            GL11.glRotatef(yaw + 180.0F, 0.0F, 1.0F, 0.0F);
+            mesh.draw(
+                    Vec3.createVectorHelper(1.0D, 1.0D, 1.0D),
+                    centreX - lookX * distance,
+                    centreY - lookY * distance,
+                    centreZ - lookZ * distance);
+        } finally {
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glViewport(VIEWPORT.get(0), VIEWPORT.get(1), VIEWPORT.get(2), VIEWPORT.get(3));
+            GL11.glScissor(SCISSOR.get(0), SCISSOR.get(1), SCISSOR.get(2), SCISSOR.get(3));
+            GL20.glUseProgram(program);
+            GL30.glBindVertexArray(vao);
+            GL11.glPopAttrib();
+            GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /** Replaces the current matrix with a perspective projection, like gluPerspective. */
+    private static void loadPerspective(float fovY, float aspect, float near, float far) {
+        float f = (float) (1.0D / Math.tan(Math.toRadians(fovY) / 2.0D));
+        PROJECTION.clear();
+        PROJECTION.put(f / aspect).put(0.0F).put(0.0F).put(0.0F);
+        PROJECTION.put(0.0F).put(f).put(0.0F).put(0.0F);
+        PROJECTION.put(0.0F).put(0.0F).put((far + near) / (near - far)).put(-1.0F);
+        PROJECTION.put(0.0F).put(0.0F).put(2.0F * far * near / (near - far)).put(0.0F);
+        PROJECTION.flip();
+        GL11.glLoadMatrixf(PROJECTION);
     }
 
     private static void initialize() {

@@ -21,8 +21,9 @@ import com.cloudedhorizons.Config;
 import com.cloudedhorizons.NoiseLayer;
 
 /**
- * Global Clouded Horizons settings (ModularUI2), opened from the options screen. Every change applies to the clouds
- * right away and is written to the config file at most once per second, and when the screen closes.
+ * Global Clouded Horizons settings (ModularUI2), opened from the options screen: fullscreen, the settings on the left
+ * and a preview of the clouds on the right ({@link CloudPreviewWidget}). Every change applies to the clouds right away
+ * and is written to the config file at most once per second, and when the screen closes.
  */
 public final class CloudConfigScreen extends CustomModularScreen {
 
@@ -53,11 +54,9 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    /**
-     * Softness, height, noise, interpolation ticks, LOD size, the region size along X and Z, the region radius, the
-     * drop-off, cutoff, the layer bar, the selected layer's nine rows and the status row.
-     */
-    private static final int ROWS = 21;
+    /** Width of the settings column on the left; the preview fills the rest of the screen. */
+    private static final int SETTINGS_WIDTH = 220;
+    private static final int PREVIEW_MARGIN = 4;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
     private static final int NOISE_BUTTON_WIDTH = 161;
@@ -95,14 +94,21 @@ public final class CloudConfigScreen extends CustomModularScreen {
         rows = 0;
         List<NoiseLayer> layers = Config.cloudType.noiseLayers;
         selectedLayer = Math.max(0, Math.min(selectedLayer, layers.size() - 1));
-        ModularPanel panel = ModularPanel.defaultPanel("cloud_config", 220, FIRST_ROW + ROWS * ROW_HEIGHT + 6);
+        ModularPanel panel = ModularPanel.defaultPanel("cloud_config").full();
         panel.child(IKey.str(CloudedHorizons.MOD_NAME).asWidget().top(7).left(7));
         panel.child(
-                button("Export", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.exportToFile()).top(4).right(7));
+                button("Export", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.exportToFile())
+                        .top(4)
+                        .left(SETTINGS_WIDTH - 7 - FILE_BUTTON_WIDTH));
         panel.child(
                 button("Import", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.importFromFile())
                         .top(4)
-                        .right(7 + FILE_BUTTON_WIDTH + 2));
+                        .left(SETTINGS_WIDTH - 7 - 2 * FILE_BUTTON_WIDTH - 2));
+        panel.child(
+                new CloudPreviewWidget().top(PREVIEW_MARGIN)
+                        .left(SETTINGS_WIDTH)
+                        .right(PREVIEW_MARGIN)
+                        .bottom(PREVIEW_MARGIN));
         addRow(
                 panel,
                 "Softness",
