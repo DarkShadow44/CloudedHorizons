@@ -74,25 +74,11 @@ public final class CloudState {
      * first region's type's; 0 without regions.
      */
     public double storminess() {
-        CloudType type = drawnType();
-        return type == null ? 0.0D : type.storminess;
-    }
-
-    /**
-     * Top of the clouds' highest band in voxels above the global cloud height, like {@link #storminess}: the light
-     * darkens with the distance below it (mesh.fsh).
-     */
-    public double cloudTop() {
-        CloudType type = drawnType();
-        return type == null ? 0.0D : type.top();
-    }
-
-    /** The first region's type, whose drawing settings all clouds use for now; null without regions. */
-    private CloudType drawnType() {
         if (regions.isEmpty()) {
-            return null;
+            return 0.0D;
         }
-        return types.get(regions.get(0).typeId);
+        CloudType type = types.get(regions.get(0).typeId);
+        return type == null ? 0.0D : type.storminess;
     }
 
     /** Writes the state for a network message; {@link #read} reads it back. The types go as their JSON. */

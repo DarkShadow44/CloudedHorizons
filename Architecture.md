@@ -113,7 +113,7 @@ Global settings:
 - `clouds.lodBlend`: width in voxels of the band in which a LOD level blends into the next coarser one (0..1024,
   default 16; each band is clamped to what its level always covers). Zero switches hard.
 - `clouds.distanceFade`: width inside the render distance in voxels over which the clouds thin out, and over its
-  outer quarter also fade (0..1024, default 160, about a third of the default render distance). Zero makes a hard cut.
+  outer quarter also fade (0..1024, default 200, about 40 % of the default render distance). Zero makes a hard cut.
 - `clouds.regionSizeX` and `clouds.regionSizeZ`: the dimensions in voxels of the preview's region, and of the one
   region a client draws on a server without the mod (32..8192, default 1024). See Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
@@ -471,7 +471,11 @@ Towards render distance the clouds thin out, then fade:
 
 - `interpolate.comp` subtracts `1.5 * (1 - clamp((renderDistance - d) / distanceFade, 0, 1))` from the noise
   (`CloudLodLevel.DISTANCE_THINNING`), with `d` the horizontal distance from the camera to the column centre. Holes
-  grow outwards until only scattered bits are left. Fading the opacity alone turned a solid disc see-through and read
+  grow outwards until only scattered bits are left. It also lowers a ceiling from the type's top to 16 voxels above its bottom
+  by the fade's weight squared, and the noise falls by 1 per 16 voxels above it (`CEILING_FLOOR`,
+  `CEILING_SOFTNESS`): tall parts end inside the band, and a thin, light sheet of the lowest layer reaches the end.
+  The region drop-off does the same in `generate.comp`. Thinning alone kept layers with a big offset (nimbostratus)
+  at full height up to the edge. Fading the opacity alone turned a solid disc see-through and read
   as a hard circle; mixing towards the minimum, like the region drop-off, ended the clouds well inside the edge and
   left the big blobs hard-edged.
 - The thinning depends on the camera, so each level interpolates again when the camera moves one of its voxels away
@@ -600,31 +604,31 @@ second, is generated in whole workgroups of eight rows as the interval progresse
 interval. When the ticks reach the second snapshot, the three textures rotate: the old first becomes the new
 third. Interpolation therefore always reads two complete snapshots.
 
-Lighting shades each face by how far it lies below the top of the cloud type's highest band, multiplied by
-Minecraft's cloud colour:
+Lighting shades each face by the cloud above it, multiplied by Minecraft's cloud colour:
 
-- `depth = (top - height) / 256`, with the face's height from `mesh.vsh` (interpolated over the face) and the top as
-  `uCloudTop` (`CloudState.cloudTop()`, the first region's type, like storminess).
-- `1 - 0.2 * smoothstep(0, 0.75, depth)`: thin clouds stay nearly white, the low parts of tall ones grey.
-- Storminess darkens much more by the light left at that depth, `exp(-2 * depth)` (`uStorminess`). Full storminess
-  takes all of the missing light away from red and green, 80 % from blue, so the dark bottoms turn dark blue.
+- `1 - 0.2 * smoothstep(0, 0.75, depth)`, with depth the opacity above in units of 256 level-0 voxels (see below).
+- Storminess darkens much more by the light through that depth, `exp(-16 * depth)` (`uStorminess`). A slab 20
+  voxels thick is already clearly grey, a thick one dark. Full storminess takes all of the missing light away from
+  red and green, 80 % from blue, so the dark bottoms turn dark blue rather than grey.
 - Each face gets a share of the darkening by its direction (`FACE_DARKNESS` in `mesh.vsh`): tops and bottoms fully,
   sides 70 %. The voxel steps of an uneven underside then show as lighter edges instead of one flat tone.
-- Storminess and the top are drawn as one value for all clouds; with several types they must come per column (see
-  Todo).
+- Storminess is drawn as one value for all clouds; with several types it must come per column (see Todo).
+- Darkening by the height below the type's top instead (tried) made thin clouds too bright and every column of a
+  flat-topped type the same grey; a slow falloff (`exp(-3 * depth)`) also left thin clouds nearly white.
 
-Why the height below the top, not the cloud above the face:
+The depth:
 
-- The low cloud around and between tall shapes must be dark even with nothing above it, from below and from above.
-  Lit by the cloud above, it was white from above and merged with the tall shapes into one white mass. A cloud type
-  with a low top, such as one thin layer, stays nearly white.
-- The cloud above gave a flat colour under thick clouds once it saturated, and with a scale that did not saturate
-  it still could not darken low cloud with nothing above it.
-- The summed opacity above each voxel (`interpolate.comp`'s R8 texture, the faces' depth byte) is still computed but
-  no longer drawn.
-- An earlier darkness by height snapped to the layers, which banded and showed the level borders. The height is now
-  interpolated over each face, and the darkening is gentle per voxel, but coarse levels still step by their voxel
-  size.
+- The depth is the summed opacity of the voxels above the face in its column. The bottom face also counts its own
+  voxel, the sides half of it.
+- `interpolate.comp` sums each column once, from the top down, and stores the sum above each voxel in its own R8
+  texture (8 bits, steps of 256/255 level-0 voxels). `mesh.comp` only reads it, once per voxel with faces.
+  - Summing it in the mesher, for every voxel with faces, cost about 1.3 ms per remesh (LOD size 16).
+  - As a second channel of the voxel texture (RG8), it doubled the mesher's count pass (1.7 to 3.7 ms): the
+    neighbour tests read texels twice as big. Hence its own texture.
+- The sum uses a fixed physical scale (`CloudLodLevel.DEPTH_UNITS`, 256 level-0 voxels), so a column gives about the
+  same depth in every level and does not change brightness when another type resizes the field. A darkness based
+  only on height snapped to the layers instead, which banded and showed the level borders.
+- `mesh.comp` stores it in the face's depth byte (0..256 level-0 voxels).
 
 `lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default
 is now 8).

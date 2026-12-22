@@ -35,6 +35,12 @@ struct Region {
     ivec4 shift;  // where its field lies in the first snapshot (x, y) and in the second (z, w), in the level's voxels
 };
 layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
+// The cloud types (CloudTypeBuffers), for their extent; see generate.comp.
+struct CloudType {
+    vec4 extent;  // cutoff (x), lowest band bottom (y) and highest band top (z), in level-0 voxels
+    ivec4 layers; // first layer (x) and number of layers (y)
+};
+layout(std430, binding = 1) readonly buffer CloudTypes { CloudType cloudTypes[]; };
 
 const uint NO_REGION = 255u;
 // Stored for no cloud; far below any shell (as generate.comp).
@@ -51,6 +57,13 @@ uniform vec2 uFadeCentre; // the camera (x, z) in this level's voxels
 uniform float uFadeEnd;   // the render distance in this level's voxels
 uniform float uFadeWidth; // the distance inside it over which the clouds thin out, in this level's voxels
 uniform float uThinning;  // noise subtracted at the render distance (CloudLodLevel.DISTANCE_THINNING)
+uniform float uVoxelUnits; // the level's voxel size in level-0 voxels
+
+// Above the lowered ceiling towards the render distance, the noise falls by 1 per this many level-0 voxels; the same
+// as the region edge's (generate.comp).
+const float CEILING_SOFTNESS = 16.0;
+// Where the ceiling stops, in level-0 voxels above the type's bottom; the same as the region edge's (generate.comp).
+const float CEILING_FLOOR = 16.0;
 
 // The texel of a column of the level, or -1 when it is outside the level.
 ivec2 texelOf(ivec2 column) {
@@ -64,22 +77,29 @@ void main() {
     uint primary = imageLoad(uRegionMap, texel).r & 0xFFu;
     ivec2 fromTexel = ivec2(-1);
     ivec2 toTexel = ivec2(-1);
+    vec2 extent = vec2(0.0);
     if (primary != NO_REGION) {
+        extent = cloudTypes[regions[primary].type.x].extent.yz;
         ivec4 shift = regions[primary].shift;
         fromTexel = texelOf(column + shift.xy);
         toTexel = texelOf(column + shift.zw);
     }
-    // Towards the render distance the noise is lowered linearly, up to uThinning at the end: the clouds get holes that
-    // grow outwards until only scattered bits are left, instead of a solid disc that only turns see-through (mesh.comp
-    // fades the opacity over the band's outer end). A fade width of 0 thins nothing.
+    // Towards the render distance the clouds thin out and get lower, like towards a region's edge (generate.comp):
+    // the noise is lowered linearly, up to uThinning at the end, so holes grow outwards until only scattered bits are
+    // left, instead of a solid disc that only turns see-through (mesh.comp fades the opacity over the band's outer
+    // end); and a ceiling sinks from the type's top to CEILING_FLOOR above its bottom, by the weight squared, so tall
+    // parts end first and a thin sheet reaches the end. A fade width of 0 thins nothing.
     float distance = length(vec2(column) + 0.5 - uFadeCentre);
-    float thinning = uThinning * (1.0 - clamp((uFadeEnd - distance) / uFadeWidth, 0.0, 1.0));
+    float weight = clamp((uFadeEnd - distance) / uFadeWidth, 0.0, 1.0);
+    float thinning = uThinning * (1.0 - weight);
+    float ceiling = mix(extent.x + CEILING_FLOOR, extent.y, weight * weight);
     float above = 0.0;
     for (int y = uLayers - 1; y >= 0; y--) {
         ivec3 voxel = ivec3(texel, y);
         float from = fromTexel.x < 0 ? EMPTY : imageLoad(uNoiseFrom, ivec3(fromTexel, y)).r;
         float to = toTexel.x < 0 ? EMPTY : imageLoad(uNoiseTo, ivec3(toTexel, y)).r;
-        float noise = mix(from, to, uFactor) - thinning;
+        float height = (float(y) + 0.5) * uVoxelUnits;
+        float noise = mix(from, to, uFactor) - thinning - max(height - ceiling, 0.0) / CEILING_SOFTNESS;
         float opacity = 0.0;
         if (noise > 0.0) {
             opacity = 1.0;
