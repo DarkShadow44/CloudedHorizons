@@ -174,6 +174,8 @@ Saving:
   close only the prompt.
 - The draft and its unsaved flag are static. The draft survives the screen reopening after a button press, and a close
   without the prompt (e.g. a disconnect); it is only lost when the game exits.
+- ModularUI2 opens the reopened screen only on the next client tick. Until then the old screen ignores its buttons
+  (`reopening`): a quick second "-" removed a layer past the end, or the last one, and broke the GUI.
 
 The cloud settings column:
 

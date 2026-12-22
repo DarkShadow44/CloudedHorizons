@@ -146,6 +146,11 @@ public final class CloudConfigScreen extends CustomModularScreen {
      * their widget still processes the click; reopening the screen right there could lose the GUI, or the new screen.
      */
     private boolean reopen;
+    /**
+     * This screen has asked for its successor. MUI2 opens it only on the next client tick, so until then clicks still
+     * reach this screen, whose buttons are stale: a second quick "-" removed a layer past the end, or the last one.
+     */
+    private boolean reopening;
     /** The type dropdown, closed by {@link #onUpdate} when the draft gets changes while it is open. */
     private TypeMenu typeMenu;
     /** What is wrong with the id typed into the new type prompt; empty if nothing. */
@@ -763,7 +768,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
         return new ButtonWidget<>().size(width, CONTROL_HEIGHT)
                 .overlay(new DynamicDrawable(() -> usable.getAsBoolean() ? usableText : unusableText))
                 .onMousePressed(mouseButton -> {
-                    if (!usable.getAsBoolean()) {
+                    if (reopening || !usable.getAsBoolean()) {
                         return true;
                     }
                     if (!reopen) {
@@ -775,6 +780,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                     if (dirty) {
                         save();
                     }
+                    reopening = true;
                     open();
                     return true;
                 });
@@ -782,11 +788,15 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private ButtonWidget<?> button(String label, int width, Runnable action) {
         return new ButtonWidget<>().size(width, 14).overlay(IKey.str(label)).onMousePressed(mouseButton -> {
+            if (reopening) {
+                return true;
+            }
             status = null;
             action.run();
             if (dirty) {
                 save();
             }
+            reopening = true;
             open();
             return true;
         });
@@ -905,6 +915,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
         super.onUpdate();
         if (reopen) {
             reopen = false;
+            reopening = true;
             open();
             return;
         }
