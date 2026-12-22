@@ -1,0 +1,49 @@
+{
+  "cutoff": 0.4,
+  "noiseLayers": [
+    {
+      "scaleX": 80.0,
+      "scaleY": 48.0,
+      "scaleZ": 80.0,
+      "multiplier": 1.0,
+      "offset": 0.0,
+      "bottom": 0.0,
+      "height": 32.0,
+      "fadeBottom": 8.0,
+      "fadeTop": 8.0
+    },
+    {
+      "scaleX": 32.0,
+      "scaleY": 24.0,
+      "scaleZ": 32.0,
+      "multiplier": 0.55,
+      "offset": 0.0,
+      "bottom": 0.0,
+      "height": 32.0,
+      "fadeBottom": 8.0,
+      "fadeTop": 8.0
+    },
+    {
+      "scaleX": 14.0,
+      "scaleY": 12.0,
+      "scaleZ": 14.0,
+      "multiplier": 0.3,
+      "offset": 0.0,
+      "bottom": 0.0,
+      "height": 32.0,
+      "fadeBottom": 8.0,
+      "fadeTop": 8.0
+    },
+    {
+      "scaleX": 6.0,
+      "scaleY": 6.0,
+      "scaleZ": 6.0,
+      "multiplier": 0.12,
+      "offset": 0.0,
+      "bottom": 0.0,
+      "height": 32.0,
+      "fadeBottom": 8.0,
+      "fadeTop": 8.0
+    }
+  ]
+}

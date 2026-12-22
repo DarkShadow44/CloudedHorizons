@@ -4,6 +4,7 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 import net.minecraft.client.Minecraft;
@@ -86,6 +87,10 @@ public final class CloudRenderer {
     private static long previewFrame = Long.MIN_VALUE / 2;
     /** Whether the last {@link #prepare} was for the preview's field, to regenerate when that changes. */
     private static boolean preparedPreview;
+    /** Size along X and Z in world coordinates of the region {@code /clouds preview} shows. */
+    private static final int WORLD_PREVIEW_SIZE = 10000;
+    /** Centre (x, z) in world coordinates of the region {@code /clouds preview} shows; null while it is off. */
+    private static double[] worldPreviewCentre;
     /** The cloud types for generate.comp: those of {@link #state}, in its order. */
     static CloudTypeBuffers types;
     /** The cloud regions for resolve.comp and generate.comp, at a snapshot's tick. */
@@ -605,6 +610,20 @@ public final class CloudRenderer {
         stateTick = ticks;
     }
 
+    /**
+     * Switches {@code /clouds preview} on, centred on the given point in world coordinates, or off. While on, the
+     * world shows one standing region of the preview's type ({@link Config#cloudType}), {@link #WORLD_PREVIEW_SIZE}
+     * wide, in place of the world's regions. Only on this client. Returns whether it is on now.
+     */
+    static boolean toggleWorldPreview(double x, double z) {
+        if (worldPreviewCentre != null) {
+            worldPreviewCentre = null;
+            return false;
+        }
+        worldPreviewCentre = new double[] { x, z };
+        return true;
+    }
+
     /** Whether the server has the mod: it sent a cloud state. */
     static boolean hasServerState() {
         return serverState != null;
@@ -623,7 +642,8 @@ public final class CloudRenderer {
     }
 
     /**
-     * What shapes the clouds now. While the preview is drawn, its own field ({@link #previewing}). Without the mod on
+     * What shapes the clouds now. While the preview is drawn, its own field ({@link #previewing}). While
+     * {@code /clouds preview} is on, its region ({@link #toggleWorldPreview}) in the world's seed. Without the mod on
      * the server, the local config's ({@link CloudState#fromConfig}). On a remote server, the server's state. When the
      * integrated server runs (singleplayer, or hosting a LAN game), its regions and seed with this side's types and
      * settings: it reads the same Config, but it stops ticking while a screen pauses the game, so the config screen's
@@ -634,6 +654,20 @@ public final class CloudRenderer {
         if (previewing()) {
             // The preview's own field, in the world's seed if there is one.
             return CloudState.of(CloudState.fromConfig().regions, serverState != null ? serverState.seed : Config.seed);
+        }
+        if (worldPreviewCentre != null) {
+            CloudRegion region = CloudRegion.spawn(
+                    Config.cloudTypeId,
+                    worldPreviewCentre[0],
+                    worldPreviewCentre[1],
+                    WORLD_PREVIEW_SIZE,
+                    WORLD_PREVIEW_SIZE,
+                    0.0D,
+                    0.0D,
+                    0.0D,
+                    0.0D);
+            int seed = serverState != null ? serverState.seed : Config.seed;
+            return CloudState.of(Collections.singletonList(region), seed);
         }
         if (serverState == null) {
             return CloudState.fromConfig();
@@ -650,6 +684,7 @@ public final class CloudRenderer {
         correction = 0.0D;
         // Back to the local config, from the next frame on.
         serverState = null;
+        worldPreviewCentre = null;
     }
 
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */

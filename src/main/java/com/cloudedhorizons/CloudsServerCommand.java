@@ -26,13 +26,13 @@ public final class CloudsServerCommand extends CommandBase {
             "/clouds morph [speed]", "/clouds speed [speed]", "/clouds seed [seed]" };
     private static final String[] SPAWN_HELP = { "/clouds spawn <type> [x z] [sizeX sizeZ]",
             "    [lifetime] [growTime] [direction] [speed]", "  type: a cloud type, see tab completion",
-            "  x z: the centre, default your position (~ for relative)", "  sizeX sizeZ: default 1000 x 1000",
+            "  x z: the centre, default your position (~ for relative)", "  sizeX sizeZ: default 10000 x 10000",
             "  lifetime: in ticks, default 24000 (a day), 0 = for ever", "  growTime: in ticks, default 0",
             "  direction: degrees (0 = south, 90 = west) or random (default)",
             "  speed: world units per second, default 0.6, at most 100" };
 
     /** Default region size in world coordinates. */
-    private static final int DEFAULT_SIZE = 1000;
+    private static final int DEFAULT_SIZE = 10000;
     /** Largest region size in world coordinates. */
     private static final int MAX_SIZE = 65536;
     /** Default lifetime in ticks: one Minecraft day. */

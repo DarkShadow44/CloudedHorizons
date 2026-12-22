@@ -24,8 +24,8 @@ regions use (see `Architecture.md`).
 - [ ] Base height per type: above the global `cloudHeight`, shifting all its layer bands together, per voxel the same
   as moving `cloudHeight` for that type only. The field must then reach the base height plus the highest band top (see
   "Tall clouds" under Later).
-- [ ] Built-in types shipped as files: tested in game first, then added to `assets/cloudedhorizons/cloudtypes/` and
-  `CloudTypes.BUILT_IN_IDS`.
+- [ ] More built-in types shipped as files (`cumulus_cauliflower` and `cumulus_humilis` so far): tested in game first,
+  then added to `assets/cloudedhorizons/cloudtypes/` and `CloudTypes.BUILT_IN_IDS`.
 
 Open:
 

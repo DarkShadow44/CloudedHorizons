@@ -45,7 +45,7 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   subcommands, one per line (long ones over two lines); replies that do not fit a line go over two.
   - `spawn <type> [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]` adds a region on top: of the type
     (required; without it, each argument is explained on a line of its own), centred on x and z (default: the
-    sender's position; `~` for relative coordinates), of the size (default 1000 x 1000), rounded to whole voxels. It
+    sender's position; `~` for relative coordinates), of the size (default 10000 x 10000), rounded to whole voxels. It
     lives for the lifetime in ticks (default one day, 24000; 0 for ever), grows and shrinks over the grow time in
     ticks (default 0), and moves in the direction in degrees like a yaw (default random) at the speed in world
     coordinates per second (default 0.6, about vanilla's cloud drift; at most 100).
@@ -70,10 +70,14 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
 - `client/KeyBindings`: "Open Config" key, unbound by default.
 - `client/CloudTicker` handles per-tick morph updates (see Rendering).
 - `client/CloudsCommand` is the client's `/clouds`. In 1.7.10 a client command hides a server command of the same
-  name, so it handles only its development helpers and sends every other line to the server as a chat message
+  name, so it handles only its local subcommands and sends every other line to the server as a chat message
   (`sendChatMessage` goes straight to the server). On a server without the mod it handles `morph` and `seed` itself.
   - `flyspeed [speed]` changes creative flight speed on the client. In singleplayer it also changes the integrated
     server's player, so the value is saved in `level.dat`.
+  - `preview` toggles the preview's field in the world (`CloudRenderer.toggleWorldPreview`), on this client only.
+    - One standing region of the edited type (`Config.cloudType`), 10000 x 10000 world units, in the world's seed.
+    - Centred where the player stands when it is turned on; it replaces all of the world's regions.
+    - The morph clock keeps running, unlike in the config screen's preview. Leaving the world turns it off.
   - On a server without the mod, `morph [speed]` shows or changes and saves `Config.morphSpeed`; `seed [seed]` does
     the same for `Config.seed`.
   - `profile` toggles `client/GpuTimer`, off by default. It places `GL_TIME_ELAPSED` queries around noise generation,
@@ -127,8 +131,8 @@ Cloud types (`CloudType`) describe what the clouds look like. A type only decide
 - Built-in types cannot be changed or deleted, only copied:
   - `<empty>` (`CloudTypes.DEFAULT_ID`): the defaults of `CloudType`, without a file. It is always first in the
     dropdown. The brackets keep it apart from every file's id.
-  - Types shipped in the jar under `assets/cloudedhorizons/cloudtypes/`, listed in `CloudTypes.BUILT_IN_IDS`. There
-    are none yet.
+  - Types shipped in the jar under `assets/cloudedhorizons/cloudtypes/`, listed in `CloudTypes.BUILT_IN_IDS`:
+    `cumulus_cauliflower` and `cumulus_humilis` so far.
 - The JSON files in `.minecraft/cloudtypes/` are the player's own types. They are read at start. A file that cannot
   be read, has an invalid name, or has a built-in type's id is logged and skipped.
 - `clouds.type` in the config names the type the clouds use (default `<empty>`). If it does not exist, `<empty>` is

@@ -29,7 +29,7 @@ public final class CloudTypes {
      */
     public static final String DEFAULT_ID = "<empty>";
     /** Ids of the built-in types shipped in the mod, each {@code <id>.json} in its {@code cloudtypes} assets. */
-    private static final String[] BUILT_IN_IDS = {};
+    private static final String[] BUILT_IN_IDS = { "cumulus_cauliflower", "cumulus_humilis" };
     private static final String BUILT_IN_PATH = "/assets/cloudedhorizons/cloudtypes/";
     private static final String EXTENSION = ".json";
     /** Ids are file names, so only characters that are safe in one on every system. */

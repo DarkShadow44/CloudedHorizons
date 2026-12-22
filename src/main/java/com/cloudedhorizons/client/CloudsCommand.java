@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.command.CommandBase;
 import net.minecraft.command.ICommandSender;
 import net.minecraft.command.WrongUsageException;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.entity.player.PlayerCapabilities;
 import net.minecraft.server.integrated.IntegratedServer;
@@ -16,13 +17,13 @@ import com.cloudedhorizons.Config;
 /**
  * Client-side {@code /clouds} command. It hides the server's {@code /clouds}
  * ({@link com.cloudedhorizons.CloudsServerCommand}), which 1.7.10 does for any client command of the same name, so it
- * handles only its dev helpers ({@code flyspeed}, {@code profile}) and passes every other line on to the server. On
- * a server without the mod, {@code morph} and {@code seed} change the local config instead.
+ * handles only its local subcommands ({@code flyspeed}, {@code profile}, {@code preview}) and passes every other line
+ * on to the server. On a server without the mod, {@code morph} and {@code seed} change the local config instead.
  */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | profile | spawn | info | remove | morph | speed | seed>";
-    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | profile | preview | spawn | info | remove | morph | speed | seed>";
+    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile | preview>";
 
     @Override
     public String getCommandName() {
@@ -46,8 +47,8 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
-        boolean local = args.length > 0
-                && ("flyspeed".equalsIgnoreCase(args[0]) || "profile".equalsIgnoreCase(args[0]));
+        boolean local = args.length > 0 && ("flyspeed".equalsIgnoreCase(args[0]) || "profile".equalsIgnoreCase(args[0])
+                || "preview".equalsIgnoreCase(args[0]));
         if (!local && CloudRenderer.hasServerState()) {
             // The server's command: sent as a chat line, which goes straight to the server, past the client commands.
             Minecraft.getMinecraft().thePlayer.sendChatMessage("/clouds " + String.join(" ", args));
@@ -99,6 +100,14 @@ public final class CloudsCommand extends CommandBase {
             } else {
                 reply(sender, "Cloud GPU profiling off");
             }
+        } else if ("preview".equalsIgnoreCase(args[0]) && args.length == 1) {
+            // Shows the preview's field in the world, around the player, in place of the world's regions.
+            EntityPlayer player = Minecraft.getMinecraft().thePlayer;
+            if (CloudRenderer.toggleWorldPreview(player.posX, player.posZ)) {
+                reply(sender, "Preview on: " + Config.cloudTypeId + " around you, the world's regions are hidden");
+            } else {
+                reply(sender, "Preview off");
+            }
         } else {
             throw new WrongUsageException(LOCAL_USAGE);
         }
@@ -137,6 +146,7 @@ public final class CloudsCommand extends CommandBase {
                     args,
                     "flyspeed",
                     "profile",
+                    "preview",
                     "spawn",
                     "info",
                     "remove",
@@ -144,6 +154,6 @@ public final class CloudsCommand extends CommandBase {
                     "speed",
                     "seed");
         }
-        return getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile");
+        return getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile", "preview");
     }
 }
