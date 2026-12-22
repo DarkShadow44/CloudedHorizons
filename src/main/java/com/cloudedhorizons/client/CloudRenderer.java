@@ -156,7 +156,7 @@ public final class CloudRenderer {
                             + level.size
                             + " x "
                             + level.layers
-                            + " voxels): voxels "
+                            + " voxels): voxels and light "
                             + megabytes(level.voxelBytes())
                             + ", noise snapshots "
                             + megabytes(level.noiseBytes()));

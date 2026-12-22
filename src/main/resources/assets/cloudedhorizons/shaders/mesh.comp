@@ -25,11 +25,13 @@
 //
 // The light is the share that reaches the face through the cloud above it in its column: exp(-SHADOW_DENSITY * depth),
 // with depth the summed opacity above the face as a share of the field's height. Measured in field heights, a column
-// gives about the same depth in every level, so the levels shade alike.
+// gives about the same depth in every level, so the levels shade alike. interpolate.comp sums the column once and
+// stores the sum above each voxel in uAbove (8 bits: steps of 1/255 field height).
 
 layout(local_size_x = SIZE) in; // one row along X. Workgroups: (1, z - uRegion.y, y)
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
+layout(binding = 1) uniform sampler3D uAbove;  // the opacity above each voxel, in field heights (interpolate.comp)
 
 // SIZE: voxels per side of a level (along X and Z), a #define from CloudRenderer (Config.lodSize * CHUNK_SIZE).
 const int CHUNK_SIZE = 32; // chunk size in voxels along X and Z; must match CloudLodLevel
@@ -120,17 +122,14 @@ bool hidesFaces(ivec3 voxel) {
     return weight(voxel) > 0.0 && unweightedOpacity(voxel) > OPAQUE;
 }
 
-// Summed unweighted opacity of the voxels above, in layers.
+// Summed unweighted opacity of the voxels above in the column, in field heights; written by interpolate.comp.
 float opacityAbove(ivec3 voxel) {
-    float sum = 0.0;
-    for (int y = voxel.y + 1; y < uLayers; y++) {
-        sum += unweightedOpacity(ivec3(voxel.x, y, voxel.z));
-    }
-    return sum;
+    return texelFetch(uAbove, ivec3((voxel.xz + uWrap) % SIZE, voxel.y), 0).r;
 }
 
-uint lightBits(float depthLayers) {
-    float light = exp(-SHADOW_DENSITY * depthLayers / float(uLayers));
+// The light through a depth of cloud in field heights.
+uint lightBits(float depth) {
+    float light = exp(-SHADOW_DENSITY * depth);
     return uint(round(light * 255.0)) << 16;
 }
 
@@ -141,7 +140,7 @@ void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float a
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
     // The top face lies below only the voxels above, the bottom face also below the voxel itself, the sides halfway.
     float above = opacityAbove(voxel);
-    float own = unweightedOpacity(voxel);
+    float own = unweightedOpacity(voxel) / float(uLayers);
     uint topLight = lightBits(above);
     uint bottomLight = lightBits(above + own);
     uint sideLight = lightBits(above + 0.5 * own);

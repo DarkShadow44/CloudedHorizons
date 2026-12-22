@@ -46,8 +46,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     interpolation, mesh clear/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
     ring of queries is read a few frames later without a stall. Average and maximum times are logged every 2 seconds.
   - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
-    recreated, and replies with the total. Per level: the voxel texture and the noise snapshots; for the mesh: the
-    face buffer, the row offsets, and the commands and order. Computed from the sizes, not queried from the driver.
+    recreated, and replies with the total. Per level: the voxel and light textures and the noise snapshots; for the
+    mesh: the face buffer, the row offsets, and the commands and order. Computed from the sizes, not queried from the
+    driver.
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
   per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
 
@@ -296,6 +297,8 @@ Generation has two steps:
 2. `interpolate.comp` blends the two snapshots in use to the current morph time (see Updates). It writes opacity to
    an R8 3D voxel texture: 1 above 0, a linear fade to 0 across `uSoftness` below it, and 0 elsewhere.
    Blending noise rather than opacity reshapes the clouds instead of cross-fading them.
+   - One invocation per column walks its layers from the top down. A second R8 texture holds the summed opacity of
+     the voxels above, for the light (below).
 
 Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the voxel
 centre (positions and scales in voxels). Layers have separate height bands (`uLayerBand`) above the field bottom at
@@ -356,7 +359,7 @@ The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage
 Each list has a `DrawArraysIndirectCommand`. The draw buffer holds all opaque chunk commands, then all translucent
 row commands. The face buffer holds the corresponding contiguous lists in the same order.
 
-The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 64 MB: 8 million faces):
+The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 128 MB: 16 million faces):
 
 - It is one buffer for all levels together.
 - The worst case is six faces per voxel: about 190 MB at a field of 32 voxels, 1.5 GB at 256. Real clouds have faces
@@ -446,14 +449,18 @@ third. Interpolation therefore always reads two complete snapshots.
 Lighting uses only a height ramp: `0.88 + 0.12 * smoothstep(height)`, multiplied by Minecraft's cloud colour.
 Storminess darkens it further by the cloud above each face (`uStorminess`, from `Config.cloudType`):
 
-- `mesh.comp` sums the opacity of the voxels above the face in its column. The bottom face also counts its own voxel,
-  the sides half of it.
+- The depth is the summed opacity of the voxels above the face in its column. The bottom face also counts its own
+  voxel, the sides half of it.
+- `interpolate.comp` sums each column once, from the top down, and stores the sum above each voxel in its own R8
+  texture (8 bits, steps of 1/255 field height). `mesh.comp` only reads it, once per voxel with faces.
+  - Summing it in the mesher, for every voxel with faces, cost about 1.3 ms per remesh (LOD size 16).
+  - As a second channel of the voxel texture (RG8), it doubled the mesher's count pass (1.7 to 3.7 ms): the
+    neighbour tests read texels twice as big. Hence its own texture.
 - The sum is measured in field heights, so a column gives about the same depth in every level. A darkness based only
   on height snapped to the layers instead, which banded and showed the level borders.
 - The light reaching the face is `exp(-3 * depth)`, stored in the face's light byte.
 - Full storminess takes up to 90 % of the missing light away. Blue darkens a little less than red and green (82 %),
   so the dark bottoms look slate rather than grey.
-- The walk costs up to `layers - 1` extra texture reads per voxel with faces, only in the write pass.
 - Storminess is drawn as one value for all clouds; with several types it must come per column (see Todo).
 
 `lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default

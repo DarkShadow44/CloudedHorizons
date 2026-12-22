@@ -109,9 +109,9 @@ of the cloud state must come from the server too; today each client still uses i
   - [x] Layers add nothing outside their bands, and below the lowest band and above the highest one there is no
     cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
   - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
-    256): 64 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
-  - [ ] Memory first, so a tall field fits (11 bytes per voxel today: voxel texture 1, three R16F snapshots 6, row
-    offsets 4; level 0 at LOD size 32 and 256 voxels is 268 million voxels, about 2.9 GB):
+    256): 128 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
+  - [ ] Memory first, so a tall field fits (12 bytes per voxel today: voxel and light textures 2, three R16F
+    snapshots 6, row offsets 4; level 0 at LOD size 32 and 256 voxels is 268 million voxels, about 3.2 GB):
     - [ ] Drop the row offsets (4 bytes): order.comp binary-searches the row's translucent faces for the camera's X
       instead; they are sorted by X and hold it in their encoding.
     - [ ] Snapshots in 8 bits (3 bytes less): clamp the noise to the range that matters, from the shell's bottom to a
@@ -142,6 +142,9 @@ of the cloud state must come from the server too; today each client still uses i
     into a piece per chunk, 8.4 million commands at 1024 x 256; the rows would have to be joined another way.
   - Deciding needs the cost of generating against interpolating per voxel (`/clouds profile` while morphing): a few
     times more makes faces-only affordable; 20 to 40 times keeps the snapshots.
+  - Measured 2026-12-22 (LOD size 16, render distance about 1024): generating takes about 0.2 ms per tick for 1/40 of
+    a snapshot, so about 8 ms for a whole one; interpolating the whole field about 1.1 ms. About 8 times more per
+    voxel: possible with round-robin updates, but not cheap.
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far): how heavily the clouds rain and
   whether they thunder, weakening towards the cloud's edge; a region may vary it later. Wind per cloud as well (from
   the `rain` branch Todo).

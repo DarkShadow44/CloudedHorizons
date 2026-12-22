@@ -112,6 +112,11 @@ final class CloudLodLevel {
     /** Voxel field, R8, layout (x, z, y). */
     private int voxelTexture;
     /**
+     * Per voxel the summed opacity of the voxels above it in its column, in field heights, R8, layout (x, z, y); for
+     * the light. Apart from the voxels, so the mesher's neighbour tests read only the small opacity texels.
+     */
+    private int aboveTexture;
+    /**
      * Three noise snapshots, R16F, layout (x, z, y): the summed noise at {@link #fromMorphTime} and
      * {@link #toMorphTime}, both complete, which the voxels are interpolated between (see interpolate.comp), and the
      * one after them at {@link #nextMorphTime}, generated a few rows per tick while the clouds morph ({@link #nextRows}
@@ -142,6 +147,7 @@ final class CloudLodLevel {
         originX = -size * voxelSize / 2;
         originZ = -size * voxelSize / 2;
         voxelTexture = createVoxelTexture(GL30.GL_R8);
+        aboveTexture = createVoxelTexture(GL30.GL_R8);
         noiseFromTexture = createVoxelTexture(GL30.GL_R16F);
         noiseToTexture = createVoxelTexture(GL30.GL_R16F);
         noiseNextTexture = createVoxelTexture(GL30.GL_R16F);
@@ -410,15 +416,20 @@ final class CloudLodLevel {
         return voxelTexture;
     }
 
+    /** The opacity above each voxel, R8, layout (x, z, y), read by the mesher for the light. */
+    int aboveTexture() {
+        return aboveTexture;
+    }
+
     /** The level's chunks, in the mesher's chunk order (row by row along X). */
     CloudChunk[] chunks() {
         return chunks;
     }
 
     /** Frees the level's textures. */
-    /** GPU memory of the voxel texture (R8), in bytes. */
+    /** GPU memory of the voxel texture and the opacity above (R8 each), in bytes. */
     long voxelBytes() {
-        return (long) size * size * layers;
+        return 2L * size * size * layers;
     }
 
     /** GPU memory of the three noise snapshots (R16F), in bytes. */
@@ -428,6 +439,7 @@ final class CloudLodLevel {
 
     void delete() {
         GL11.glDeleteTextures(voxelTexture);
+        GL11.glDeleteTextures(aboveTexture);
         GL11.glDeleteTextures(noiseFromTexture);
         GL11.glDeleteTextures(noiseToTexture);
         GL11.glDeleteTextures(noiseNextTexture);
@@ -585,21 +597,25 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(0, noiseFromTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(1, noiseToTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(2, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
+        GL42.glBindImageTexture(3, aboveTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL20.glUseProgram(program);
         float factor = (float) Math.max(0.0D, Math.min(1.0D, interpolationFactor()));
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFactor"), factor);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
+        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uLayers"), layers);
         for (int[] piece : pieces) {
             GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), piece[0], piece[1]);
-            GL43.glDispatchCompute((piece[2] - piece[0]) / 8, (piece[3] - piece[1]) / 8, layers / 4);
+            // One invocation per column, which walks its layers.
+            GL43.glDispatchCompute((piece[2] - piece[0]) / 8, (piece[3] - piece[1]) / 8, 1);
         }
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(1, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(2, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
+        GL42.glBindImageTexture(3, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
     }
 
 }
