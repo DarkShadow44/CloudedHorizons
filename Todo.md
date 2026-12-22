@@ -21,6 +21,10 @@ from scratch: a spike every time level 0 moves (every 512 blocks at the default 
 Steps:
 
 - [ ] Toroidal textures, generating only the chunks that enter a level instead of the whole level.
+- [ ] Fade out at the render distance: today the clouds end at the last level's edge, which is up to two of its
+  chunks past `Config.renderDistance` (one for the rounding, one for the snapping; 2048 blocks each at level 3) and
+  moves as the level snaps. Fade them out over a distance inside `renderDistance` around the camera instead (in the
+  mesher or at generation), so the edge is soft and the same everywhere.
 - [ ] Update budget: not every chunk every tick. Per tick, regenerate and remesh at most N chunks: chunks entering a
   window first, then the ones with the oldest morph time near the camera; far levels less often. While morphing, each
   chunk then advances in larger, rarer steps; neighbours briefly at different morph times can show a small step at
@@ -90,7 +94,8 @@ of the cloud state must come from the server too; today each client still uses i
 - [ ] Skip empty translucent commands (~0.23 ms of the translucent draw), keeping the order: needs
   `glMultiDrawArraysIndirectCount` or a count readback.
 - [ ] Face buffer sized by a budget instead of the worst case: today it holds 6 faces per voxel of all levels
-  (176 MB at the default sizes, up to 16x that at 32 chunks per level). Faces past the budget are dropped and reported.
+  (about 190 MB with the default LOD size and distance; more with large LOD sizes or a stretched last level of up to 32
+  chunks). Faces past the budget are dropped and reported.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
 
 ## Checks

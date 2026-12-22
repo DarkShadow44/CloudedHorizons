@@ -2,6 +2,7 @@ package com.cloudedhorizons.client;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.Arrays;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GLAllocation;
@@ -53,16 +54,26 @@ public final class CloudRenderer {
 
     static int generateProgram;
     static int interpolateProgram;
-    static int meshProgram;
     static int meshScanProgram;
-    static int orderProgram;
     static int drawProgram;
+    /**
+     * mesh.comp and order.comp per level (index = level), compiled for the level's size (#define SIZE): the levels
+     * share one pair, except a last level of another size.
+     */
+    static int[] meshPrograms;
+    static int[] orderPrograms;
     /** At most 4 levels: level 3 has 4 layers, the fewest the generator's workgroups allow. */
     private static final int MAX_LEVELS = 4;
+    /** At most 32 chunks per level: a level's row of voxels is one workgroup of the mesher (1024 in GL 4.3). */
+    private static final int MAX_LEVEL_CHUNKS = 32;
     /** The LOD levels, finest first (index = level); null until the first frame. */
     private static CloudLodLevel[] levels;
-    /** The {@link Config#lodSize} the levels were created for; they are recreated when it changes. */
+    /**
+     * The {@link Config#lodSize} and {@link Config#renderDistance} the levels were created for; they are recreated
+     * when one changes.
+     */
     private static int levelSize;
+    private static int levelDistance;
     /** The cloud region of the current frame, from the config; null until the first frame. */
     private static CloudRegion region;
     /** The mesh of all levels; null until the first frame. */
@@ -171,7 +182,7 @@ public final class CloudRenderer {
             }
         }
         region = CloudRegion.centred(Config.regionSizeX, Config.regionSizeZ);
-        if (levels == null || levelSize != Config.lodSize || levels.length != levelCount(region)) {
+        if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance) {
             try {
                 createLevels();
             } catch (RuntimeException e) {
@@ -304,8 +315,8 @@ public final class CloudRenderer {
     }
 
     /**
-     * (Re)creates the levels and the mesh for {@link Config#lodSize} chunks per level and the {@link #region}, with
-     * the programs that are compiled for the level size (mesh.comp, order.comp).
+     * (Re)creates the levels ({@link #levelChunks}) and the mesh, with the programs that are compiled for the levels'
+     * sizes (mesh.comp, order.comp).
      */
     private static void createLevels() {
         if (levels != null) {
@@ -313,39 +324,74 @@ public final class CloudRenderer {
                 level.delete();
             }
             mesh.delete();
-            GL20.glDeleteProgram(meshProgram);
-            GL20.glDeleteProgram(orderProgram);
+            // The last level may share the others' programs.
+            for (int i = 0; i < levels.length; i++) {
+                if (i == 0 || meshPrograms[i] != meshPrograms[i - 1]) {
+                    GL20.glDeleteProgram(meshPrograms[i]);
+                    GL20.glDeleteProgram(orderPrograms[i]);
+                }
+            }
         }
         levelSize = Config.lodSize;
-        int size = levelSize * CloudLodLevel.CHUNK_SIZE;
-        String defines = "#define SIZE " + size + "\n";
-        meshProgram = Shaders.createComputeProgramWithDefines(defines, "mesh.comp");
-        orderProgram = Shaders.createComputeProgramWithDefines(defines, "order.comp");
-        int count = levelCount(region);
-        levels = new CloudLodLevel[count];
-        for (int i = 0; i < count; i++) {
+        levelDistance = Config.renderDistance;
+        int[] chunks = levelChunks();
+        levels = new CloudLodLevel[chunks.length];
+        meshPrograms = new int[chunks.length];
+        orderPrograms = new int[chunks.length];
+        for (int i = 0; i < chunks.length; i++) {
+            int size = chunks[i] * CloudLodLevel.CHUNK_SIZE;
             levels[i] = new CloudLodLevel(i, size);
+            if (i > 0 && chunks[i] == chunks[i - 1]) {
+                meshPrograms[i] = meshPrograms[i - 1];
+                orderPrograms[i] = orderPrograms[i - 1];
+            } else {
+                String defines = "#define SIZE " + size + "\n";
+                meshPrograms[i] = Shaders.createComputeProgramWithDefines(defines, "mesh.comp");
+                orderPrograms[i] = Shaders.createComputeProgramWithDefines(defines, "order.comp");
+            }
         }
         mesh = new CloudMesh(levels);
     }
 
     /**
-     * The levels needed for the region with {@link Config#lodSize} chunks per level: each level is twice as wide as the
-     * one before, and there are as many as are needed for the coarsest to cover the region from the world origin (the
-     * region's centre), at most up to level 3 (the coarsest level with whole workgroups of layers). A region larger
-     * than that is cut off at the coarsest level's edge.
+     * Chunks per side of each level, finest first, so the clouds reach {@link Config#renderDistance} whatever the LOD
+     * size. Each level is twice as wide as the one before; the levels are {@link Config#lodSize} chunks wide, as many
+     * as are needed for the coarsest to reach the distance (at most up to level 3, the coarsest level with whole
+     * workgroups of layers). The last level is then sized to the distance instead: stretched where the levels of the
+     * LOD size fall short, shrunk where they overshoot. Its centre snaps to two of its chunks, so it can be one chunk
+     * off the camera: it gets one chunk more on each side. It must still contain the finer level (half the LOD size in
+     * its chunks, plus one chunk of snapping on each side) and fit the mesher (at most 32 chunks); if the distance
+     * needs more, another level is added, and beyond level 3 the distance is cut short.
      */
-    private static int levelCount(CloudRegion region) {
-        int size = Config.lodSize * CloudLodLevel.CHUNK_SIZE;
-        int reachUnits = Math.max(
-                Math.max(Math.abs(region.minX), Math.abs(region.maxX())),
-                Math.max(Math.abs(region.minZ), Math.abs(region.maxZ())));
-        int reach = reachUnits * CloudLodLevel.VOXEL_SIZE;
+    private static int[] levelChunks() {
+        int lodSize = Config.lodSize;
+        int reach = Config.renderDistance * CloudLodLevel.VOXEL_SIZE;
         int count = 1;
-        while (count < MAX_LEVELS && size * (CloudLodLevel.VOXEL_SIZE << (count - 1)) / 2 < reach) {
+        while (count < MAX_LEVELS && lodSize * chunkBlocks(count - 1) / 2 < reach) {
             count++;
         }
-        return count;
+        while (count < MAX_LEVELS && lastLevelChunks(count, reach) > MAX_LEVEL_CHUNKS) {
+            count++;
+        }
+        int[] chunks = new int[count];
+        Arrays.fill(chunks, lodSize);
+        int last = lastLevelChunks(count, reach);
+        if (count > 1) {
+            last = Math.max(last, (lodSize + 1) / 2 + 2);
+        }
+        chunks[count - 1] = Math.min(MAX_LEVEL_CHUNKS, last);
+        return chunks;
+    }
+
+    /** Chunks the last of {@code count} levels needs to reach {@code reach} blocks from the camera. */
+    private static int lastLevelChunks(int count, int reach) {
+        int chunkBlocks = chunkBlocks(count - 1);
+        return 2 * ((reach + chunkBlocks - 1) / chunkBlocks + 1);
+    }
+
+    /** Width of a chunk of the level in blocks. */
+    private static int chunkBlocks(int level) {
+        return CloudLodLevel.CHUNK_SIZE * (CloudLodLevel.VOXEL_SIZE << level);
     }
 
     /**

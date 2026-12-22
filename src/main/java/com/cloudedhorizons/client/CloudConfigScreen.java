@@ -63,8 +63,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
-    /** Minimum time between LOD size changes, since each one recreates all levels. */
-    private static final long LOD_SIZE_INTERVAL_MS = 500L;
+    /** Minimum time between LOD size and render distance changes, since each one recreates all levels. */
+    private static final long LEVELS_INTERVAL_MS = 500L;
 
     /** Selected noise layer; kept when the screen is reopened. */
     private static int selectedLayer;
@@ -73,12 +73,14 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private boolean dirty;
     /**
-     * The LOD size shown in its row. Changing the level size recreates all levels, so it goes to
-     * {@link Config#lodSize} at most twice a second, also while the slider is held (see {@link #onUpdate}).
+     * The LOD size and render distance shown in their rows. Changing them recreates all levels, so they go to
+     * {@link Config#lodSize} and {@link Config#renderDistance} at most twice a second, also while a slider is held (see
+     * {@link #onUpdate}).
      */
     private int pendingLodSize = Config.lodSize;
+    private int pendingRenderDistance = Config.renderDistance;
     private long lastSaveMs;
-    private long lastLodSizeMs;
+    private long lastLevelsMs;
     private int rows;
 
     private CloudConfigScreen() {
@@ -138,6 +140,19 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 "LOD size",
                 doubleField(() -> pendingLodSize, this::setLodSize, Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE),
                 slider(Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE, () -> pendingLodSize, this::setLodSize));
+        addRow(
+                panel,
+                "Distance",
+                doubleField(
+                        () -> pendingRenderDistance,
+                        this::setRenderDistance,
+                        Config.MIN_RENDER_DISTANCE,
+                        Config.MAX_RENDER_DISTANCE),
+                slider(
+                        Config.MIN_RENDER_DISTANCE,
+                        Config.MAX_RENDER_DISTANCE,
+                        () -> pendingRenderDistance,
+                        this::setRenderDistance));
         addRow(
                 panel,
                 "Size X",
@@ -363,6 +378,14 @@ public final class CloudConfigScreen extends CustomModularScreen {
         dirty = true;
     }
 
+    /**
+     * How far the clouds reach from the camera in units, whatever the LOD size; applied at most twice a second (see
+     * {@link #pendingLodSize}).
+     */
+    private void setRenderDistance(double units) {
+        pendingRenderDistance = (int) Math.round(units);
+    }
+
     /** Chunks per side of each LOD level; applied at most twice a second (see {@link #pendingLodSize}). */
     private void setLodSize(double chunks) {
         pendingLodSize = (int) Math.round(chunks);
@@ -401,8 +424,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
     public void onUpdate() {
         super.onUpdate();
         long now = System.currentTimeMillis();
-        if (now - lastLodSizeMs >= LOD_SIZE_INTERVAL_MS && applyLodSize()) {
-            lastLodSizeMs = now;
+        if (now - lastLevelsMs >= LEVELS_INTERVAL_MS && applyLevelSettings()) {
+            lastLevelsMs = now;
         }
         if (dirty && now - lastSaveMs >= SAVE_INTERVAL_MS) {
             save();
@@ -413,22 +436,23 @@ public final class CloudConfigScreen extends CustomModularScreen {
     @Override
     public void onClose() {
         super.onClose();
-        applyLodSize();
+        applyLevelSettings();
         if (dirty) {
             save();
         }
     }
 
     /**
-     * Hands the LOD size to the renderer, which recreates the levels on the next frame.
+     * Hands the LOD size and the render distance to the renderer, which recreates the levels on the next frame.
      *
-     * @return whether it changed
+     * @return whether one changed
      */
-    private boolean applyLodSize() {
-        if (pendingLodSize == Config.lodSize) {
+    private boolean applyLevelSettings() {
+        if (pendingLodSize == Config.lodSize && pendingRenderDistance == Config.renderDistance) {
             return false;
         }
         Config.lodSize = pendingLodSize;
+        Config.renderDistance = pendingRenderDistance;
         dirty = true;
         return true;
     }

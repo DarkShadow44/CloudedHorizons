@@ -32,6 +32,13 @@ public final class Config {
     public static final int MIN_LOD_SIZE = 4;
     public static final int MAX_LOD_SIZE = 32;
     /**
+     * How far the clouds reach from the camera in units (8 blocks), the same whatever the LOD size (the last level is
+     * sized to it). At most what 32 chunks of level 3 guarantee: 15 of its chunks on each side.
+     */
+    public static int renderDistance = 512;
+    public static final int MIN_RENDER_DISTANCE = 32;
+    public static final int MAX_RENDER_DISTANCE = 3840;
+    /**
      * Size of the cloud region ({@link CloudRegion}) along X and Z in units (8 blocks), centred on the world origin;
      * the clouds are cut off at its edge. At most what the coarsest LOD level can cover: 32 chunks of level 3.
      */
@@ -78,6 +85,7 @@ public final class Config {
             morphSpeed = morphSpeedProperty().getDouble();
             interpolationTicks = interpolationTicksProperty().getInt();
             lodSize = lodSizeProperty().getInt();
+            renderDistance = renderDistanceProperty().getInt();
             regionSizeX = regionSizeXProperty().getInt();
             regionSizeZ = regionSizeZProperty().getInt();
             dropOff = dropOffProperty().getDouble();
@@ -131,6 +139,7 @@ public final class Config {
         morphSpeedProperty().set(morphSpeed);
         interpolationTicksProperty().set(interpolationTicks);
         lodSizeProperty().set(lodSize);
+        renderDistanceProperty().set(renderDistance);
         regionSizeXProperty().set(regionSizeX);
         regionSizeZProperty().set(regionSizeZ);
         dropOffProperty().set(dropOff);
@@ -191,6 +200,17 @@ public final class Config {
                         + "coarser voxels closer to the camera, which is faster.",
                 MIN_LOD_SIZE,
                 MAX_LOD_SIZE);
+    }
+
+    private static Property renderDistanceProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "renderDistance",
+                512,
+                "How far the clouds reach from the camera in units of 8 blocks (512 = 4096 blocks), whatever the "
+                        + "level of detail size.",
+                MIN_RENDER_DISTANCE,
+                MAX_RENDER_DISTANCE);
     }
 
     private static Property regionSizeXProperty() {

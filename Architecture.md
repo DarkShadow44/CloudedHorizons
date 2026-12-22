@@ -54,7 +54,9 @@ same change. Details that only matter inside one file belong in that file's comm
   field's bottom), `clouds.softness` (width of the translucent shell), `clouds.morphSpeed` (1 = 0.005 noise time units
   per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.interpolationTicks` (ticks between
   two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.lodSize`
-  (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.regionSizeX`/`regionSizeZ` (size of the
+  (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.renderDistance` (how far the clouds
+  reach from the camera in units, 32..3840, default 512 = 4096 blocks, whatever the LOD size; see Rendering),
+  `clouds.regionSizeX`/`regionSizeZ` (size of the
   cloud region in units, 32..8192, default 1024 = 8192 blocks; see Rendering), `clouds.lodCentreOrigin` (debug: keep the
   LOD levels on the world origin instead of following the camera, default false), `clouds.dropOff` (fade width inside
   the region's edge in units, 0..1024, default 32, 0 = hard cut; see Rendering), `clouds.psrdNoise` (the noise of all
@@ -69,18 +71,17 @@ same change. Details that only matter inside one file belong in that file's comm
   `CloudType` and `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid types
   as a whole.
 - `client/CloudConfigScreen` (ModularUI2): fullscreen, the settings in a column on the left, the preview on the right.
-  One row per setting, a text field and a slider that edit the same value.
-  Changes apply right away (softness and the cloud type's settings regenerate the field through
-  `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
-  closes. Rows: softness, height ("Cloud Y"), the noise button, the interpolation ticks ("Interp.") and the LOD size
-  (global; it recreates all levels, so it is applied at most twice a second, also while the slider is held, and when the
-  screen closes), the region size ("Size X", "Size Z", applied right away; "Radius", temporary for testing, sets
-  both to twice its value), the drop-off ("Drop-off", regenerates the field), cutoff (cloud type). Below them, a
-  layer bar (a button per layer selects it, "+" adds one octave finer: half the scale and multiplier of the last
-  layer, "-" removes the selected one; the screen is reopened after each) and the selected layer's rows. "Import" and
-  "Export" in the title row (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native
-  LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom
-  row.
+  One row per setting, a text field and a slider that edit the same value. Changes apply right away (softness and the
+  cloud type's settings regenerate the field through `CloudRenderer.fieldChanged()`, height only moves it) and are saved
+  at most once per second and when the screen closes. Rows: softness, height ("Cloud Y"), the noise button, the
+  interpolation ticks ("Interp."), the LOD size and the render distance ("Distance"; both global, they recreate all
+  levels, so they are applied at most twice a second, also while a slider is held, and when the screen closes), the
+  region size ("Size X", "Size Z", applied right away; "Radius", temporary for testing, sets both to twice its value),
+  the drop-off ("Drop-off", regenerates the field), cutoff (cloud type). Below them, a layer bar (a button per layer
+  selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-" removes the selected one;
+  the screen is reopened after each) and the selected layer's rows. "Import" and "Export" in the title row
+  (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs starting
+  in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom row.
 - `client/CloudPreviewWidget`: the preview, a view of the clouds drawn by `CloudRenderer.renderPreview` into the
   widget's rectangle (viewport and scissor from the GUI transform): Minecraft's plains sky at noon (0x78A7FF), white
   clouds, a camera orbiting the centre of the cloud region (the part the coarsest level covers) in field coordinates.
@@ -120,10 +121,17 @@ workgroups (`uOffset`), the mesher only over the rows that cross it, and it coun
 A LOD level L (`new CloudLodLevel(L, size)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): size x size voxel
 columns, `Config.lodSize` chunks per side (`clouds.lodSize`, 4..32, default 8: 256 x 256 columns), and `HEIGHT_UNITS /
 2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a multiple of 4, so levels 0 to 3. Each
-level is twice as wide as the one before; `CloudRenderer` creates as many as are needed for the coarsest to cover the
-region from its centre, at most 4 (a larger region is cut off at the coarsest level's edge): with the default sizes
-levels 0 to 2, 2048 / 4096 / 8192 blocks wide. When `Config.lodSize` changes, or the region needs a different number of
-levels, it frees the levels and the mesh and creates them again on the next frame. The levels follow the player
+level is twice as wide as the one before. The clouds reach the same distance whatever the LOD size
+(`Config.renderDistance`, `CloudRenderer.levelChunks`): there are as many levels as are needed for the coarsest to
+reach it (at most 4), and the last level is then sized to the distance instead of the LOD size, stretched where the
+levels fall short and shrunk where they overshoot: one chunk more than the distance on each side, since its centre can
+be a chunk off the camera; at least enough to contain the finer level, at most 32 chunks (another level is added if it
+needs more; beyond level 3 the distance is cut short). With the defaults: levels 0 to 2, 2048 / 4096 / 10240 blocks
+wide. The last level can therefore have another size than the others: `CloudMesh` keeps per-level bases for chunks,
+rows and row offsets, and `mesh.comp`/`order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`,
+one pair shared by the levels of the LOD size). The region does not change the levels: where it is larger than the
+coarsest level, the clouds end at the level's edge. When `Config.lodSize` or `Config.renderDistance` changes, it frees
+the levels and the mesh and creates them again on the next frame. The levels follow the player
 (`CloudLodLevel.follow`, every frame before the update): each level's centre snaps to the nearest multiple of two of its
 own chunks (level 0: 512 blocks at the default size), so the player is always inside level 0, and the finer level, which
 snaps to single chunks of the coarser one, is always inside it and made of whole coarser voxels. A level that moves is
