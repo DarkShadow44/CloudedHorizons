@@ -416,6 +416,16 @@ final class CloudLodLevel {
     }
 
     /** Frees the level's textures. */
+    /** GPU memory of the voxel texture (R8), in bytes. */
+    long voxelBytes() {
+        return (long) size * size * layers;
+    }
+
+    /** GPU memory of the three noise snapshots (R16F), in bytes. */
+    long noiseBytes() {
+        return 3L * 2L * size * size * layers;
+    }
+
     void delete() {
         GL11.glDeleteTextures(voxelTexture);
         GL11.glDeleteTextures(noiseFromTexture);

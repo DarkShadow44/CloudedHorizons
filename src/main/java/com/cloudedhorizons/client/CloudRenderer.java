@@ -136,6 +136,47 @@ public final class CloudRenderer {
         return (float) Math.sqrt(dx * dx + dy * dy + dz * dz) + 2.0F * level.voxelSize;
     }
 
+    /**
+     * Logs the GPU memory the clouds take (their textures and buffers, not the shaders), per level and for the mesh,
+     * for {@code /clouds profile}. Computed from the sizes they were created with. Returns the total in bytes, 0 before
+     * the levels are created.
+     */
+    static long logMemory() {
+        if (levels == null) {
+            CloudedHorizons.LOG.info("Cloud GPU memory: the levels are not created yet");
+            return 0L;
+        }
+        long total = 0L;
+        for (CloudLodLevel level : levels) {
+            CloudedHorizons.LOG.info(
+                    "Cloud GPU memory, level " + level.level
+                            + " ("
+                            + level.size
+                            + " x "
+                            + level.size
+                            + " x "
+                            + level.layers
+                            + " voxels): voxels "
+                            + megabytes(level.voxelBytes())
+                            + ", noise snapshots "
+                            + megabytes(level.noiseBytes()));
+            total += level.voxelBytes() + level.noiseBytes();
+        }
+        CloudedHorizons.LOG.info(
+                "Cloud GPU memory, mesh: faces " + megabytes(mesh.faceBytes)
+                        + ", row offsets "
+                        + megabytes(mesh.rowOffsetBytes)
+                        + ", commands and order "
+                        + megabytes(mesh.commandBytes));
+        total += mesh.faceBytes + mesh.rowOffsetBytes + mesh.commandBytes;
+        CloudedHorizons.LOG.info("Cloud GPU memory: " + megabytes(total) + " in total");
+        return total;
+    }
+
+    static String megabytes(long bytes) {
+        return String.format("%.1f MB", bytes / (1024.0D * 1024.0D));
+    }
+
     /** Call after changing a setting that only affects meshing (the distance fade): the mesh is rebuilt. */
     public static void meshChanged() {
         meshDirty = true;
@@ -372,6 +413,9 @@ public final class CloudRenderer {
             }
         }
         mesh = new CloudMesh(levels);
+        if (GpuTimer.enabled) {
+            logMemory();
+        }
     }
 
     /**

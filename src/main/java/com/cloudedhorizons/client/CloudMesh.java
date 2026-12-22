@@ -99,6 +99,13 @@ final class CloudMesh {
     /** One {@link CloudChunk} record per chunk; see mesh.vsh. Rewritten with every build, since the levels move. */
     private int chunkBuffer;
     private final IntBuffer chunkRecords;
+    /**
+     * GPU memory in bytes, for the profile ({@link CloudRenderer#logMemory}): the face buffer, the row offsets, and
+     * everything else (draw commands, cursors, ordered commands, mirror values, chunk records, stats).
+     */
+    final long faceBytes;
+    final long rowOffsetBytes;
+    final long commandBytes;
 
     /** Creates the mesh's GPU objects for the levels' chunks; needs a current GL 4.3 context. */
     CloudMesh(CloudLodLevel[] levels) {
@@ -161,6 +168,10 @@ final class CloudMesh {
         GL15.glBufferData(GL15.GL_ARRAY_BUFFER, GLAllocation.createDirectIntBuffer(mirrors), GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
         faceVao = createFaceVao();
+        faceBytes = maxFaces * 8L;
+        rowOffsetBytes = (long) voxelCount * 4L;
+        commandBytes = (chunks + rows) * (16L + 4L) + 2L * rows * 16L + mirrors * 4L
+                + (long) chunks * CloudChunk.RECORD_BYTES + 4L;
     }
 
     /**

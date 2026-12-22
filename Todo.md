@@ -22,8 +22,8 @@ Types are loaded by id and edited on the screen (see `Architecture.md`). Regions
 GPU arrays a type is just its index in the loaded list.
 
 - [ ] Base height per type: above the global `cloudHeight`, shifting all its layer bands together, per voxel the same
-  as moving `cloudHeight` for that type only. The field is only `HEIGHT_UNITS` (32) voxels tall: base heights must fit
-  into it, or the field must grow (see "Tall clouds" under Later).
+  as moving `cloudHeight` for that type only. The field must then reach the base height plus the highest band top (see
+  "Tall clouds" under Later).
 - [ ] Built-in types shipped as files: tested in game first, then added to `assets/cloudedhorizons/cloudtypes/` and
   `CloudTypes.BUILT_IN_IDS`.
 
@@ -110,13 +110,38 @@ of the cloud state must come from the server too; today each client still uses i
     cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
   - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
     256): 64 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
-  - [ ] The field height follows the type: its highest band top, rounded up to a multiple of 32 voxels, at most 256.
-    A change recreates the levels. The light's depth stays measured in 32 voxels, not the field height, so taller
-    fields do not shade lighter.
+  - [ ] Memory first, so a tall field fits (11 bytes per voxel today: voxel texture 1, three R16F snapshots 6, row
+    offsets 4; level 0 at LOD size 32 and 256 voxels is 268 million voxels, about 2.9 GB):
+    - [ ] Drop the row offsets (4 bytes): order.comp binary-searches the row's translucent faces for the camera's X
+      instead; they are sorted by X and hold it in their encoding.
+    - [ ] Snapshots in 8 bits (3 bytes less): clamp the noise to the range that matters, from the shell's bottom to a
+      bit above 0. Test whether interpolating clamped values moves the surface.
+    - Two snapshots instead of three only saves 2 more bytes and brings back a whole snapshot in one tick.
+  - [ ] The levels are allocated for the worst case once, not resized when a taller cloud comes in (that throws away
+    the snapshots). The type's top only limits the work: generation, interpolation, meshing and ordering dispatch up
+    to the tallest top in use. The light's depth must then be measured in 32 voxels, not the field height, or
+    taller fields shade lighter. The worst case is bounded by a setting or by the LOD size, as the memory allows.
   - [ ] Per-chunk tops: generate and mesh each chunk only up to the top of the types in its columns, as one indirect
-    dispatch over (chunk, layer slab) items. Pays off only with several types or regions. Textures stay dense
-    (memory is not the problem); if it gets tight, vertical sections in a brick atlas.
+    dispatch over (chunk, layer slab) items. Pays off only with several types or regions. Together with sparse
+    sections (bricks of 32 x 32 x 32 in a pool, a table per chunk and section), so short columns also save memory.
+    Sparse by actual cloud content does not work: the clouds morph, so the sections would be allocated and freed all
+    the time; only the type (its top) says a section stays empty.
   - Base height per type comes after the field height, as its own step.
+
+  Observations, keeping only the faces (not decided, needs profiling first):
+  - The dense voxel data is kept only for morphing: every tick interpolates two snapshots and remeshes the whole
+    field. Keeping only the faces, a chunk column would be generated into a small scratch texture (32 x 32 x 256 with
+    a border, about 2 MB), meshed and thrown away. Memory would be the face budget alone, whatever the height and LOD
+    size, and still clouds would cost nothing after the first mesh.
+  - Without snapshots, every update generates noise, the expensive part. So chunks update round-robin, near ones
+    more often; the noise changes slowly (about 200 s to reshape at speed 1), but surface voxels may pop at each
+    update where interpolation changes them by less than a step per tick.
+  - Neighbouring chunks meshed at different morph times do not match at their borders (gaps or double faces) until
+    both have updated.
+  - The translucent order is the hard part: rows span the whole level in X order. Faces per chunk split each row
+    into a piece per chunk, 8.4 million commands at 1024 x 256; the rows would have to be joined another way.
+  - Deciding needs the cost of generating against interpolating per voxel (`/clouds profile` while morphing): a few
+    times more makes faces-only affordable; 20 to 40 times keeps the snapshots.
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far): how heavily the clouds rain and
   whether they thunder, weakening towards the cloud's edge; a region may vary it later. Wind per cloud as well (from
   the `rain` branch Todo).

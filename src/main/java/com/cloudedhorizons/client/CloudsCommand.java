@@ -77,9 +77,15 @@ public final class CloudsCommand extends CommandBase {
                 reply(sender, "Seed: " + Config.seed);
             }
         } else if ("profile".equalsIgnoreCase(args[0]) && args.length == 1) {
-            // Dev helper: logs the GPU time of the cloud passes every 2 seconds (see GpuTimer).
+            // Dev helper: logs the GPU time of the cloud passes every 2 seconds (see GpuTimer), and the GPU memory
+            // now and whenever the levels are recreated.
             GpuTimer.enabled = !GpuTimer.enabled;
-            reply(sender, "Cloud GPU profiling " + (GpuTimer.enabled ? "on, see the log" : "off"));
+            if (GpuTimer.enabled) {
+                long bytes = CloudRenderer.logMemory();
+                reply(sender, "Cloud GPU profiling on, see the log. GPU memory: " + CloudRenderer.megabytes(bytes));
+            } else {
+                reply(sender, "Cloud GPU profiling off");
+            }
         } else {
             throw new WrongUsageException(USAGE);
         }

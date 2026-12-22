@@ -45,6 +45,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   - `profile` toggles `client/GpuTimer`, off by default. It places `GL_TIME_ELAPSED` queries around noise generation,
     interpolation, mesh clear/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
     ring of queries is read a few frames later without a stall. Average and maximum times are logged every 2 seconds.
+  - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
+    recreated, and replies with the total. Per level: the voxel texture and the noise snapshots; for the mesh: the
+    face buffer, the row offsets, and the commands and order. Computed from the sizes, not queried from the driver.
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
   per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
 
