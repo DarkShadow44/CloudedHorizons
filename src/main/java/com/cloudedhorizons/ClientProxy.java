@@ -20,8 +20,8 @@ public class ClientProxy extends CommonProxy {
     }
 
     @Override
-    public void receiveMorphTime(double morphTime, double speed) {
-        CloudRenderer.receiveMorphTime(morphTime, speed);
+    public void receiveTime(double morphTime, double morphSpeed, double regionSpeed) {
+        CloudRenderer.receiveTime(morphTime, morphSpeed, regionSpeed);
     }
 
     @Override

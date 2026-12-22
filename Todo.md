@@ -58,12 +58,13 @@ A region:
 
 Clock:
 
-- Regions age and move on their own clock, the region time: saved per world in `CloudTime` next to the morph time,
-  advanced by its own speed setting (e.g. `clouds.regionSpeed`) and synced with it. `/clouds morph 0` stops the
-  shapes changing while the regions keep drifting; region speed 0 freezes the regions.
-- The snapshot grid moves from morph-time steps to ticks: one snapshot every `interpolationTicks` ticks, evaluated at
-  the morph time and the region time of that tick. Interpolation stops only when both speeds are 0; a change of
-  either speed restarts the snapshots.
+- Each region stores its own age (ticks lived, scaled by `clouds.regionSpeed`, the global modifier). Its position
+  follows from it: spawn centre + direction x speed x age; it expires when its age reaches its lifetime. The server
+  advances every region's age by `regionSpeed` per tick and saves it with the regions.
+- The state message carries each region's age as it is when sent; the client advances it from the tick it arrived
+  on, as age + (tick - that tick) x regionSpeed, the same way it advances the morph time. No ages every tick: the
+  state is only sent again on a spawn, a removal or a settings change.
+- Done (see `Architecture.md`): `clouds.regionSpeed`, and the snapshot grid in the client's own ticks.
 
 Generation:
 
@@ -102,8 +103,8 @@ Server:
 
 - The server owns the regions, per dimension (per-world storage), and drops expired ones. Types come from the
   server's `cloudtypes/` and are sent by content (JSON), since the client may not have the file. The seed is saved
-  per world next to the morph time; the noise choice (`psrdNoise`), softness, drop-off and `interpolationTicks` come
-  from the server's config. Rendering settings (LOD size, distance) stay per client. Open: the cloud height, a
+  per world next to the morph time; the noise choice (`psrdNoise`), softness and drop-off come from the server's
+  config. Rendering settings (LOD size, distance, `interpolationTicks`) stay per client. Open: the cloud height, a
   rendering setting for now, but it moves the clouds every player sees.
 - One message sends the regions, the types they use and these settings: at login and on every change. The renderer
   reads them from one state object instead of `Config`. In singleplayer the integrated server reads the same
@@ -124,9 +125,10 @@ Commands: `/clouds` moves to the server.
 
 Steps:
 
-- [ ] Region clock: a region time with its own speed, saved and synced like the morph time; the snapshot grid in
-  ticks; the regions' motion and lifetime (positions and noise offsets per snapshot time, uploaded with the regions);
-  expired regions dropped.
+- [ ] Region motion and lifetime (see Clock): each region's age, positions and noise offsets per snapshot (at its
+  tick, like `morphTimeAt`), uploaded with the regions; each level's generated area
+  covers the regions at all three snapshots, and grows without regenerating (like a level move); expired regions
+  dropped.
 - [ ] The server `/clouds` (spawn, info, remove, remove all, morph, seed) and the client forwarding. The server stores
   the regions per dimension and the seed per world, next to the morph time; `CloudState` is then built from them
   instead of the config, per dimension. Singleplayer and the LAN host then take the integrated server's regions and

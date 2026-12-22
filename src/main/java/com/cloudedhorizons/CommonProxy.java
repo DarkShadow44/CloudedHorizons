@@ -23,8 +23,8 @@ public class CommonProxy {
 
     public void serverStarting(FMLServerStartingEvent event) {}
 
-    /** The server's morph time arrived; only the client uses it. */
-    public void receiveMorphTime(double morphTime, double speed) {}
+    /** The server's morph time and speeds arrived; only the client uses it. */
+    public void receiveTime(double morphTime, double morphSpeed, double regionSpeed) {}
 
     /** The server's cloud state arrived; only the client uses it. */
     public void receiveCloudState(CloudState state) {}

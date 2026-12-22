@@ -60,7 +60,7 @@ public final class CloudsCommand extends CommandBase {
             if (args.length == 2) {
                 Config.morphSpeed = parseDouble(sender, args[1]);
                 Config.save();
-                // The snapshots are spaced by the speed, so start them over.
+                // The snapshots ahead were generated for the old speed, so start them over.
                 CloudRenderer.fieldChanged();
                 reply(sender, "Morph speed set to " + Config.morphSpeed);
             } else {

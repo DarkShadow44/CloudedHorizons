@@ -17,6 +17,8 @@ public final class Config {
     public static double softness = 0.1D;
     /** How fast the clouds morph; 1 = 0.05 noise time units per second of game time, 0 = still. */
     public static double morphSpeed = 1.0D;
+    /** How fast the cloud regions move and age: 1 = at their own speed and lifetime, 0 = still. */
+    public static double regionSpeed = 1.0D;
     /** Ticks between two noise snapshots; the clouds are interpolated in between. 1 = new noise every tick. */
     public static int interpolationTicks = 40;
     public static final int MIN_INTERPOLATION_TICKS = 1;
@@ -96,6 +98,7 @@ public final class Config {
             cloudHeight = cloudHeightProperty().getDouble();
             softness = softnessProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
+            regionSpeed = regionSpeedProperty().getDouble();
             interpolationTicks = interpolationTicksProperty().getInt();
             lodSize = lodSizeProperty().getInt();
             renderDistance = renderDistanceProperty().getInt();
@@ -150,6 +153,7 @@ public final class Config {
         cloudHeightProperty().set(cloudHeight);
         softnessProperty().set(softness);
         morphSpeedProperty().set(morphSpeed);
+        regionSpeedProperty().set(regionSpeed);
         interpolationTicksProperty().set(interpolationTicks);
         lodSizeProperty().set(lodSize);
         renderDistanceProperty().set(renderDistance);
@@ -185,6 +189,14 @@ public final class Config {
                 "morphSpeed",
                 1.0D,
                 "How fast the clouds morph: 1 reshapes them in about 20 seconds, 0 keeps them still.");
+    }
+
+    private static Property regionSpeedProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "regionSpeed",
+                1.0D,
+                "How fast the cloud regions move and age: 1 = at their own speed and lifetime, 0 keeps them still.");
     }
 
     private static Property psrdNoiseProperty() {

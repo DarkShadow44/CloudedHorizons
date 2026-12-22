@@ -30,7 +30,7 @@ public final class CloudStateMessage implements IMessage {
         state.write(buf);
     }
 
-    /** Runs on the client thread, like {@link MorphTimeMessage.Handler}; goes through the proxy. */
+    /** Runs on the client thread, like {@link CloudTimeMessage.Handler}; goes through the proxy. */
     public static final class Handler implements IMessageHandler<CloudStateMessage, IMessage> {
 
         @Override

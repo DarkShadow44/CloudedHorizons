@@ -25,7 +25,7 @@ import com.cloudedhorizons.Config;
 
 /**
  * GPU cloud renderer (needs OpenGL 4.3), the entry from the mixins. Owns what all LOD levels share: the programs, the
- * morph time and the GPU timers, and the levels ({@link CloudLodLevel}) with their mesh ({@link CloudMesh}), created on
+ * clocks and the GPU timers, and the levels ({@link CloudLodLevel}) with their mesh ({@link CloudMesh}), created on
  * the first frame: as many levels as are needed to reach the render distance from the camera. The levels follow the
  * camera ({@link CloudLodLevel#follow}). The config screen's preview draws the same mesh with its own camera
  * ({@link #renderPreview}).
@@ -35,6 +35,11 @@ public final class CloudRenderer {
     private static boolean initialized;
     private static boolean failed;
     /**
+     * This client's ticks: one per tick, whatever the speeds; places the noise snapshots (see {@link #snapshotStep}).
+     * Counted only here: the server sends the morph time and the speeds, and the client does the rest from there.
+     */
+    private static double ticks;
+    /**
      * Position on the noise's time axis. The server owns it ({@link CloudTime}); the client advances it per tick by the
      * server's speed between two messages and eases out the difference when one arrives. Without the mod on the
      * server, the client counts on its own with {@link Config#morphSpeed}.
@@ -42,15 +47,19 @@ public final class CloudRenderer {
     private static double morphTime;
     /** Whether the morph time follows the server; false until its first message and after leaving the world. */
     private static boolean synced;
-    /** The server's morph speed, while {@link #synced}. */
-    private static double serverSpeed;
+    /** The server's speeds, while {@link #synced}. */
+    private static double serverMorphSpeed;
+    private static double serverRegionSpeed;
     /** Difference to the server's morph time still to be eased out, a fraction {@link #EASE} per tick. */
     private static double correction;
     /** Fraction of the remaining difference to the server's morph time made up per tick (about 2 seconds in all). */
     private static final double EASE = 0.1D;
     /** Differences larger than this many ticks of morphing are not eased out but jumped. */
     private static final double MAX_EASED_TICKS = 100.0D;
-    /** Set by {@link #tick()} when the morph time advanced; the fields catch up on the next frame. */
+    /**
+     * Set by {@link #tick()} when the morph time advanced or the regions aged (by the region speed); the fields catch
+     * up on the next frame.
+     */
     private static boolean morphed;
     /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
     private static final double MAX_NOISE_TIME = 1000.0D;
@@ -246,7 +255,7 @@ public final class CloudRenderer {
     }
 
     /**
-     * Initialises on first use, (re)creates the levels when needed and brings them and the mesh up to the morph time.
+     * Initialises on first use, (re)creates the levels when needed and brings them and the mesh up to the clocks.
      * Returns false if the clouds cannot be drawn: then they are disabled for the session. Called by the world's render
      * and the preview; the second call in a frame finds nothing to do.
      */
@@ -288,7 +297,7 @@ public final class CloudRenderer {
         setBlendBands();
         for (CloudLodLevel level : levels) {
             level.follow(followX, followZ);
-            voxelsChanged |= level.update(morphTime, morphed, regions, followX, followZ);
+            voxelsChanged |= level.update(ticks, morphed, regions, followX, followZ);
         }
         boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
                 || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE;
@@ -528,33 +537,37 @@ public final class CloudRenderer {
     }
 
     /**
-     * Called once per unpaused client tick (see {@link CloudTicker}): advances the morph time by one tick. While the
-     * clouds morph, the voxels are interpolated and remeshed on the next frame, so once per tick, not per frame: the
-     * changes per tick are far below one opacity step, so the steps do not show.
+     * Called once per unpaused client tick (see {@link CloudTicker}): advances the ticks and the morph time. While the
+     * clouds morph or the regions move, the voxels are interpolated and remeshed on the next frame, so once per tick,
+     * not per frame: the changes per tick are far below one opacity step, so the steps do not show.
      */
     static void tick() {
         GpuTimer.tick();
+        ticks += 1.0D;
         double eased = correction * EASE;
         correction -= eased;
-        double step = morphSpeed() * CloudTime.UNITS_PER_TICK + eased;
-        if (step != 0.0D) {
-            morphTime += step;
+        double morphStep = morphSpeed() * CloudTime.UNITS_PER_TICK + eased;
+        morphTime += morphStep;
+        if (morphStep != 0.0D || regionSpeed() != 0.0D) {
             morphed = true;
         }
     }
 
     /**
-     * The server's morph time and speed arrived (on the client thread: 1.7.10 handles packets from the main loop). The
-     * difference is eased out over the next ticks, unless this is the first message, the speed changed (the snapshots
-     * are spaced by it) or the difference is too large; then the morph time jumps and the snapshots start over.
+     * The server's morph time and speeds arrived (on the client thread: 1.7.10 handles packets from the main loop).
+     * The difference is eased out over the next ticks, unless this is the first message, a speed changed (the snapshots
+     * ahead were generated for the old one) or the difference is too large; then the morph time jumps and the
+     * snapshots start over.
      */
-    public static void receiveMorphTime(double time, double speed) {
-        double error = time - morphTime;
-        double maxEased = MAX_EASED_TICKS * Math.abs(speed) * CloudTime.UNITS_PER_TICK;
-        if (!synced || speed != serverSpeed || Math.abs(error) > maxEased) {
-            morphTime = time;
+    public static void receiveTime(double serverMorphTime, double morphSpeed, double regionSpeed) {
+        double error = serverMorphTime - morphTime;
+        double maxEased = MAX_EASED_TICKS * Math.abs(morphSpeed) * CloudTime.UNITS_PER_TICK;
+        boolean speedChanged = morphSpeed != serverMorphSpeed || regionSpeed != serverRegionSpeed;
+        if (!synced || speedChanged || Math.abs(error) > maxEased) {
+            morphTime = serverMorphTime;
             correction = 0.0D;
-            serverSpeed = speed;
+            serverMorphSpeed = morphSpeed;
+            serverRegionSpeed = regionSpeed;
             synced = true;
             fieldChanged();
         } else {
@@ -562,7 +575,6 @@ public final class CloudRenderer {
         }
     }
 
-    /** Called while there is no world: the next server sends its own morph time, or none (then the client counts). */
     /**
      * A cloud state from the server arrived: from now on the clouds take it instead of the local config. Ignored when
      * the integrated server runs (singleplayer, or hosting a LAN game): it builds its state from the same Config this
@@ -577,6 +589,7 @@ public final class CloudRenderer {
         fieldChanged();
     }
 
+    /** Called while there is no world: the next server sends its own morph time, or none (then the client counts). */
     static void disconnected() {
         synced = false;
         correction = 0.0D;
@@ -589,12 +602,29 @@ public final class CloudRenderer {
 
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */
     static double morphSpeed() {
-        return synced ? serverSpeed : Config.morphSpeed;
+        return synced ? serverMorphSpeed : Config.morphSpeed;
     }
 
-    /** Morph time between two noise snapshots. */
+    /** The region speed in effect: the server's while {@link #synced}, else {@link Config#regionSpeed}. */
+    static double regionSpeed() {
+        return synced ? serverRegionSpeed : Config.regionSpeed;
+    }
+
+    /**
+     * Ticks between two noise snapshots: {@link Config#interpolationTicks}, a setting of this client, on a grid of its
+     * multiples of this client's ticks. 0 while the morph time does not advance and the regions do not age (both
+     * speeds 0): then the clouds do not change, and the snapshots stay as they are.
+     */
     static double snapshotStep() {
-        return morphSpeed() * CloudTime.UNITS_PER_TICK * state.interpolationTicks;
+        return morphSpeed() != 0.0D || regionSpeed() != 0.0D ? Config.interpolationTicks : 0.0D;
+    }
+
+    /**
+     * The morph time at one of this client's ticks, from the current morph time and speed. A snapshot at a tick ahead
+     * gets the morph time it will have then.
+     */
+    static double morphTimeAt(double tick) {
+        return morphTime + (tick - ticks) * morphSpeed() * CloudTime.UNITS_PER_TICK;
     }
 
     /**

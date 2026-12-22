@@ -8,7 +8,7 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
 
 - Minecraft 1.7.10 (Forge). The server owns cloud state and sends it to clients, which render the clouds: the morph
   time and what shapes the clouds (`CloudState`). Either side may lack the mod (`acceptableRemoteVersions = "*"`).
-  Without the mod on the server, each client advances its own morph time and uses its own config.
+  Without the mod on the server, each client advances its own clocks and uses its own config.
 - Angelica, LWJGL3ify, and OpenGL 4.3. The renderer needs compute shaders, storage buffers, and indirect draws. If
   OpenGL 4.3 is unavailable, it logs an error and stays off.
 - Angelica routes the mod's GL calls through its `GLStateManager`. GL getters use Angelica's cache, and Angelica
@@ -23,9 +23,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   command, and the client ticker. It also passes server messages to the renderer.
 - `CloudTime` stores morph time as `WorldSavedData` in `data/cloudedhorizons_time.dat`. It is shared by all dimensions
   and independent of world time. `CloudServerTicker` advances it by `Config.morphSpeed` on each FML server tick. The
-  integrated server stops ticking while the game is paused. The ticker sends time and speed through
-  `network/MorphTimeMessage` on `network/CloudNetwork` when clients log in, every 100 ticks, and immediately after a
-  speed change.
+  integrated server stops ticking while the game is paused. The ticker sends the morph time and the speeds
+  (`Config.regionSpeed` too) through `network/CloudTimeMessage` on `network/CloudNetwork` when clients log in, every
+  100 ticks, and immediately after a speed change. The client does the rest from there (see Updates and morphing).
 - The ticker also builds a `CloudState` from the server's config every tick (`CloudState.fromConfig`) and sends it
   through `network/CloudStateMessage` when clients log in and whenever it changes. The types go as their JSON, since
   a client may not have their files.
@@ -68,8 +68,10 @@ Global settings:
 - `clouds.softness`: width of the translucent shell.
 - `clouds.morphSpeed`: morph rate. Speed 1 means 0.05 noise-time units per second of game time; 0 stops morphing.
   Default: 1. `/clouds morph` also sets it.
-- `clouds.interpolationTicks`: ticks between noise snapshots (1..1200, default 40). Changing it restarts the
-  snapshots. See Rendering.
+- `clouds.regionSpeed`: how fast the cloud regions move and age. 1 means at their own speed and lifetime; 0 keeps them
+  still. Default: 1.
+- `clouds.interpolationTicks`: ticks between noise snapshots (1..1200, default 40), a client setting. Changing it
+  restarts the snapshots. See Rendering.
 - `clouds.lodSize`: chunks per side of each LOD level (4..32, default 8). See Rendering.
 - `clouds.renderDistance`: cloud reach from the camera in voxels (32..3840, default 512), independent of
   LOD size. See Rendering.
@@ -187,11 +189,11 @@ incorrectly.
 
 ### Components and frame flow
 
-- `client/CloudRenderer` is called by the mixin. It owns the morph time, GPU timers, and programs compiled by
+- `client/CloudRenderer` is called by the mixin. It owns the clocks, GPU timers, and programs compiled by
   `client/Shaders`.
 - `CloudState` holds what shapes the clouds, which every player must share: the regions, the cloud types they use,
-  the seed, the noise choice, softness, drop-off and interpolation ticks. The renderer reads these only from it,
-  once per frame (`CloudRenderer.state`). Rendering settings (LOD size, distance, fades, cloud height) stay in
+  the seed, the noise choice, softness and drop-off. The renderer reads these only from it, once per frame
+  (`CloudRenderer.state`). Rendering settings (LOD size, distance, fades, interpolation ticks, cloud height) stay in
   `Config`; the morph time has its own sync.
   - On a remote server with the mod, the state is the server's last `CloudStateMessage`. A changed state regenerates
     the field; leaving the server goes back to the local config.
@@ -207,7 +209,7 @@ incorrectly.
   with two draws: opaque, then translucent.
 
 On the first frame, `CloudRenderer` checks for OpenGL 4.3, compiles programs, and creates the levels and mesh. A
-failure disables clouds for the session. Each frame, it pushes GL state, updates the levels to the current morph time
+failure disables clouds for the session. Each frame, it pushes GL state, updates the levels to the current clocks
 (`CloudLodLevel.update`), rebuilds the mesh if needed (`CloudMesh.build`), and draws it (`CloudMesh.draw`).
 
 Rendering uses Minecraft's matrices and cloud colour. The camera position comes from an interpolation of
@@ -462,34 +464,38 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
 
 ### Updates and morphing
 
-`CloudRenderer.fieldChanged()` causes both snapshots to regenerate completely, at the snapshot-grid times around the
-current morph time (see below). The whole field is remeshed on the next frame. Changing morph speed also restarts this
-process.
+`CloudRenderer.fieldChanged()` causes both snapshots to regenerate completely, at the snapshot-grid ticks around the
+current tick (see below). The whole field is remeshed on the next frame. Changing a speed also restarts this
+process: the snapshots ahead were generated for the old speed.
 
 `client/CloudTicker`, registered by `ClientProxy`, calls `CloudRenderer.tick()` once per FML client tick while a
-world is loaded and the game is not paused. At speed 1, morph time advances by 0.05 noise-time units per second of
-game time (0.0025 per tick). The client follows the server's `CloudTime`:
+world is loaded and the game is not paused. It counts the client's own ticks, which only place the snapshots, and
+advances the morph time by 0.05 noise-time units per second of game time at speed 1 (0.0025 per tick). The client
+follows the server's `CloudTime`:
 
 - Network messages are handled on the client thread; Minecraft 1.7.10 queues packets for the main loop. The client
-  uses the server's speed and eases a time difference by one tenth of the remaining difference each tick.
+  uses the server's speeds and eases a time difference by one tenth of the remaining difference each tick.
 - It jumps to server time and restarts snapshots on the first message from a server, after a speed change, or when
   the difference exceeds 100 ticks of morphing.
-- With no messages, as when the server lacks the mod, the client advances time using `Config.morphSpeed`. Leaving
-  the world resets that local time.
+- With no messages, as when the server lacks the mod, the client advances time using `Config.morphSpeed` and takes
+  `Config.regionSpeed`.
 
 `generate.comp` receives morph time as `uTime`: psrdnoise's gradient rotation in radians, or the 4D noise's fourth axis.
 To preserve float precision, time is folded into 0..1000 as a continuous triangle wave: it rises, then falls. Every 1000
 units (about 5.6 hours of play at the default speed), clouds morph backward for a while. With psrdnoise, rotation
 repeats every 2 pi, so the same shape returns about every 2 minutes at default speed.
 
-Snapshots are `Config.interpolationTicks` ticks apart (default 40) on a global grid of snapshot-step multiples.
-Clients with the same settings therefore interpolate between the same snapshots. A jump of more than one step
-restarts generation instead of catching up one snapshot at a time.
+Snapshots are `Config.interpolationTicks` of the client's ticks apart (default 40), on a grid of its multiples. Each
+one is generated at the morph time its tick will have (`CloudRenderer.morphTimeAt`), so the grid depends on neither
+speed. Clients with other settings, or ticks counted from another start, see the same clouds, only interpolated
+between other snapshots. A jump of more than one step restarts generation instead of catching up one snapshot at a
+time. While both the morph speed and the region speed
+are 0, the clouds do not change, and the snapshots stay as they are (`CloudRenderer.snapshotStep` is 0).
 
-While speed is nonzero, voxels are interpolated and the whole field is remeshed once per tick (20 times per second,
+While a speed is nonzero, voxels are interpolated and the whole field is remeshed once per tick (20 times per second,
 regardless of frame rate). The opacity change per tick is far below one R8 step. A third snapshot, one step after the
 second, is generated in whole workgroups of eight rows as the interval progresses. This spreads its cost across the
-interval. When morph time reaches the second snapshot, the three textures rotate: the old first becomes the new
+interval. When the ticks reach the second snapshot, the three textures rotate: the old first becomes the new
 third. Interpolation therefore always reads two complete snapshots.
 
 Lighting uses only a height ramp: `0.88 + 0.12 * smoothstep(height)`, multiplied by Minecraft's cloud colour.

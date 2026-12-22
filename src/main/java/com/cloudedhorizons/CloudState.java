@@ -12,10 +12,10 @@ import io.netty.buffer.ByteBuf;
 
 /**
  * What shapes the clouds, which every player must share to see the same clouds: the regions, the cloud types they
- * use, and the settings that change the noise and its snapshots. The server sends it to the clients
+ * use, and the settings that change the noise. The server sends it to the clients
  * ({@link com.cloudedhorizons.network.CloudStateMessage}); the renderer reads these only from here. Rendering settings
- * (LOD size, render distance, fades, cloud height) are not part of it and stay per client in {@link Config}; so does
- * the morph time, which has its own sync. Not changed after it is created.
+ * (LOD size, render distance, fades, interpolation ticks, cloud height) are not part of it and stay per client in
+ * {@link Config}; so does the morph time, which has its own sync. Not changed after it is created.
  */
 public final class CloudState {
 
@@ -27,17 +27,15 @@ public final class CloudState {
     public final boolean psrdNoise;
     public final double softness;
     public final double dropOff;
-    public final int interpolationTicks;
 
     public CloudState(List<CloudRegion> regions, Map<String, CloudType> types, int seed, boolean psrdNoise,
-            double softness, double dropOff, int interpolationTicks) {
+            double softness, double dropOff) {
         this.regions = regions;
         this.types = types;
         this.seed = seed;
         this.psrdNoise = psrdNoise;
         this.softness = softness;
         this.dropOff = dropOff;
-        this.interpolationTicks = interpolationTicks;
     }
 
     /**
@@ -54,8 +52,7 @@ public final class CloudState {
                 Config.seed,
                 Config.psrdNoise,
                 Config.softness,
-                Config.dropOff,
-                Config.interpolationTicks);
+                Config.dropOff);
     }
 
     /**
@@ -89,7 +86,6 @@ public final class CloudState {
         buf.writeBoolean(psrdNoise);
         buf.writeDouble(softness);
         buf.writeDouble(dropOff);
-        buf.writeInt(interpolationTicks);
     }
 
     /** Reads a state written by {@link #write}. Throws if a type is invalid ({@link CloudType#fromJson}). */
@@ -114,8 +110,7 @@ public final class CloudState {
         boolean psrdNoise = buf.readBoolean();
         double softness = buf.readDouble();
         double dropOff = buf.readDouble();
-        int interpolationTicks = buf.readInt();
-        return new CloudState(regions, types, seed, psrdNoise, softness, dropOff, interpolationTicks);
+        return new CloudState(regions, types, seed, psrdNoise, softness, dropOff);
     }
 
     /** The types as their ids and JSON, in order: CloudType has no equals of its own. */
@@ -138,12 +133,11 @@ public final class CloudState {
                 && seed == other.seed
                 && psrdNoise == other.psrdNoise
                 && softness == other.softness
-                && dropOff == other.dropOff
-                && interpolationTicks == other.interpolationTicks;
+                && dropOff == other.dropOff;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(regions, typesJson(), seed, psrdNoise, softness, dropOff, interpolationTicks);
+        return Objects.hash(regions, typesJson(), seed, psrdNoise, softness, dropOff);
     }
 }

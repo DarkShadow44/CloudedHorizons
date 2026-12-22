@@ -106,8 +106,8 @@ final class CloudLodLevel {
     private int activeZ0;
     private int activeX1;
     private int activeZ1;
-    /** The morph time of the last {@link #update}. */
-    private double morphTime;
+    /** The client's ticks at the last {@link #update} (see {@link CloudRenderer#snapshotStep}). */
+    private double ticks;
     /** Voxel field, R8, layout (x, z, y). */
     private int voxelTexture;
     /**
@@ -121,17 +121,17 @@ final class CloudLodLevel {
      */
     private int regionMapTexture;
     /**
-     * Three noise snapshots, R16F, layout (x, z, y): the summed noise at {@link #fromMorphTime} and
-     * {@link #toMorphTime}, both complete, which the voxels are interpolated between (see interpolate.comp), and the
-     * one after them at {@link #nextMorphTime}, generated a few rows per tick while the clouds morph ({@link #nextRows}
-     * done). When the morph time reaches the second, they move on by one: the third must be complete by then.
+     * Three noise snapshots, R16F, layout (x, z, y): the summed noise at the ticks {@link #fromTick} and
+     * {@link #toTick}, both complete, which the voxels are interpolated between (see interpolate.comp), and the one
+     * after them at {@link #nextTick}, generated a few rows per tick while the clouds morph ({@link #nextRows} done).
+     * When the clock reaches the second, they move on by one: the third must be complete by then.
      */
     private int noiseFromTexture;
     private int noiseToTexture;
     private int noiseNextTexture;
-    private double fromMorphTime;
-    private double toMorphTime;
-    private double nextMorphTime;
+    private double fromTick;
+    private double toTick;
+    private double nextTick;
     private int nextRows;
     /** The level's chunks, in the mesher's chunk order (row by row along X). */
     private CloudChunk[] chunks;
@@ -293,9 +293,9 @@ final class CloudLodLevel {
         }
         CloudRenderer.GENERATE_TIMER.begin();
         for (int[] piece : missing) {
-            generate(noiseFromTexture, fromMorphTime, piece);
-            generate(noiseToTexture, toMorphTime, piece);
-            generate(noiseNextTexture, nextMorphTime, piece);
+            generate(noiseFromTexture, fromTick, piece);
+            generate(noiseToTexture, toTick, piece);
+            generate(noiseNextTexture, nextTick, piece);
         }
         CloudRenderer.GENERATE_TIMER.end();
         return true;
@@ -349,13 +349,14 @@ final class CloudLodLevel {
     }
 
     /**
-     * Brings the level up to the morph time before it is drawn: after a setting or the regions changed, generates the
-     * snapshots from scratch; otherwise generates what a move of the level or of the hole around the camera (world
-     * coordinates) added, and after the morph time advanced ({@code morphed}), continues the snapshots. The voxels are
-     * interpolated when anything changed. Returns whether they changed, so the mesh must be rebuilt.
+     * Brings the level up to the client's ticks ({@code tick}) before it is drawn: after a setting or the regions
+     * changed, generates the snapshots from scratch; otherwise generates what a move of the level or of the hole around
+     * the camera (world coordinates) added, and after the clouds changed with the ticks ({@code morphed}), continues
+     * the snapshots. The voxels are interpolated when anything changed. Returns whether they changed, so the mesh must be
+     * rebuilt.
      */
-    boolean update(double time, boolean morphed, List<CloudRegion> newRegions, double cameraX, double cameraZ) {
-        morphTime = time;
+    boolean update(double tick, boolean morphed, List<CloudRegion> newRegions, double cameraX, double cameraZ) {
+        ticks = tick;
         setHole(cameraX, cameraZ);
         if (!newRegions.equals(regions)) {
             setRegions(newRegions);
@@ -489,37 +490,38 @@ final class CloudLodLevel {
     }
 
     private double interpolationFactor() {
-        double span = toMorphTime - fromMorphTime;
-        return span == 0.0D ? 0.0D : (morphTime - fromMorphTime) / span;
+        double span = toTick - fromTick;
+        return span == 0.0D ? 0.0D : (ticks - fromTick) / span;
     }
 
     /**
-     * Generates the first two snapshots completely, around the current morph time, and starts the third; after a
-     * setting changed. The snapshots are on a global grid of snapshot steps, not where the morph time happens to be, so
-     * every client interpolates between the same snapshots and sees the same clouds.
+     * Generates the first two snapshots completely, around the current tick, and starts the third; after a
+     * setting changed. The snapshots are on a grid of snapshot steps, not where the clock happens to be, so they stay
+     * evenly spaced. Each is generated at the morph time of its tick, so clients with other steps see the same clouds,
+     * only interpolated between other snapshots.
      */
     private void startSnapshots() {
         double step = CloudRenderer.snapshotStep();
-        fromMorphTime = step == 0.0D ? morphTime : Math.floor(morphTime / step) * step;
-        toMorphTime = fromMorphTime + step;
-        nextMorphTime = toMorphTime + step;
+        fromTick = step == 0.0D ? ticks : Math.floor(ticks / step) * step;
+        toTick = fromTick + step;
+        nextTick = toTick + step;
         CloudRenderer.GENERATE_TIMER.begin();
-        generateRows(noiseFromTexture, fromMorphTime, activeZ0, activeZ1);
-        generateRows(noiseToTexture, toMorphTime, activeZ0, activeZ1);
+        generateRows(noiseFromTexture, fromTick, activeZ0, activeZ1);
+        generateRows(noiseToTexture, toTick, activeZ0, activeZ1);
         CloudRenderer.GENERATE_TIMER.end();
         nextRows = activeZ0;
         markValid();
     }
 
     /**
-     * After the morph time advanced: generates the third snapshot as far as the interval has progressed, so it is
-     * spread evenly over the interval's ticks, and moves on to the next interval when the morph time reaches the
+     * After the clouds changed with the clock: generates the third snapshot as far as the interval has progressed, so
+     * it is spread evenly over the interval's ticks, and moves on to the next interval when the clock reaches the
      * second.
      */
     private void advanceSnapshots() {
         double factor = interpolationFactor();
         if (factor < 0.0D || factor >= 2.0D) {
-            // The morph time went backwards past the first snapshot, or jumped ahead by more than a step; start over
+            // The clock went backwards past the first snapshot, or jumped ahead by more than a step; start over
             // from here instead of catching up snapshot by snapshot.
             startSnapshots();
             return;
@@ -527,44 +529,44 @@ final class CloudLodLevel {
         CloudRenderer.GENERATE_TIMER.begin();
         while (factor >= 1.0D) {
             // Finish the third snapshot and move on by one; the old first one is free for the new third.
-            generateRows(noiseNextTexture, nextMorphTime, nextRows, activeZ1);
+            generateRows(noiseNextTexture, nextTick, nextRows, activeZ1);
             int texture = noiseFromTexture;
             noiseFromTexture = noiseToTexture;
             noiseToTexture = noiseNextTexture;
             noiseNextTexture = texture;
-            fromMorphTime = toMorphTime;
-            toMorphTime = nextMorphTime;
-            nextMorphTime = toMorphTime + CloudRenderer.snapshotStep();
+            fromTick = toTick;
+            toTick = nextTick;
+            nextTick = toTick + CloudRenderer.snapshotStep();
             nextRows = activeZ0;
             factor = interpolationFactor();
         }
         // Whole workgroups of rows (8, see generate.comp).
         int rows = Math.min(activeZ1, activeZ0 + (int) Math.ceil(factor * (activeZ1 - activeZ0) / 8.0D) * 8);
-        generateRows(noiseNextTexture, nextMorphTime, nextRows, rows);
+        generateRows(noiseNextTexture, nextTick, nextRows, rows);
         nextRows = Math.max(nextRows, rows);
         CloudRenderer.GENERATE_TIMER.end();
     }
 
     /**
-     * Writes the noise snapshot for a morph time into a noise texture, for the Z rows from {@code firstRow} up to (not
+     * Writes the noise snapshot for a tick into a noise texture, for the Z rows from {@code firstRow} up to (not
      * including) {@code endRow}, both multiples of 8 (see generate.comp), across the generated X range, except the
      * hole.
      */
-    private void generateRows(int texture, double snapshotMorphTime, int firstRow, int endRow) {
+    private void generateRows(int texture, double snapshotTick, int firstRow, int endRow) {
         for (int[] piece : subtract(new int[] { activeX0, firstRow, activeX1, endRow }, hole)) {
-            generate(texture, snapshotMorphTime, piece);
+            generate(texture, snapshotTick, piece);
         }
     }
 
-    private void generate(int texture, double snapshotMorphTime, int[] rect) {
-        generate(texture, snapshotMorphTime, rect[0], rect[1], rect[2], rect[3]);
+    private void generate(int texture, double snapshotTick, int[] rect) {
+        generate(texture, snapshotTick, rect[0], rect[1], rect[2], rect[3]);
     }
 
     /**
-     * Writes the noise snapshot for a morph time into a noise texture, for the level's voxels (x0, z0) up to (not
-     * including) (x1, z1), all multiples of 8 (see generate.comp).
+     * Writes the noise snapshot for a tick into a noise texture, for the level's voxels (x0, z0) up to (not
+     * including) (x1, z1), all multiples of 8 (see generate.comp). The noise is at the morph time of that tick.
      */
-    private void generate(int texture, double snapshotMorphTime, int x0, int z0, int x1, int z1) {
+    private void generate(int texture, double snapshotTick, int x0, int z0, int x1, int z1) {
         if (x1 <= x0 || z1 <= z0) {
             return;
         }
@@ -574,7 +576,7 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(0, texture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(1, regionMapTexture, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32UI);
         GL20.glUseProgram(program);
-        float noiseTime = (float) CloudRenderer.noiseTime(snapshotMorphTime);
+        float noiseTime = (float) CloudRenderer.noiseTime(CloudRenderer.morphTimeAt(snapshotTick));
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uTime"), noiseTime);
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), x0, z0);
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
