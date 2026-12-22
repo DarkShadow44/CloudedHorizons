@@ -106,18 +106,20 @@ of the cloud state must come from the server too; today each client still uses i
   own projections and depth; check how clouds and DH terrain occlude each other. Shader packs that linearise depth
   with their own `far` uniform may also disagree with the moved far plane.
 
-## Open questions
-
-- Outside its height band a layer stays at its minimum (`offset - |multiplier|`); fade it to 0 instead? Upstream Simple
-  Clouds probably does; its positive-offset types are solid with the minimum.
-
 ## Later
 
-- [ ] Tall clouds (towers): each cloud field decides how tall it is. To keep tall fields cheap, give each chunk a
-  vertical extent from the cloud model's 2D shape (coverage, base and top height), and generate and mesh only up to it,
-  as one indirect dispatch over (chunk, layer slab) items. Textures stay dense (memory is not the problem: 128 layers at
-  level 0 is 8 MB). If memory gets tight later: vertical sections in a brick atlas. Faces already hold up to 256
-  layers.
+- [ ] Tall clouds (towers), up to 256 voxels (the face encoding's limit), step by step:
+  - [x] Layers add nothing outside their bands, and below the lowest band and above the highest one there is no
+    cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
+  - [ ] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
+    256). Count faces with an atomic counter, drop the ones past the budget and report it.
+  - [ ] The field height follows the type: its highest band top, rounded up to a multiple of 32 voxels, at most 256.
+    A change recreates the levels. The light's depth stays measured in 32 voxels, not the field height, so taller
+    fields do not shade lighter.
+  - [ ] Per-chunk tops: generate and mesh each chunk only up to the top of the types in its columns, as one indirect
+    dispatch over (chunk, layer slab) items. Pays off only with several types or regions. Textures stay dense
+    (memory is not the problem); if it gets tight, vertical sections in a brick atlas.
+  - Base height per type comes after the field height, as its own step.
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far): how heavily the clouds rain and
   whether they thunder, weakening towards the cloud's edge; a region may vary it later. Wind per cloud as well (from
   the `rain` branch Todo).

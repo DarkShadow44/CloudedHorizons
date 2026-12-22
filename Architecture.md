@@ -296,13 +296,19 @@ Generation has two steps:
 
 Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the voxel
 centre (positions and scales in voxels). Layers have separate height bands (`uLayerBand`) above the field bottom at
-`Config.cloudHeight`. Moving that height moves every band together. Within a band's top and bottom fade distances, its
-contribution falls linearly to `offset - |multiplier|`. It stays at that minimum outside the band; portions of a band
-outside the field are cut off.
+`Config.cloudHeight`. Moving that height moves every band together.
 
-Near the cloud region's edge, summed noise fades linearly to the sum of the layers' minimums. `uDropOff` sets the
-width inside the edge, and `uRegionUnits` gives the region in voxels. A zero drop-off makes a hard cut. The fade thins
-clouds instead of slicing them. A cloud type whose minimum remains above the cutoff stays solid up to the edge.
+- Within a band's top and bottom fade distances, a layer's contribution falls linearly to 0.
+- Outside its band, a layer adds nothing.
+- Below the lowest band and above the highest one there is no cloud (`EMPTY`, far below any cutoff). Otherwise a
+  negative cutoff would make the layers' sum of 0 solid there. `CloudType.bottom()`/`top()` give that extent
+  (`uExtent`); a gap between two bands is inside it, so it sums to 0 there.
+- Portions of a band outside the field are cut off.
+
+Near the cloud region's edge, summed noise fades linearly to the sum of the layers' minimums (`offset - |multiplier|`,
+faded like the layers). `uDropOff` sets the width inside the edge, and `uRegionUnits` gives the region in voxels. A
+zero drop-off makes a hard cut. The fade thins clouds instead of slicing them. A cloud type whose minimum remains
+above the cutoff stays solid up to the edge.
 
 `Config.psrdNoise` selects one of two functions in `noise.glsl` for all layers:
 

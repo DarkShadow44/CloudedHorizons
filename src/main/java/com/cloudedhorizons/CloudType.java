@@ -50,6 +50,24 @@ public final class CloudType {
         return c;
     }
 
+    /** Bottom of the lowest layer band, in voxels above the global cloud height: no cloud below it. */
+    public double bottom() {
+        double bottom = Double.POSITIVE_INFINITY;
+        for (NoiseLayer layer : noiseLayers) {
+            bottom = Math.min(bottom, layer.bottom);
+        }
+        return bottom;
+    }
+
+    /** Top of the highest layer band, in voxels above the global cloud height: no cloud above it. */
+    public double top() {
+        double top = Double.NEGATIVE_INFINITY;
+        for (NoiseLayer layer : noiseLayers) {
+            top = Math.max(top, layer.bottom + layer.height);
+        }
+        return top;
+    }
+
     public String toJson() {
         return GSON.toJson(this);
     }

@@ -4,10 +4,11 @@
 // a snapshot can be spread over several ticks.
 // interpolate.comp turns two snapshots into opacity. The noise is the sum of up to MAX_NOISE_LAYERS layers of simplex
 // noise, each with its own scale, multiplier and offset. Positions and scales are in voxels; a voxel of LOD level L
-// is 2^L level-0 voxels (uVoxelUnits), so every level samples the same noise at its voxel centres. Towards the cloud
-// region's edge, the summed noise falls linearly to its minimum over uDropOff, so the clouds thin out instead of being
-// cut off. The snapshot holds the noise minus the cloud type's cutoff, so a voxel is cloud where it is above 0. Linked
-// together with noise.glsl.
+// is 2^L level-0 voxels (uVoxelUnits), so every level samples the same noise at its voxel centres. Each layer adds
+// only inside its height band, and below the lowest band and above the highest one there is no cloud. Towards the
+// cloud region's edge, the summed noise falls linearly to its minimum over uDropOff, so the clouds thin out instead
+// of being cut off. The snapshot holds the noise minus the cloud type's cutoff, so a voxel is cloud where it is above
+// 0. Linked together with noise.glsl.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
 layout(binding = 0, r16f) uniform writeonly image3D uNoise; // layout (x, z, y)
@@ -29,20 +30,35 @@ uniform vec2 uLayerMulOffset[MAX_NOISE_LAYERS]; // layer value = noise * x + y
 uniform vec2 uLayerBand[MAX_NOISE_LAYERS];      // height band in voxels: bottom above the field bottom (x), height (y)
 uniform vec2 uLayerFade[MAX_NOISE_LAYERS];      // fall-off in voxels inside the band's bottom (x) and top (y)
 uniform float uCutoff; // the cloud type's cutoff, subtracted from the summed noise
+uniform vec2 uExtent;  // the cloud type's lowest band bottom (x) and highest band top (y), in voxels
 
 uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in level-0 voxels
 uniform float uVoxelUnits; // the level's voxel size in level-0 voxels
 uniform vec4 uRegionUnits; // the cloud region in voxels (min x, min z, max x, max z)
 uniform float uDropOff;    // fall-off in voxels inside the region's edge
 
+// Stored outside the type's extent: far below any cutoff and shell, so no cloud even with a negative cutoff, which a
+// sum of 0 would be above.
+const float EMPTY = -1000.0;
+
 void main() {
     ivec3 voxel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y) in the level
     ivec3 texel = ivec3((voxel.xy + uWrap) % uSize, voxel.z);
     // Voxel centre in level-0 voxels (x, y, z); the level's origin is a whole number of its voxels.
     vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(voxel.xzy) + 0.5) * uVoxelUnits;
+    if (centre.y < uExtent.x || centre.y > uExtent.y) {
+        imageStore(uNoise, texel, vec4(EMPTY));
+        return;
+    }
     float noise = 0.0;
     float minimum = 0.0;
     for (int i = 0; i < uNoiseLayers; i++) {
+        // Linear fall-off to 0 at the band's bottom and top, 0 outside the band. A fade of 0 divides by the tiny
+        // epsilon instead, which cuts the layer off flat at the band's edges.
+        vec2 band = uLayerBand[i];
+        vec2 edge = vec2(centre.y - band.x, band.x + band.y - centre.y);
+        if (edge.x < 0.0 || edge.y < 0.0) continue;
+        float fade = clamp(min(edge.x / max(uLayerFade[i].x, 1e-6), edge.y / max(uLayerFade[i].y, 1e-6)), 0.0, 1.0);
         vec2 mulOffset = uLayerMulOffset[i];
         vec3 p = centre / uLayerScale[i] + uSeedOffset;
         float n;
@@ -51,15 +67,8 @@ void main() {
         } else {
             n = snoise4(vec4(p, uTime));
         }
-        float value = n * mulOffset.x + mulOffset.y;
-        // Linear fall-off to the layer's minimum at its band's bottom and top, kept outside the band. A fade of 0
-        // divides by the tiny epsilon instead, which cuts the layer off flat at the band's edges.
-        vec2 band = uLayerBand[i];
-        vec2 edge = vec2(centre.y - band.x, band.x + band.y - centre.y) / max(uLayerFade[i], vec2(1e-6));
-        float fade = clamp(min(edge.x, edge.y), 0.0, 1.0);
-        float layerMinimum = mulOffset.y - abs(mulOffset.x);
-        noise += mix(layerMinimum, value, fade);
-        minimum += layerMinimum;
+        noise += (n * mulOffset.x + mulOffset.y) * fade;
+        minimum += (mulOffset.y - abs(mulOffset.x)) * fade;
     }
     // Linear fall-off to the summed minimum towards the region's edge, the same way; a drop-off of 0 is a hard cut.
     vec2 low = centre.xz - uRegionUnits.xy;
