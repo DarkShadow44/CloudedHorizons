@@ -12,9 +12,10 @@ import org.lwjgl.opengl.GL43;
 import com.cloudedhorizons.CloudRegion;
 
 /**
- * The cloud regions for resolve.comp and generate.comp, in one storage buffer, in priority order: each region's
- * rectangle and the index of its type among the uploaded types ({@link CloudTypeBuffers}). Written only when the
- * regions or the types change. The layout is std430 with only vec4/ivec4 fields; it must match both shaders.
+ * The cloud regions for resolve.comp and generate.comp, in one storage buffer, in priority order, as they are at one
+ * tick (a snapshot's): each region's rectangle, the offset its noise has moved by, and the index of its type among
+ * the uploaded types ({@link CloudTypeBuffers}). Written before each generation whose tick or regions differ from the
+ * last upload. The layout is std430 with only vec4/ivec4 fields; it must match both shaders.
  */
 final class CloudRegionBuffer {
 
@@ -23,26 +24,47 @@ final class CloudRegionBuffer {
     /** At most 255 regions: the region map stores a region's index in 8 bits, 255 meaning none (see resolve.comp). */
     static final int MAX_REGIONS = 255;
 
-    /** Bytes per region: rectangle (min x, min z, max x, max z, in voxels) and type (index, unused, unused, unused). */
-    private static final int REGION_BYTES = 32;
+    /**
+     * Bytes per region: rectangle (min x, min z, max x, max z, in voxels), noise offset (x, z, unused, unused, in
+     * voxels) and type (index, unused, unused, unused).
+     */
+    private static final int REGION_BYTES = 48;
 
     private final int buffer = GL15.glGenBuffers();
+    /** The regions and tick of the last upload, to skip the same one again; null for none or after a type change. */
+    private List<CloudRegion> uploadedRegions;
+    private double uploadedTick;
+
+    /** The next {@link #upload} writes the buffer even for the same regions and tick: the types changed. */
+    void invalidate() {
+        uploadedRegions = null;
+    }
 
     /**
-     * Replaces the buffer's contents with the regions, in their order, each with the index of its type in
-     * {@code typeIds} (the ids of the uploaded types, in their order). Regions whose type is not among them are left
-     * out, and so are those past {@link #MAX_REGIONS}.
+     * Fills the buffer with the regions as they are at the given tick ({@link CloudRenderer#regionAgeAt}), in their
+     * order, each with the index of its type in {@code typeIds} (the ids of the uploaded types, in their order).
+     * Regions whose lifetime is over at that tick are left out, and so are those whose type is not uploaded and those
+     * past {@link #MAX_REGIONS}.
      */
-    void upload(List<CloudRegion> regions, List<String> typeIds) {
+    void upload(List<CloudRegion> regions, List<String> typeIds, double tick) {
+        if (regions == uploadedRegions && tick == uploadedTick) {
+            return;
+        }
+        uploadedRegions = regions;
+        uploadedTick = tick;
         // At least one entry: an empty buffer cannot be bound. The unused entries stay 0, an empty rectangle.
         ByteBuffer data = GLAllocation.createDirectByteBuffer(Math.max(1, regions.size()) * REGION_BYTES);
         int count = 0;
         for (CloudRegion region : regions) {
             int type = typeIds.indexOf(region.typeId);
-            if (type < 0 || count >= MAX_REGIONS) {
+            double age = CloudRenderer.regionAgeAt(region, tick);
+            if (type < 0 || count >= MAX_REGIONS || region.expiredAt(age)) {
                 continue;
             }
-            data.putFloat(region.minX).putFloat(region.minZ).putFloat(region.maxX()).putFloat(region.maxZ());
+            double[] rect = region.rectAt(age, false);
+            data.putFloat((float) rect[0]).putFloat((float) rect[1]).putFloat((float) rect[2]).putFloat((float) rect[3]);
+            data.putFloat((float) region.offsetXAt(age)).putFloat((float) region.offsetZAt(age)).putFloat(0.0F)
+                    .putFloat(0.0F);
             data.putInt(type).putInt(0).putInt(0).putInt(0);
             count++;
         }

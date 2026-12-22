@@ -39,10 +39,12 @@ struct CloudType {
 };
 layout(std430, binding = 0) readonly buffer NoiseLayers { NoiseLayer noiseLayers[]; };
 layout(std430, binding = 1) readonly buffer CloudTypes { CloudType cloudTypes[]; };
-// The cloud regions (CloudRegionBuffer), in priority order; the region map holds indices into them.
+// The cloud regions (CloudRegionBuffer) at the snapshot's tick, in priority order; the region map holds indices into
+// them.
 struct Region {
-    vec4 rect;  // min x, min z, max x, max z, in voxels
-    ivec4 type; // index of the cloud type in cloudTypes (x)
+    vec4 rect;   // min x, min z, max x, max z, in voxels
+    vec4 offset; // how far the region has moved (x, z), in voxels: its noise moves with it
+    ivec4 type;  // index of the cloud type in cloudTypes (x)
 };
 layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
 
@@ -68,7 +70,11 @@ void main() {
         imageStore(uNoise, texel, vec4(EMPTY));
         return;
     }
-    CloudType type = cloudTypes[regions[primary].type.x];
+    Region region = regions[primary];
+    CloudType type = cloudTypes[region.type.x];
+    // Where the region's noise is sampled: it moves with the region, so its clouds keep their shape while it travels.
+    // The height bands stay at the voxel's own height.
+    vec3 noiseCentre = centre - vec3(region.offset.x, 0.0, region.offset.y);
     if (centre.y < type.extent.y || centre.y > type.extent.z) {
         imageStore(uNoise, texel, vec4(EMPTY));
         return;
@@ -84,7 +90,7 @@ void main() {
         if (edge.x < 0.0 || edge.y < 0.0) continue;
         float fade = clamp(min(edge.x / max(band.z, 1e-6), edge.y / max(band.w, 1e-6)), 0.0, 1.0);
         vec2 mulOffset = layer.value.xy;
-        vec3 p = centre / layer.scale.xyz + uSeedOffset;
+        vec3 p = noiseCentre / layer.scale.xyz + uSeedOffset;
         float n;
         if (uPsrdNoise) {
             n = snoise3(p, uTime);

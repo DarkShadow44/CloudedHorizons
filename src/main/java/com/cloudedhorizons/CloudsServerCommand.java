@@ -17,12 +17,22 @@ import net.minecraft.util.ChunkCoordinates;
  */
 public final class CloudsServerCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <spawn [type] [x z] [sizeX sizeZ] | info | remove [all] | morph [speed] | seed [seed]>";
+    private static final String USAGE = "/clouds <spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed] | info | remove [all] | morph [speed] | seed [seed]>";
 
     /** Default region size in world coordinates. */
     private static final int DEFAULT_SIZE = 1000;
     /** Largest region size in world coordinates. */
     private static final int MAX_SIZE = 65536;
+    /** Default lifetime in ticks: one Minecraft day. */
+    private static final int DEFAULT_LIFETIME = 24000;
+    /**
+     * Default speed in world coordinates per second: about vanilla's cloud drift (0.03 per tick). Much faster than
+     * about 4 per second, a region moves more than a voxel between two snapshots (at 40 ticks), and the interpolation
+     * cross-fades it instead of moving it.
+     */
+    private static final double DEFAULT_SPEED = 0.6D;
+    /** Largest speed in world coordinates per second. */
+    private static final double MAX_SPEED = 100.0D;
 
     @Override
     public String getCommandName() {
@@ -45,7 +55,7 @@ public final class CloudsServerCommand extends CommandBase {
             throw new WrongUsageException(USAGE);
         }
         // The parse methods throw a NumberInvalidException, which Minecraft reports in chat.
-        if ("spawn".equalsIgnoreCase(args[0]) && args.length <= 6) {
+        if ("spawn".equalsIgnoreCase(args[0]) && args.length <= 10) {
             spawn(sender, args);
         } else if ("info".equalsIgnoreCase(args[0]) && args.length == 1) {
             info(sender);
@@ -82,9 +92,13 @@ public final class CloudsServerCommand extends CommandBase {
     }
 
     /**
-     * {@code spawn [type] [x z] [sizeX sizeZ]}: a region on top of the others, centred on x and z (default: the
-     * sender's position; {@code ~} for relative coordinates), of the given size (default {@link #DEFAULT_SIZE}), of the
-     * type (default: the server's {@link Config#cloudTypeId}).
+     * {@code spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]}: a region on top of the
+     * others, of the type (default: the server's {@link Config#cloudTypeId}), centred on x and z (default: the
+     * sender's position; {@code ~} for relative coordinates), of the given size (default {@link #DEFAULT_SIZE}). It
+     * lives for the lifetime in ticks (default {@link #DEFAULT_LIFETIME}, 0 for ever), grows and shrinks over the grow
+     * time in ticks (default 0), and moves in the direction in degrees like a yaw (default {@code random}) at the speed
+     * in world coordinates per second (default {@link #DEFAULT_SPEED}). Lifetime, grow time and speed are scaled by
+     * {@link Config#regionSpeed}.
      */
     private static void spawn(ICommandSender sender, String[] args) {
         if (args.length == 3 || args.length == 5) {
@@ -99,13 +113,23 @@ public final class CloudsServerCommand extends CommandBase {
         double z = args.length > 3 ? func_110666_a(sender, position[1], args[3]) : position[1];
         int sizeX = args.length > 4 ? parseIntBounded(sender, args[4], CloudRegion.VOXEL_SIZE, MAX_SIZE) : DEFAULT_SIZE;
         int sizeZ = args.length > 5 ? parseIntBounded(sender, args[5], CloudRegion.VOXEL_SIZE, MAX_SIZE) : DEFAULT_SIZE;
+        int lifetime = args.length > 6 ? parseIntWithMin(sender, args[6], 0) : DEFAULT_LIFETIME;
+        int growTime = args.length > 7 ? parseIntWithMin(sender, args[7], 0) : 0;
+        double direction;
+        if (args.length > 8 && !"random".equalsIgnoreCase(args[8])) {
+            direction = parseDouble(sender, args[8]);
+        } else {
+            direction = sender.getEntityWorld().rand.nextDouble() * 360.0D;
+        }
+        double speed = args.length > 9 ? parseDoubleBounded(sender, args[9], 0.0D, MAX_SPEED) : DEFAULT_SPEED;
         CloudRegions regions = CloudRegions.get(sender.getEntityWorld());
         if (regions.list().size() >= CloudRegions.MAX_REGIONS) {
             throw new CommandException("This dimension has the most cloud regions: " + CloudRegions.MAX_REGIONS);
         }
-        regions.add(CloudRegion.around(typeId, x, z, sizeX, sizeZ));
+        regions.add(CloudRegion.spawn(typeId, x, z, sizeX, sizeZ, lifetime, growTime, direction, speed / 20.0D));
         reply(sender, "Spawned " + typeId + " clouds at " + Math.round(x) + ", " + Math.round(z) + ", " + sizeX
-                + " x " + sizeZ);
+                + " x " + sizeZ + ", for " + (lifetime == 0 ? "ever" : lifetime + " ticks") + ", towards "
+                + Math.round(direction) + " degrees at " + speed + " per second");
     }
 
     /** Lists the regions above the sender, the topmost last. */
@@ -119,10 +143,15 @@ public final class CloudsServerCommand extends CommandBase {
                 continue;
             }
             int size = CloudRegion.VOXEL_SIZE;
-            long centreX = Math.round((region.minX + region.sizeX / 2.0D) * size);
-            long centreZ = Math.round((region.minZ + region.sizeZ / 2.0D) * size);
+            double[] rect = region.rectAt(region.age, false);
+            long centreX = Math.round((rect[0] + rect[2]) / 2.0D * size);
+            long centreZ = Math.round((rect[1] + rect[3]) / 2.0D * size);
+            String life = region.lifetime > 0.0D ? Math.round(region.age) + " of " + Math.round(region.lifetime)
+                    : Math.round(region.age) + " (for ever)";
             reply(sender, "#" + (i + 1) + ": " + region.typeId + " at " + centreX + ", " + centreZ + ", "
-                    + region.sizeX * size + " x " + region.sizeZ * size);
+                    + Math.round((rect[2] - rect[0]) * size) + " x " + Math.round((rect[3] - rect[1]) * size)
+                    + ", age " + life + ", towards " + Math.round(region.direction) + " degrees at "
+                    + region.speed * size * 20.0D + " per second");
             count++;
         }
         if (count == 0) {

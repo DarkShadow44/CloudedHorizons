@@ -79,10 +79,14 @@ public final class CloudRenderer {
     static CloudState state;
     /** The last cloud state from the server, of the player's dimension; null without one (a server without the mod). */
     private static CloudState serverState;
+    /** The tick {@link #serverState} arrived at. */
+    private static double stateTick;
     /** The cloud types for generate.comp: those of {@link #state}, in its order. */
     static CloudTypeBuffers types;
-    /** The cloud regions for resolve.comp and generate.comp ({@link #regions}). */
+    /** The cloud regions for resolve.comp and generate.comp, at a snapshot's tick. */
     static CloudRegionBuffer regionBuffer;
+    /** The ids of the uploaded types, in their order: the regions refer to the types by their index in it. */
+    static List<String> typeIds = new ArrayList<>();
     /** Set by {@link #fieldChanged()}: the types and regions are uploaded again before the levels generate. */
     private static boolean typesChanged = true;
     /** A blend distance in blocks beyond any level: the coarsest level never fades out, the finest never in.
@@ -100,8 +104,6 @@ public final class CloudRenderer {
      */
     private static int levelSize;
     private static int levelDistance;
-    /** The cloud regions as last uploaded, in priority order; null before the first frame. */
-    private static List<CloudRegion> regions;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
     /**
@@ -144,7 +146,7 @@ public final class CloudRenderer {
     public static float getRequiredFarPlane() {
         EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
         CloudLodLevel level = levels == null ? null : levels[levels.length - 1];
-        int[] bounds = regions == null ? null : CloudRegion.bounds(regions);
+        int[] bounds = state == null ? null : regionBounds(state.regions, ticks, ticks);
         if (!Config.enabled || failed || camera == null || level == null || bounds == null) {
             return 0.0F;
         }
@@ -266,17 +268,17 @@ public final class CloudRenderer {
                 return false;
             }
         }
+        // Always the newest state, even an equal one: its regions' ages count from when it arrived (stateTick).
         CloudState newState = currentState();
         if (!newState.equals(state)) {
-            state = newState;
             fieldChanged();
         }
-        if (typesChanged || !state.regions.equals(regions)) {
-            // The regions refer to the types by their index in the uploaded list.
+        state = newState;
+        if (typesChanged) {
             typesChanged = false;
-            regions = state.regions;
             types.upload(new ArrayList<>(state.types.values()));
-            regionBuffer.upload(regions, new ArrayList<>(state.types.keySet()));
+            typeIds = new ArrayList<>(state.types.keySet());
+            regionBuffer.invalidate();
         }
         if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance) {
             try {
@@ -298,7 +300,7 @@ public final class CloudRenderer {
         setBlendBands();
         for (CloudLodLevel level : levels) {
             level.follow(followX, followZ);
-            voxelsChanged |= level.update(ticks, morphed, regions, followX, followZ);
+            voxelsChanged |= level.update(ticks, morphed, state.regions, followX, followZ);
         }
         boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
                 || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE;
@@ -343,7 +345,7 @@ public final class CloudRenderer {
                 return;
             }
             // Without regions there are no clouds to orbit: only the sky.
-            int[] bounds = CloudRegion.bounds(regions);
+            int[] bounds = regionBounds(state.regions, ticks, ticks);
             if (bounds == null) {
                 return;
             }
@@ -576,9 +578,13 @@ public final class CloudRenderer {
         }
     }
 
-    /** A cloud state from the server arrived: the clouds take it from the next frame on (see {@link #currentState}). */
+    /**
+     * A cloud state from the server arrived: the clouds take it from the next frame on (see {@link #currentState}). Its
+     * regions' ages are as they were when it was sent; they count on from this tick (see {@link #regionAgeAt}).
+     */
     public static void receiveCloudState(CloudState state) {
         serverState = state;
+        stateTick = ticks;
     }
 
     /** Whether the server has the mod: it sent a cloud state. */
@@ -628,6 +634,44 @@ public final class CloudRenderer {
      */
     static double snapshotStep() {
         return morphSpeed() != 0.0D || regionSpeed() != 0.0D ? Config.interpolationTicks : 0.0D;
+    }
+
+    /**
+     * A region's age at one of this client's ticks: its age in the state, which counts on by the region speed from the
+     * tick the state arrived. The server sends the state again with every morph time message, so it stays in step.
+     */
+    static double regionAgeAt(CloudRegion region, double tick) {
+        return region.age + (tick - stateTick) * regionSpeed();
+    }
+
+    /**
+     * The smallest rectangle in voxels (min x, min z, max x, max z, rounded out to whole voxels) around the living
+     * regions at full size at two of this client's ticks, so also at every tick between them: a region moves in a
+     * straight line. Null when none lives at either.
+     */
+    static int[] regionBounds(List<CloudRegion> regions, double fromTick, double toTick) {
+        double[] bounds = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+                Double.NEGATIVE_INFINITY };
+        boolean any = false;
+        for (CloudRegion region : regions) {
+            for (double tick : new double[] { fromTick, toTick }) {
+                double age = regionAgeAt(region, tick);
+                if (region.expiredAt(age)) {
+                    continue;
+                }
+                double[] rect = region.rectAt(age, true);
+                bounds[0] = Math.min(bounds[0], rect[0]);
+                bounds[1] = Math.min(bounds[1], rect[1]);
+                bounds[2] = Math.max(bounds[2], rect[2]);
+                bounds[3] = Math.max(bounds[3], rect[3]);
+                any = true;
+            }
+        }
+        if (!any) {
+            return null;
+        }
+        return new int[] { (int) Math.floor(bounds[0]), (int) Math.floor(bounds[1]), (int) Math.ceil(bounds[2]),
+                (int) Math.ceil(bounds[3]) };
     }
 
     /**

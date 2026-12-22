@@ -90,6 +90,11 @@ public final class CloudState {
             buf.writeInt(region.minZ);
             buf.writeInt(region.sizeX);
             buf.writeInt(region.sizeZ);
+            buf.writeDouble(region.age);
+            buf.writeDouble(region.direction);
+            buf.writeDouble(region.speed);
+            buf.writeDouble(region.lifetime);
+            buf.writeDouble(region.growTime);
         }
         buf.writeInt(types.size());
         for (Map.Entry<String, CloudType> entry : types.entrySet()) {
@@ -112,7 +117,12 @@ public final class CloudState {
             int minZ = buf.readInt();
             int sizeX = buf.readInt();
             int sizeZ = buf.readInt();
-            regions.add(new CloudRegion(typeId, minX, minZ, sizeX, sizeZ));
+            double age = buf.readDouble();
+            double direction = buf.readDouble();
+            double speed = buf.readDouble();
+            double lifetime = buf.readDouble();
+            double growTime = buf.readDouble();
+            regions.add(new CloudRegion(typeId, minX, minZ, sizeX, sizeZ, age, direction, speed, lifetime, growTime));
         }
         int typeCount = buf.readInt();
         Map<String, CloudType> types = new LinkedHashMap<>();

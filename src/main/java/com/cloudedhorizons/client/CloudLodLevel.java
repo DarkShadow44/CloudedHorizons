@@ -90,9 +90,10 @@ final class CloudLodLevel {
     /** The regions of the last {@link #update}; null before the first. */
     private List<CloudRegion> regions;
     /**
-     * The voxels of the level inside the regions' bounding rectangle ({@link CloudRegion#bounds}), in voxels (x0, z0)
-     * to (x1, z1) exclusive: those whose centre is inside it. Only these are meshed; the others count as empty (see
-     * mesh.comp). Empty without regions.
+     * The voxels of the level inside the regions' bounding rectangle at the first and the third snapshot's ticks
+     * ({@link CloudRenderer#regionBounds}), so the regions are inside it at all three, in voxels (x0, z0) to (x1, z1)
+     * exclusive: those whose centre is inside it. Only these are meshed; the others count as empty (see mesh.comp).
+     * Empty without regions.
      */
     private int regionX0;
     private int regionZ0;
@@ -245,9 +246,10 @@ final class CloudLodLevel {
             regions = null;
             return;
         }
-        // Shifts are whole pairs of chunks, so the generated area stays aligned to the generator's workgroups.
+        // Shifts are whole pairs of chunks, so the generated area stays aligned to the generator's workgroups. The
+        // progress moves with the level; setRegionRects clamps it to the new area.
+        nextRows -= shiftZ;
         setRegionRects();
-        nextRows = Math.max(activeZ0, Math.min(activeZ1, nextRows - shiftZ));
         moved = true;
     }
 
@@ -360,16 +362,22 @@ final class CloudLodLevel {
         setHole(cameraX, cameraZ);
         if (!newRegions.equals(regions)) {
             setRegions(newRegions);
+        } else {
+            // The same regions, but their ages may count from a newer state (CloudRenderer.regionAgeAt).
+            regions = newRegions;
         }
         boolean voxelsChanged = dirty || morphed || moved;
         moved = false;
         if (dirty) {
             startSnapshots();
         } else {
-            voxelsChanged |= generateMissing();
             if (morphed) {
                 advanceSnapshots();
             }
+            // The regions move: the generated area follows them to the snapshots' ticks, and what it adds is generated
+            // like a move of the level.
+            setRegionRects();
+            voxelsChanged |= generateMissing();
         }
         dirty = false;
         if (voxelsChanged) {
@@ -387,9 +395,12 @@ final class CloudLodLevel {
         dirty = true;
     }
 
-    /** Sets the voxels inside the regions' bounds and the generated area for the level's current origin. */
+    /**
+     * Sets the voxels inside the regions' bounds and the generated area for the level's current origin and snapshot
+     * ticks.
+     */
     private void setRegionRects() {
-        int[] bounds = CloudRegion.bounds(regions);
+        int[] bounds = CloudRenderer.regionBounds(regions, fromTick, nextTick);
         if (bounds == null) {
             regionX0 = 0;
             regionZ0 = 0;
@@ -409,6 +420,7 @@ final class CloudLodLevel {
         activeZ0 = regionZ0 / 8 * 8;
         activeX1 = (regionX1 + 7) / 8 * 8;
         activeZ1 = (regionZ1 + 7) / 8 * 8;
+        nextRows = Math.max(activeZ0, Math.min(activeZ1, nextRows));
     }
 
     /**
@@ -505,6 +517,7 @@ final class CloudLodLevel {
         fromTick = step == 0.0D ? ticks : Math.floor(ticks / step) * step;
         toTick = fromTick + step;
         nextTick = toTick + step;
+        setRegionRects();
         CloudRenderer.GENERATE_TIMER.begin();
         generateRows(noiseFromTexture, fromTick, activeZ0, activeZ1);
         generateRows(noiseToTexture, toTick, activeZ0, activeZ1);
@@ -570,6 +583,8 @@ final class CloudLodLevel {
         if (x1 <= x0 || z1 <= z0) {
             return;
         }
+        // The regions as they are at the snapshot's tick, for resolve.comp and generate.comp.
+        CloudRenderer.regionBuffer.upload(regions, CloudRenderer.typeIds, snapshotTick);
         resolve(x0, z0, x1, z1);
         int program = CloudRenderer.generateProgram;
         // Layered: bind the whole 3D texture, not a single 2D layer, so one dispatch writes every layer.

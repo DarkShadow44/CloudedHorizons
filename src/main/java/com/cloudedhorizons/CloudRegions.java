@@ -69,6 +69,21 @@ public final class CloudRegions extends WorldSavedData {
         return removed;
     }
 
+    /** Ages every region by the given region ticks and drops those whose lifetime is over. */
+    public void advance(double ticks) {
+        if (regions.isEmpty() || ticks == 0.0D) {
+            return;
+        }
+        List<CloudRegion> changed = new ArrayList<>(regions.size());
+        for (CloudRegion region : regions) {
+            CloudRegion aged = region.aged(ticks);
+            if (!aged.expiredAt(aged.age)) {
+                changed.add(aged);
+            }
+        }
+        set(changed);
+    }
+
     /** Removes all regions; returns how many there were. */
     public int clear() {
         int removed = regions.size();
@@ -95,7 +110,12 @@ public final class CloudRegions extends WorldSavedData {
                             tag.getInteger("minX"),
                             tag.getInteger("minZ"),
                             tag.getInteger("sizeX"),
-                            tag.getInteger("sizeZ")));
+                            tag.getInteger("sizeZ"),
+                            tag.getDouble("age"),
+                            tag.getDouble("direction"),
+                            tag.getDouble("speed"),
+                            tag.getDouble("lifetime"),
+                            tag.getDouble("growTime")));
         }
         regions = Collections.unmodifiableList(loaded);
     }
@@ -110,6 +130,11 @@ public final class CloudRegions extends WorldSavedData {
             tag.setInteger("minZ", region.minZ);
             tag.setInteger("sizeX", region.sizeX);
             tag.setInteger("sizeZ", region.sizeZ);
+            tag.setDouble("age", region.age);
+            tag.setDouble("direction", region.direction);
+            tag.setDouble("speed", region.speed);
+            tag.setDouble("lifetime", region.lifetime);
+            tag.setDouble("growTime", region.growTime);
             list.appendTag(tag);
         }
         nbt.setTag("regions", list);

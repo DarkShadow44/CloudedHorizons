@@ -32,17 +32,24 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
 - `CloudRegions` holds the cloud regions of one dimension as `WorldSavedData`, saved in that dimension's
   `data/cloudedhorizons_regions.dat`, in priority order (a region added later lies on top), at most 255. A new
   world has none, so no clouds until a region is spawned. The list is replaced on every change, never changed in
-  place.
+  place. Every tick the ticker ages its regions by `Config.regionSpeed` (`CloudRegions.advance`) and drops those
+  whose lifetime is over.
 - The ticker builds each loaded dimension's `CloudState` every tick (`CloudState.of`: its regions, the save's seed,
   the types they use and the server's settings) and sends it through `network/CloudStateMessage` to the players in
-  that dimension whenever it changes, to a player when they log in, and when they change dimension. The types go as
+  that dimension whenever it changes, to a player when they log in, and when they change dimension. A region's age
+  alone is no change (`CloudRegion.equals` leaves it out); the clients age the regions on their own, and the states
+  go out again with every morph time message, so their ages stay in step. The types go as
   their JSON, since a client may not have their files; a region whose type the server does not have is left out.
 - `CloudsServerCommand` is the server's `/clouds`, for operators (permission level 2). It acts on the sender's
   dimension; positions and sizes are in world coordinates:
-  - `spawn [type] [x z] [sizeX sizeZ]` adds a region on top: of the type (default: the server's `clouds.type`),
-    centred on x and z (default: the sender's position; `~` for relative coordinates), of the size (default
-    1000 x 1000), rounded to whole voxels. Regions stand still and last until removed, for now.
-  - `info` lists the regions above the sender; `remove` deletes them; `remove all` deletes all of the dimension's.
+  - `spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]` adds a region on top: of the type
+    (default: the server's `clouds.type`), centred on x and z (default: the sender's position; `~` for relative
+    coordinates), of the size (default 1000 x 1000), rounded to whole voxels. It lives for the lifetime in ticks
+    (default one day, 24000; 0 for ever), grows and shrinks over the grow time in ticks (default 0), and moves in the
+    direction in degrees like a yaw (default random) at the speed in world coordinates per second (default 0.6, about
+    vanilla's cloud drift).
+  - `info` lists the regions above the sender, with their age and motion; `remove` deletes them; `remove all`
+    deletes all of the dimension's.
   - `morph [speed]` shows or sets and saves the server's `Config.morphSpeed`; `seed [seed]` the world's seed.
 - `mixin/MixinWorld` turns off vanilla's global weather on the server, so it never rains or thunders everywhere at
   once; weather is meant to come from the clouds. Before `World.updateWeatherBody` (a Forge method), it switches rain
@@ -249,19 +256,32 @@ Cloud settings and positions are in voxels, the size of a level-0 voxel. They do
 A `CloudRegion` is an X/Z rectangle in voxels with a cloud type (by id). Outside all regions there are no clouds.
 
 - The regions come as a list whose order is their priority: where several overlap, the last one wins.
+- A region moves and lives by its age, in region ticks: the server adds `Config.regionSpeed` to it every tick.
+  - It moves from its spawn rectangle along its direction (degrees like a yaw) at its speed (voxels per region tick).
+    Its noise moves with it: `generate.comp` samples the noise at the voxel minus the region's offset, so its clouds
+    keep their shape while it travels, instead of the region being a window sliding over still clouds.
+  - Over its grow time it grows from its centre to full size, and shrinks back over the same time before its lifetime
+    ends (0: for ever). Then the server drops it.
+  - The client takes a region's age at any of its ticks from the age in the state and the tick the state arrived
+    (`CloudRenderer.regionAgeAt`).
 - The server keeps them per dimension (`CloudRegions`) and sends them in the `CloudState`; without the mod on the
   server, the client draws one from its config.
 - A voxel belongs to a region when its centre is inside. Clouds fade towards its edge over `Config.dropOff` voxels
   (see Generation).
-- `client/CloudRegionBuffer` uploads the regions to a storage buffer: each one's rectangle and the index of its type
-  among the uploaded types (`CloudTypeBuffers`). At most 255 regions (8-bit index). Uploaded when the regions or the
-  types change.
-- The far plane only extends as far as the regions' bounds (`CloudRegion.bounds`).
+- `client/CloudRegionBuffer` uploads the regions to a storage buffer as they are at one tick, a snapshot's: each
+  one's rectangle, its noise offset and the index of its type among the uploaded types (`CloudTypeBuffers`). At most
+  255 regions (8-bit index); regions whose lifetime is over at that tick are left out. Uploaded before each
+  generation whose tick or regions differ from the last upload. So each snapshot has the regions where they are at
+  its tick, and the interpolation between two snapshots moves them smoothly.
+- The far plane only extends as far as the regions' bounds (`CloudRenderer.regionBounds`).
 
-Each level keeps the rectangle of its voxels inside the regions' bounds. `CloudLodLevel.update` receives the regions,
-and a change regenerates that level. Generation and interpolation cover this rectangle rounded out to whole 8 x 8
-workgroups (`uOffset`). Meshing runs only on rows crossing the rectangle and treats everything outside it as empty
-(`uRegion`). The rest of the textures is never written. Without regions the rectangle is empty.
+Each level keeps the rectangle of its voxels inside the regions' bounds at the first and the third snapshot's ticks
+(full size, so at every tick between them too: a region moves in a straight line). `CloudLodLevel.update` receives
+the regions, and a change (a spawn or a removal; not their ages) regenerates that level. As the regions move and the
+snapshots move on, the rectangle follows them, and what it adds is generated like a move of the level. Generation
+and interpolation cover this rectangle rounded out to whole 8 x 8 workgroups (`uOffset`). Meshing runs only on rows
+crossing the rectangle and treats everything outside it as empty (`uRegion`). The rest of the textures is never
+written. Without regions the rectangle is empty.
 
 ### LOD levels
 

@@ -21,9 +21,10 @@ import cpw.mods.fml.common.gameevent.TickEvent;
  * The server side of the clouds: advances the morph time ({@link CloudTime}) every server tick by
  * {@link Config#morphSpeed} and sends it with the speeds ({@link Config#regionSpeed} too) to the clients, when they
  * join, every {@link #SYNC_INTERVAL} ticks and when a speed changes. The clouds are server authoritative; a client
- * only fills in the ticks between two messages. Also sends each dimension's {@link CloudState} (its regions, the
- * world's seed, the types and this side's settings) to the players in it: when they join or enter the dimension, and
- * when it changes.
+ * only fills in the ticks between two messages. Also ages each dimension's regions ({@link CloudRegions#advance}) and
+ * sends its {@link CloudState} (its regions, the world's seed, the types and this side's settings) to the players in
+ * it: when they join or enter the dimension, when it changes, and with every morph time message, so the clients'
+ * region ages stay in step (they age the regions on their own in between; an age alone is no change).
  * Also runs in singleplayer (the integrated server), which stops ticking while the game is paused.
  */
 public final class CloudServerTicker {
@@ -55,7 +56,8 @@ public final class CloudServerTicker {
         time.markDirty();
         ticksSinceSync++;
         boolean speedChanged = Config.morphSpeed != sentMorphSpeed || Config.regionSpeed != sentRegionSpeed;
-        if (ticksSinceSync >= SYNC_INTERVAL || speedChanged) {
+        boolean sync = ticksSinceSync >= SYNC_INTERVAL || speedChanged;
+        if (sync) {
             ticksSinceSync = 0;
             sentMorphSpeed = Config.morphSpeed;
             sentRegionSpeed = Config.regionSpeed;
@@ -65,8 +67,9 @@ public final class CloudServerTicker {
         // LAN, the config screen edits the same Config).
         for (WorldServer world : DimensionManager.getWorlds()) {
             int dimension = world.provider.dimensionId;
+            CloudRegions.get(world).advance(Config.regionSpeed);
             CloudState state = stateOf(world);
-            if (!state.equals(sentStates.get(dimension))) {
+            if (sync || !state.equals(sentStates.get(dimension))) {
                 sentStates.put(dimension, state);
                 CloudNetwork.CHANNEL.sendToDimension(new CloudStateMessage(state), dimension);
             }
