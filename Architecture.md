@@ -274,8 +274,17 @@ A `CloudRegion` is an X/Z rectangle in voxels with a cloud type (by id). Outside
   over at that tick are left out. Uploaded before each pass whose regions, tick or level differ from the last upload.
 - A region's offset is rounded to whole voxels of the level (`CloudRegionBuffer.snap`), for its rectangle and its
   noise. Moving a region then only moves the same field by whole voxels; sampling the noise anew between the voxels
-  would flip its surface voxels as it moves. The remainder, under a voxel, is not drawn yet (see `Todo.md`), so a
-  region moves in voxel steps for now.
+  would flip its surface voxels as it moves.
+- The remainder is drawn as a displacement, so moving regions glide at the frame rate although the voxels are
+  remeshed only once per tick:
+  - `mesh.comp` writes each face's region (from the current region map) into the top byte of the face's second word.
+  - Each level remembers the regions of its last interpolation, in the map's index order, and the tick it was at.
+  - Every frame, `CloudMesh.writeDisplacements` fills a small buffer, per level and region: how far the region is at
+    the frame's tick (with the partial tick) beyond where its field lies in the voxels, in blocks. `mesh.vsh` adds it
+    to the face's position. When a remesh moves the field a voxel, the displacement drops by a voxel in the same
+    frame, so nothing jumps; the levels' displacements differ, but their sums of field and displacement agree.
+  - Where two regions moving differently touch, their faces are displaced differently (small gaps or overlaps).
+  - The config screen's preview has no partial tick at hand, so moving regions step 20 times a second there.
 - Each snapshot has the regions where they are at its tick. `interpolate.comp` does not blend the snapshots at fixed
   voxels: each column takes its region now from a second region map (resolved at the current tick), and reads each
   snapshot where that region's field lay at the snapshot's tick, a whole number of voxels away. So a region moves
@@ -437,8 +446,8 @@ meshing, so moving the camera requires a remesh without regenerating noise. `Clo
 at least one level-0 voxel from the last mesh position, or when voxels change.
 
 Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction,
-opacity byte, and light byte. Drawing costs work per visible face. Meshing runs when voxels change or the camera
-moves enough to change the distance fade, rather than every rendered frame.
+opacity byte, light byte, and region byte (see Cloud region). Drawing costs work per visible face. Meshing runs when
+voxels change or the camera moves enough to change the distance fade, rather than every rendered frame.
 
 The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage has two kinds of lists:
 
@@ -503,6 +512,8 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   a straight line of voxels and the frustum is convex, so that is one interval of X. The row offsets give the faces
   at its ends; both of the row's commands are only trimmed, so the order stays the same.
 - Both tests are conservative: a box is only dropped when it is entirely behind one plane.
+- Both widen the boxes along X and Z by how far moving regions can displace their faces
+  (`CloudLodLevel.displacementMargin`: half a voxel plus two ticks of the fastest region's motion; `uMargin`).
 
 `order.comp` arranges translucent faces every frame before drawing, without sorting individual faces:
 

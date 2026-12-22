@@ -1,6 +1,7 @@
 package com.cloudedhorizons.client;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.client.renderer.GLAllocation;
@@ -42,6 +43,8 @@ final class CloudRegionBuffer {
     private double uploadedUnits;
     private double uploadedFromTick;
     private double uploadedToTick;
+    /** The regions of the last upload in buffer order: buffer index i is region i of this list. */
+    private List<CloudRegion> uploaded = new ArrayList<>();
 
     /** The next upload writes the buffer even for the same regions and tick: the types changed. */
     void invalidate() {
@@ -58,11 +61,13 @@ final class CloudRegionBuffer {
 
     /**
      * Fills the buffer with the regions as they are at the current tick, with each region's shifts to the two
-     * snapshots in use (at {@code fromTick} and {@code toTick}); for resolve.comp and interpolate.comp.
+     * snapshots in use (at {@code fromTick} and {@code toTick}); for resolve.comp and interpolate.comp. Returns the
+     * uploaded regions in buffer order, which the region map's indices (and so the faces) refer to.
      */
-    void uploadNow(List<CloudRegion> regions, List<String> typeIds, double tick, double voxelUnits, double fromTick,
-            double toTick) {
+    List<CloudRegion> uploadNow(List<CloudRegion> regions, List<String> typeIds, double tick, double voxelUnits,
+            double fromTick, double toTick) {
         upload(regions, typeIds, tick, voxelUnits, fromTick, toTick);
+        return uploaded;
     }
 
     /**
@@ -84,6 +89,7 @@ final class CloudRegionBuffer {
         uploadedUnits = voxelUnits;
         uploadedFromTick = fromTick;
         uploadedToTick = toTick;
+        uploaded = new ArrayList<>();
         // At least one entry: an empty buffer cannot be bound. The unused entries stay 0, an empty rectangle.
         ByteBuffer data = GLAllocation.createDirectByteBuffer(Math.max(1, regions.size()) * REGION_BYTES);
         int count = 0;
@@ -112,6 +118,7 @@ final class CloudRegionBuffer {
                         .putInt(shift(region, toTick, offsetX, true, voxelUnits))
                         .putInt(shift(region, toTick, offsetZ, false, voxelUnits));
             }
+            uploaded.add(region);
             count++;
         }
         data.rewind();

@@ -55,8 +55,10 @@ uniform mat4 uProj;
 uniform mat4 uView;
 uniform vec3 uOrigin;       // the level's minimum corner relative to the camera, in blocks (like mesh.vsh's positions)
 uniform float uVoxelSize;   // the level's voxel size in blocks
+uniform float uMargin;      // how far moving regions displace their faces, in the level's voxels (see mesh.vsh)
 
-// The voxels [x0, x1) of the row at layer y and z that can be in the view frustum; may be empty (x0 >= x1).
+// The voxels [x0, x1) of the row at layer y and z that can be in the view frustum; may be empty (x0 >= x1). Each voxel
+// counts as uMargin voxels wider along X and Z, since moving regions displace their faces by up to that.
 ivec2 visibleRange(int y, int z) {
     mat4 rows = transpose(uProj * uView);
     float low = 0.0;
@@ -72,6 +74,8 @@ ivec2 visibleRange(int y, int z) {
         float cornerZ = uOrigin.z + (float(z) + side.z) * uVoxelSize;
         float a = plane.x * uVoxelSize;
         float b = plane.x * (uOrigin.x + side.x * uVoxelSize) + plane.y * cornerY + plane.z * cornerZ + plane.w;
+        // The corner on the normal's side of the voxel widened by the margin along X and Z.
+        b += (abs(plane.x) + abs(plane.z)) * uMargin * uVoxelSize;
         if (a > 0.0) {
             low = max(low, ceil(-b / a));
         } else if (a < 0.0) {

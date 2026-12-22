@@ -18,7 +18,11 @@
 //
 // Face encoding (uvec2): x = voxel x | z << 5 | y << 10 | chunk << 18, with x and z inside the chunk (0..31), y the
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
-// | light (0..255) << 16. Must match mesh.vsh.
+// | light (0..255) << 16 | region (0..255) << 24. Must match mesh.vsh.
+//
+// The region is the voxel's cloud region from the current region map (interpolate.comp's, 255 for none): mesh.vsh
+// shifts the face by how far that region has moved beyond the whole voxels its field was placed at, so moving
+// regions glide between remeshes (see CloudMesh.writeDisplacements).
 //
 // Whether a neighbour is opaque is decided before the fades (blend bands, distance fade): a faded cloud is drawn as
 // its see-through surface, without the faces inside it, which would show through darkened by the cloud above.
@@ -32,6 +36,7 @@ layout(local_size_x = SIZE) in; // one row along X. Workgroups: (1, z - uRegion.
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
 layout(binding = 1) uniform sampler3D uAbove;  // the opacity above each voxel, in field heights (interpolate.comp)
+layout(binding = 2) uniform usampler2D uRegionMap; // per column the region now, layout (x, z) (resolve.comp)
 
 // SIZE: voxels per side of a level (along X and Z), a #define from CloudRenderer (Config.lodSize * CHUNK_SIZE).
 const int CHUNK_SIZE = 32; // chunk size in voxels along X and Z; must match CloudLodLevel
@@ -133,11 +138,17 @@ uint lightBits(float depth) {
     return uint(round(light * 255.0)) << 16;
 }
 
+// The voxel's cloud region now, 0..254, or 255 for none (only on the region map's low byte).
+uint regionOf(ivec3 voxel) {
+    return texelFetch(uRegionMap, (voxel.xz + uWrap) % SIZE, 0).r & 0xFFu;
+}
+
 // Writes the voxel's faces from index on, but none from end on: the end of its list, cut by the face budget.
 void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float alpha) {
     uint pos = uint(voxel.x % CHUNK_SIZE) | (uint(voxel.z % CHUNK_SIZE) << 5) | (uint(voxel.y) << 10)
             | (uint(chunk) << 18);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
+    uint regionBits = regionOf(voxel) << 24;
     // The top face lies below only the voxels above, the bottom face also below the voxel itself, the sides halfway.
     float above = opacityAbove(voxel);
     float own = unweightedOpacity(voxel) / float(uLayers);
@@ -149,7 +160,7 @@ void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float a
             uint light = sideLight;
             if (d == 2) light = topLight;
             if (d == 3) light = bottomLight;
-            faces[index] = uvec2(pos, uint(d) | opacityBits | light);
+            faces[index] = uvec2(pos, uint(d) | opacityBits | light | regionBits);
             index++;
         }
     }

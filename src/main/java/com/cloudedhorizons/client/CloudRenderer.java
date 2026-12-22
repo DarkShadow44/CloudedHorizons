@@ -243,7 +243,12 @@ public final class CloudRenderer {
             double cameraX = camera.lastTickPosX + (camera.posX - camera.lastTickPosX) * partialTicks;
             double cameraY = camera.lastTickPosY + (camera.posY - camera.lastTickPosY) * partialTicks;
             double cameraZ = camera.lastTickPosZ + (camera.posZ - camera.lastTickPosZ) * partialTicks;
-            mesh.draw(world.getCloudColour(partialTicks), cameraX, cameraY - Config.cloudHeight, cameraZ);
+            mesh.draw(
+                    world.getCloudColour(partialTicks),
+                    cameraX,
+                    cameraY - Config.cloudHeight,
+                    cameraZ,
+                    ticks + partialTicks);
         } finally {
             GL20.glUseProgram(program);
             GL30.glBindVertexArray(vao);
@@ -381,11 +386,13 @@ public final class CloudRenderer {
             GL11.glLoadIdentity();
             GL11.glRotatef(pitch, 1.0F, 0.0F, 0.0F);
             GL11.glRotatef(yaw + 180.0F, 0.0F, 1.0F, 0.0F);
+            // Without the partial tick (the screen has none at hand): moving regions step 20 times a second here.
             mesh.draw(
                     Vec3.createVectorHelper(1.0D, 1.0D, 1.0D),
                     centreX - lookX * distance,
                     centreY - lookY * distance,
-                    centreZ - lookZ * distance);
+                    centreZ - lookZ * distance,
+                    ticks);
         } finally {
             GL11.glMatrixMode(GL11.GL_PROJECTION);
             GL11.glPopMatrix();

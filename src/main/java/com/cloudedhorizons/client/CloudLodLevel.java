@@ -1,6 +1,7 @@
 package com.cloudedhorizons.client;
 
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -126,6 +127,12 @@ final class CloudLodLevel {
      * it, which takes each column's region from it to find where that region's field lies in the snapshots.
      */
     private int regionNowTexture;
+    /**
+     * The regions of the last interpolation in the order of {@link #regionNowTexture}'s indices (and so of the faces'
+     * regions), and the tick it was at: where their fields lie is their offset then, snapped to this level's voxels.
+     */
+    private List<CloudRegion> nowRegions = new ArrayList<>();
+    private double nowTick;
     /**
      * Three noise snapshots, R16F, layout (x, z, y): the summed noise at the ticks {@link #fromTick} and
      * {@link #toTick}, both complete, which the voxels are interpolated between (see interpolate.comp), and the one
@@ -482,6 +489,43 @@ final class CloudLodLevel {
         return aboveTexture;
     }
 
+    /** The region of each column at the last interpolation, R32UI, layout (x, z), read by the mesher. */
+    int regionNowTexture() {
+        return regionNowTexture;
+    }
+
+    /**
+     * Writes this level's 256 displacements (x, z) in blocks for mesh.vsh, one per region index of the faces: how far
+     * each region is at the frame's tick (with the partial tick) beyond where its field lies in the voxels (its offset
+     * at the last interpolation, snapped to this level's voxels). 0 for the unused indices and 255 (none).
+     */
+    void writeDisplacements(FloatBuffer buffer, double frameTick) {
+        for (int i = 0; i < 256; i++) {
+            if (i >= nowRegions.size() || i == 255) {
+                buffer.put(0.0F).put(0.0F);
+                continue;
+            }
+            CloudRegion region = nowRegions.get(i);
+            double age = CloudRenderer.regionAgeAt(region, frameTick);
+            double placedAge = CloudRenderer.regionAgeAt(region, nowTick);
+            double fieldX = CloudRegionBuffer.snap(region.offsetXAt(placedAge), voxelUnits);
+            double fieldZ = CloudRegionBuffer.snap(region.offsetZAt(placedAge), voxelUnits);
+            buffer.put((float) ((region.offsetXAt(age) - fieldX) * VOXEL_SIZE));
+            buffer.put((float) ((region.offsetZAt(age) - fieldZ) * VOXEL_SIZE));
+        }
+    }
+
+    /**
+     * How far, in this level's voxels, a face can be displaced (see {@link #writeDisplacements}): half a voxel of
+     * snapping, plus the motion of two ticks, rounded up. Frustum culling widens the boxes by it.
+     */
+    int displacementMargin() {
+        if (regions == null) {
+            return 0;
+        }
+        return (int) Math.ceil(0.5D + CloudRenderer.maxRegionMotion(regions, 2.0D) / voxelUnits);
+    }
+
     /** The level's chunks, in the mesher's chunk order (row by row along X). */
     CloudChunk[] chunks() {
         return chunks;
@@ -666,7 +710,9 @@ final class CloudLodLevel {
         if (pieces.isEmpty()) {
             return;
         }
-        CloudRenderer.regionBuffer.uploadNow(regions, CloudRenderer.typeIds, ticks, voxelUnits, fromTick, toTick);
+        nowRegions = CloudRenderer.regionBuffer
+                .uploadNow(regions, CloudRenderer.typeIds, ticks, voxelUnits, fromTick, toTick);
+        nowTick = ticks;
         for (int[] piece : pieces) {
             resolve(regionNowTexture, piece[0], piece[1], piece[2], piece[3]);
         }

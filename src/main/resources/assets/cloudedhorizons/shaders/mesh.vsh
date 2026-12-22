@@ -11,10 +11,17 @@
 // Positions are computed relative to the camera in field coordinates (world X and Z, Y from the bottom of the cloud
 // field). The chunk origin and the camera's whole blocks are subtracted as integers, so the result stays exact far
 // from the world origin; floats only hold the small offset from the camera.
+//
+// Moving regions: a region's field lies at whole voxels of each level (CloudRegionBuffer), and the voxels are remeshed
+// once per tick. Each face is shifted by its region's displacement for its level, how far the region has moved
+// beyond where its field lies (under a voxel, plus the motion since the last remesh), so it glides smoothly.
 
 layout(std430, binding = 0) readonly buffer Faces { uvec2 faces[]; };
 // Per chunk: origin in blocks (x, y, z; y from the bottom of the cloud field) and voxel size in blocks.
 layout(std430, binding = 1) readonly buffer Chunks { ivec4 chunks[]; };
+// Per level and region (level * 256 + region): the displacement (x, z) in blocks, written each frame
+// (CloudMesh.writeDisplacements). Region 255, none, is always 0.
+layout(std430, binding = 2) readonly buffer Displacements { vec2 displacements[]; };
 
 layout(location = 0) in uint aMirror;
 
@@ -46,6 +53,10 @@ void main() {
     uint d = face.y & 7u;
     uint alpha = (face.y >> 8) & 0xffu;
     uint light = (face.y >> 16) & 0xffu;
+    uint region = face.y >> 24;
+    // The level from the voxel size: 8 << level blocks.
+    int level = findLSB(chunk.w) - 3;
+    vec2 displacement = displacements[level * 256 + int(region)];
 
     vec2 corner = CORNERS[vertex % 6u];
     // Faces on the positive side lie on the voxel's far plane.
@@ -56,5 +67,6 @@ void main() {
     vAlpha = float(alpha) / 255.0;
     vLight = float(light) / 255.0;
     vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;
+    position.xz += displacement;
     gl_Position = uProj * uView * vec4(position, 1.0);
 }
