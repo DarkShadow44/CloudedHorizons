@@ -5,8 +5,8 @@
 //
 // The face buffer holds only uMaxVertices / 6 faces, a budget rather than the worst case. The lists past the budget
 // are cut: their counts are clamped to what still fits, so the write pass drops their other faces and the draws skip
-// them. In command order, so the translucent shells go first, the coarsest level's first. The total the lists asked
-// for goes to Stats, for CloudMesh to report.
+// them. In command order, so the translucent shells go first, the coarsest level's first. The vertices the lists asked
+// for go to Stats, all of them and the opaque lists' alone, for CloudMesh to report.
 //
 // Each invocation takes a contiguous block of commands: it sums the block's counts, the block sums are scanned in
 // shared memory, then each invocation walks its block again and sets the first vertices from its block's offset.
@@ -24,9 +24,13 @@ struct Command {
 };
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) writeonly buffer Cursors { uint cursors[]; };
-layout(std430, binding = 4) writeonly buffer Stats { uint requestedVertices; };
+layout(std430, binding = 4) writeonly buffer Stats {
+    uint requestedVertices;
+    uint opaqueVertices;
+};
 
-uniform uint uMaxVertices; // the face buffer's size in vertices (6 per face)
+uniform uint uMaxVertices;     // the face buffer's size in vertices (6 per face)
+uniform uint uOpaqueCommands;  // the opaque commands come first, the translucent ones from this index on
 
 shared uint blockSums[SCAN_SIZE];
 
@@ -58,6 +62,8 @@ void main() {
 
     uint first = blockSums[id] - sum; // exclusive: the vertices of all blocks before this one
     for (uint i = start; i < end; i++) {
+        // The vertices before the first translucent list are the opaque lists'.
+        if (i == uOpaqueCommands) opaqueVertices = first;
         uint count = commands[i].count;
         uint placed = min(first, uMaxVertices);
         commands[i].first = placed;
@@ -65,5 +71,8 @@ void main() {
         first += count;
         cursors[i] = 0u;
     }
-    if (id == SCAN_SIZE - 1u) requestedVertices = blockSums[id];
+    if (id == SCAN_SIZE - 1u) {
+        requestedVertices = blockSums[id];
+        if (uOpaqueCommands >= total) opaqueVertices = blockSums[id];
+    }
 }

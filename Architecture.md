@@ -363,10 +363,11 @@ The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 
   only on their surfaces and translucent shells.
 - Lists past the budget are cut: the scan clamps their counts to what still fits. That goes in command order, so the
   translucent shells go first, the coarsest level's first.
-- The scan writes the total the lists asked for into a stats buffer. `CloudMesh` reads it at the next build, behind
-  a fence, so it never stalls; a build the GPU is not done with yet is not reported.
+- The scan writes what the lists asked for into a stats buffer: all of them, and the opaque lists alone. `CloudMesh`
+  reads it at the next build, behind a fence, so it never stalls; a build the GPU is not done with yet is not
+  reported.
 - Over the budget, it logs a warning (at most every 10 seconds). While profiling (`/clouds profile`), it logs the face
-  count too.
+  count too. Both give the opaque and translucent faces apart.
 
 Meshing has three passes and no readback of the faces:
 

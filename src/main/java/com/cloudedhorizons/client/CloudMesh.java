@@ -82,12 +82,13 @@ final class CloudMesh {
     /** The faces at most in the face buffer: the budget, or the worst case if that is smaller. */
     private final long maxFaces;
     /**
-     * The vertices all lists asked for in the last build, before the budget cut them (written by mesh_scan.comp), and
-     * the fence after that build: read once the GPU has passed it, so reporting never stalls.
+     * The vertices all lists and the opaque lists alone asked for in the last build, before the budget cut them
+     * (written by mesh_scan.comp), and the fence after that build: read once the GPU has passed it, so reporting never
+     * stalls.
      */
     private int statsBuffer;
     private long statsFence;
-    private final IntBuffer stats = GLAllocation.createDirectIntBuffer(1);
+    private final IntBuffer stats = GLAllocation.createDirectIntBuffer(2);
     private long lastFaceLogMs;
     /**
      * The translucent draw commands in back-to-front order (two per row), written every frame by order.comp, and the
@@ -149,7 +150,7 @@ final class CloudMesh {
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) voxelCount * 4L, GL15.GL_DYNAMIC_DRAW);
         statsBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, statsBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 4L, GL15.GL_DYNAMIC_READ);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 8L, GL15.GL_DYNAMIC_READ);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
@@ -171,7 +172,7 @@ final class CloudMesh {
         faceBytes = maxFaces * 8L;
         rowOffsetBytes = (long) voxelCount * 4L;
         commandBytes = (chunks + rows) * (16L + 4L) + 2L * rows * 16L + mirrors * 4L
-                + (long) chunks * CloudChunk.RECORD_BYTES + 4L;
+                + (long) chunks * CloudChunk.RECORD_BYTES + 8L;
     }
 
     /**
@@ -235,6 +236,7 @@ final class CloudMesh {
         GL30.glUniform1ui(
                 GL20.glGetUniformLocation(CloudRenderer.meshScanProgram, "uMaxVertices"),
                 (int) (maxFaces * 6L));
+        GL30.glUniform1ui(GL20.glGetUniformLocation(CloudRenderer.meshScanProgram, "uOpaqueCommands"), chunks);
         GL43.glDispatchCompute(1, 1, 1);
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
         statsFence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -272,11 +274,18 @@ final class CloudMesh {
         GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, stats);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         long faces = Integer.toUnsignedLong(stats.get(0)) / 6L;
+        long opaqueFaces = Integer.toUnsignedLong(stats.get(1)) / 6L;
         long now = System.currentTimeMillis();
         boolean overBudget = faces > maxFaces;
         if ((overBudget || GpuTimer.enabled) && now - lastFaceLogMs >= FACE_LOG_INTERVAL_MS) {
             lastFaceLogMs = now;
-            String message = "Cloud faces: " + faces + " of at most " + maxFaces;
+            String message = "Cloud faces: " + faces
+                    + " ("
+                    + opaqueFaces
+                    + " opaque, "
+                    + (faces - opaqueFaces)
+                    + " translucent) of at most "
+                    + maxFaces;
             if (overBudget) {
                 CloudedHorizons.LOG.warn(message + ", over the face budget: " + (faces - maxFaces) + " not drawn");
             } else {
