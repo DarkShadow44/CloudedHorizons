@@ -112,8 +112,8 @@ Global settings:
   LOD size. See Rendering.
 - `clouds.lodBlend`: width in voxels of the band in which a LOD level blends into the next coarser one (0..1024,
   default 16; each band is clamped to what its level always covers). Zero switches hard.
-- `clouds.distanceFade`: fade width inside the render distance in voxels (0..1024, default 64). Zero
-  makes a hard cut.
+- `clouds.distanceFade`: width inside the render distance in voxels over which the clouds thin out, and over its
+  outer quarter also fade (0..1024, default 160, about a third of the default render distance). Zero makes a hard cut.
 - `clouds.regionSizeX` and `clouds.regionSizeZ`: the dimensions in voxels of the preview's region, and of the one
   region a client draws on a server without the mod (32..8192, default 1024). See Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
@@ -210,7 +210,8 @@ The global settings column has three groups, each under a title:
   "Centre", a switch for `Config.lodCentreOrigin`, and "Culling", a switch for `Config.frustumCulling`.
 
 LOD size and distance recreate all levels. They apply at most twice a second, even while a slider is held, and again
-when the screen closes. Distance fade and LOD blend only remesh through `CloudRenderer.meshChanged()`. Region size
+when the screen closes. Distance fade and LOD blend remesh through `CloudRenderer.meshChanged()`; the levels also interpolate again after
+a distance fade change (thinning, below). Region size
 applies immediately. Drop-off regenerates the field.
 
 `client/CloudPreviewWidget` draws through `CloudRenderer.renderPreview` into its rectangle, with viewport and scissor
@@ -423,11 +424,13 @@ Each noise layer contributes `snoise(position / scale + seedOffset, time) * mult
 centre (positions and scales in voxels). Layers have separate height bands above the field bottom at
 `Config.cloudHeight`. Moving that height moves every band together.
 
-- Within a band's top and bottom fade distances, a layer's contribution falls linearly to its minimum
-  (`offset - abs(multiplier)`), using `mix(minimum, noise * multiplier + offset, fade)`. This reduces positive
-  noise through a zero cutoff and rounds the surface. Multiplying signed noise by the fade instead preserved its
-  sign, leaving full-height columns; with a translucent shell, fading negative noise towards zero increased opacity.
-  A zero fade still cuts off the band. If the layer's minimum is above the cutoff, the fade alone cannot empty it.
+- Within a band's top and bottom fade distances, the layer's value is lowered linearly by
+  `(1 - fade) * (abs(multiplier) + max(offset, 0))`, its range above 0. The noise keeps its full contrast, so the
+  surfaces follow it. A zero fade still cuts off the band.
+  - Multiplying signed noise by the fade kept its sign, leaving full-height columns.
+  - Fading towards the layer's minimum (`offset - abs(multiplier)`) never took a layer with offset 1 below 0. Such
+    a layer stayed a solid box with a flat top and bottom, and showed as a flat white disc from below.
+  - A negative cutoff or a translucent shell can still leave some cloud at the band boundary.
 - Outside its band, a layer adds nothing.
 - Below the lowest band and above the highest one there is no cloud (`EMPTY`, far below any cutoff). Otherwise a
   negative cutoff would make the layers' sum of 0 solid there. `CloudType.bottom()`/`top()` give that extent
@@ -435,10 +438,10 @@ centre (positions and scales in voxels). Layers have separate height bands above
 - Portions of a band below 0 or above the maximum field height of 256 level-0 voxels are cut off.
 
 Each column takes the cloud type of its region from the region map; outside all regions it stores `EMPTY`. Near the
-region's edge, summed noise fades linearly to the sum of the active layers' minimums (`offset - |multiplier|`):
-the region map's weight falls from 1 to 0 over `uDropOff` inside the edge (`resolve.comp`). A
-zero drop-off makes a hard cut. The fade thins clouds instead of slicing them. A cloud type whose minimum remains
-above the cutoff stays solid up to the edge.
+region's edge, the summed noise is lowered by `(1 - weight) * 1.5` (`EDGE_THINNING`, the same as the render
+distance's thinning): the region map's weight falls from 1 to 0 over `uDropOff` inside the edge (`resolve.comp`).
+Holes grow outwards until only scattered bits are left. A zero drop-off makes a hard cut. Mixing towards the layers'
+minimum instead ended the clouds well inside the edge and left the big shapes blunt there.
 
 `Config.psrdNoise` selects one of two functions in `noise.glsl` for all layers:
 
@@ -464,11 +467,19 @@ Whether a neighbour is opaque is decided before the fades (distance fade and ble
   cloud then show through the faded surface, darkened by the cloud above them, as grey bands and a grey rim.
 - The light also leaves the fades out (see the lighting below), so both levels in a blend band light a column alike.
 
-Meshing fades each voxel's opacity near render distance by `clamp((renderDistance - d) / distanceFade, 0, 1)`, where `d`
-is horizontal distance from the camera to the voxel centre. `uFadeCentre`, `uFadeEnd`, and `uFadeWidth` express this in
-the level's voxels. Opaque voxels become translucent near the edge and empty beyond it. This fade is applied during
-meshing, so moving the camera requires a remesh without regenerating noise. `CloudRenderer` remeshes when the camera is
-at least one level-0 voxel from the last mesh position, or when voxels change.
+Towards render distance the clouds thin out, then fade:
+
+- `interpolate.comp` subtracts `1.5 * (1 - clamp((renderDistance - d) / distanceFade, 0, 1))` from the noise
+  (`CloudLodLevel.DISTANCE_THINNING`), with `d` the horizontal distance from the camera to the column centre. Holes
+  grow outwards until only scattered bits are left. Fading the opacity alone turned a solid disc see-through and read
+  as a hard circle; mixing towards the minimum, like the region drop-off, ended the clouds well inside the edge and
+  left the big blobs hard-edged.
+- The thinning depends on the camera, so each level interpolates again when the camera moves one of its voxels away
+  from the last interpolation, or the distance fade changes. Noise is not regenerated.
+- Meshing also fades each voxel's opacity over the band's outer quarter (`CloudLodLevel.DISTANCE_OPACITY_SHARE`), so
+  the last bits fade instead of being cut at render distance. `uFadeCentre`, `uFadeEnd`, and `uFadeWidth` express this
+  in the level's voxels. `CloudRenderer` remeshes when the camera is at least one level-0 voxel from the last mesh
+  position, or when voxels change.
 
 Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction,
 opacity byte, depth byte, and region byte (see Cloud region). Drawing costs work per visible face. Meshing runs when
@@ -589,31 +600,31 @@ second, is generated in whole workgroups of eight rows as the interval progresse
 interval. When the ticks reach the second snapshot, the three textures rotate: the old first becomes the new
 third. Interpolation therefore always reads two complete snapshots.
 
-Lighting shades each face by the cloud above it, multiplied by Minecraft's cloud colour:
+Lighting shades each face by how far it lies below the top of the cloud type's highest band, multiplied by
+Minecraft's cloud colour:
 
-- `1 - 0.2 * smoothstep(0, 0.75, depth)`, with depth the opacity above in units of 256 level-0 voxels (see below).
-- Thin clouds stay nearly white underneath; thick ones get greyer bottoms, down to 80 %. Tops are always white.
-- Storminess darkens it much more by the light through that depth (`uStorminess`, from `Config.cloudType`).
+- `depth = (top - height) / 256`, with the face's height from `mesh.vsh` (interpolated over the face) and the top as
+  `uCloudTop` (`CloudState.cloudTop()`, the first region's type, like storminess).
+- `1 - 0.2 * smoothstep(0, 0.75, depth)`: thin clouds stay nearly white, the low parts of tall ones grey.
+- Storminess darkens much more by the light left at that depth, `exp(-2 * depth)` (`uStorminess`). Full storminess
+  takes all of the missing light away from red and green, 80 % from blue, so the dark bottoms turn dark blue.
+- Each face gets a share of the darkening by its direction (`FACE_DARKNESS` in `mesh.vsh`): tops and bottoms fully,
+  sides 70 %. The voxel steps of an uneven underside then show as lighter edges instead of one flat tone.
+- Storminess and the top are drawn as one value for all clouds; with several types they must come per column (see
+  Todo).
 
-The depth:
+Why the height below the top, not the cloud above the face:
 
-- The depth is the summed opacity of the voxels above the face in its column. The bottom face also counts its own
-  voxel, the sides half of it.
-- `interpolate.comp` sums each column once, from the top down, and stores the sum above each voxel in its own R8
-  texture (8 bits, steps of 256/255 level-0 voxels). `mesh.comp` only reads it, once per voxel with faces.
-  - Summing it in the mesher, for every voxel with faces, cost about 1.3 ms per remesh (LOD size 16).
-  - As a second channel of the voxel texture (RG8), it doubled the mesher's count pass (1.7 to 3.7 ms): the
-    neighbour tests read texels twice as big. Hence its own texture.
-- The sum uses a fixed physical scale (`CloudLodLevel.DEPTH_UNITS`, 256 level-0 voxels), so a column gives about the
-  same depth in every level and does not change brightness when another type resizes the field. Interpolation and
-  meshing both receive `uDepthStep = voxelUnits / 256`. The scale spreads the lighting response over tall clouds;
-  short clouds are lighter than when a full 32-voxel column used the entire depth range. A darkness based only on
-  height snapped to the layers instead, which banded and showed the level borders.
-- `mesh.comp` stores it in the face's depth byte (0..256 level-0 voxels). `mesh.fsh` computes both the shade and the
-  light reaching the face, `exp(-3 * depth)`, from it.
-- Full storminess takes up to 90 % of the missing light away. Blue darkens a little less than red and green (82 %),
-  so the dark bottoms look slate rather than grey.
-- Storminess is drawn as one value for all clouds; with several types it must come per column (see Todo).
+- The low cloud around and between tall shapes must be dark even with nothing above it, from below and from above.
+  Lit by the cloud above, it was white from above and merged with the tall shapes into one white mass. A cloud type
+  with a low top, such as one thin layer, stays nearly white.
+- The cloud above gave a flat colour under thick clouds once it saturated, and with a scale that did not saturate
+  it still could not darken low cloud with nothing above it.
+- The summed opacity above each voxel (`interpolate.comp`'s R8 texture, the faces' depth byte) is still computed but
+  no longer drawn.
+- An earlier darkness by height snapped to the layers, which banded and showed the level borders. The height is now
+  interpolated over each face, and the darkening is gentle per voxel, but coarse levels still step by their voxel
+  size.
 
 `lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default
 is now 8).

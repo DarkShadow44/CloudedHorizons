@@ -406,6 +406,9 @@ final class CloudMesh {
         GL20.glUniform1f(
                 GL20.glGetUniformLocation(drawProgram, "uStorminess"),
                 (float) CloudRenderer.state.storminess());
+        GL20.glUniform1f(
+                GL20.glGetUniformLocation(drawProgram, "uCloudTop"),
+                (float) CloudRenderer.state.cloudTop());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, displacementBuffer);
