@@ -326,6 +326,9 @@ final class CloudMesh {
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, level.voxelTexture());
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uLayers"), level.layers);
+            GL20.glUniform1f(
+                    GL20.glGetUniformLocation(meshProgram, "uDepthStep"),
+                    level.voxelUnits / CloudLodLevel.DEPTH_UNITS);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uChunkBase"), chunkBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowOffsetBase"), rowOffsetBases[i]);
@@ -459,10 +462,10 @@ final class CloudMesh {
      */
     private void drawVisibleChunks(double cameraX, double fieldY, double cameraZ) {
         double[][] planes = frustumPlanes();
-        double height = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
         int runStart = 0;
         int index = 0;
         for (CloudLodLevel level : levels) {
+            double height = level.heightUnits * CloudLodLevel.VOXEL_SIZE;
             double width = CloudLodLevel.CHUNK_SIZE * level.voxelSize;
             // Wider by how far moving regions displace their faces.
             double margin = level.displacementMargin() * level.voxelSize;

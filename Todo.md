@@ -99,11 +99,13 @@ Open:
 ## Later
 
 - [ ] Tall clouds (towers), up to 256 voxels (the face encoding's limit), step by step:
+  - [x] Fit the field to the active types' highest band top, rounded to 32 voxels and capped at 256. Short types keep
+    smaller allocations. Lighting uses a fixed 256-voxel depth scale, independent of the allocation.
   - [x] Layers add nothing outside their bands, and below the lowest band and above the highest one there is no
     cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
   - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
     256): 128 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
-  - [ ] Memory first, so a tall field fits (12 bytes per voxel today: voxel and light textures 2, three R16F
+  - [ ] Reduce memory for tall fields (12 bytes per voxel today: voxel and light textures 2, three R16F
     snapshots 6, row offsets 4; level 0 at LOD size 32 and 256 voxels is 268 million voxels, about 3.2 GB):
     - [ ] Drop the row offsets (4 bytes): order.comp binary-searches the row's translucent faces for the camera's X
       and the ends of the visible interval (frustum culling) instead; they are sorted by X and hold it in their
@@ -111,10 +113,9 @@ Open:
     - [ ] Snapshots in 8 bits (3 bytes less): clamp the noise to the range that matters, from the shell's bottom to a
       bit above 0. Test whether interpolating clamped values moves the surface.
     - Two snapshots instead of three only saves 2 more bytes and brings back a whole snapshot in one tick.
-  - [ ] The levels are allocated for the worst case once, not resized when a taller cloud comes in (that throws away
-    the snapshots). The type's top only limits the work: generation, interpolation, meshing and ordering dispatch up
-    to the tallest top in use. The light's depth must then be measured in 32 voxels, not the field height, or
-    taller fields shade lighter. The worst case is bounded by a setting or by the LOD size, as the memory allows.
+  - [ ] Avoid reallocating when a taller cloud comes in (that throws away the snapshots): reserve a height budget,
+    with generation, interpolation, meshing and ordering dispatching only up to the tallest top in use. Bound that
+    budget by a setting or by the LOD size, as the memory allows. Keep the fixed physical lighting scale.
   - [ ] Per-chunk tops: generate and mesh each chunk only up to the top of the types in its columns, as one indirect
     dispatch over (chunk, layer slab) items. Pays off only with several types or regions. Together with sparse
     sections (bricks of 32 x 32 x 32 in a pool, a table per chunk and section), so short columns also save memory.

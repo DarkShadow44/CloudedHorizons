@@ -31,7 +31,7 @@ uniform ivec3 uCameraBlock;   // camera position in field coordinates, whole blo
 uniform vec3 uCameraFraction; // and the remainder, 0..1
 
 flat out float vAlpha;
-flat out float vDepth; // opacity of the cloud above the face, in field heights (see mesh.comp)
+flat out float vDepth; // opacity above the face, in units of 256 level-0 voxels (see mesh.comp)
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
 // cross(U, W) = N, which makes the quad counter-clockwise when seen from outside.

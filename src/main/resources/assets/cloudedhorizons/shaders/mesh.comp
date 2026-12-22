@@ -27,15 +27,15 @@
 // Whether a neighbour is opaque is decided before the fades (blend bands, distance fade): a faded cloud is drawn as
 // its see-through surface, without the faces inside it, which would show through darkened by the cloud above.
 //
-// The depth is the summed opacity above the face in its column as a share of the field's height, 0..1, for its light
-// (mesh.fsh). Measured in field heights, a column gives about the same depth in every level, so the levels shade
-// alike. interpolate.comp sums the column once and stores the sum above each voxel in uAbove (8 bits: steps of 1/255
-// field height, as the face's byte).
+// The depth is the summed opacity above the face in its column, in units of 256 level-0 voxels, for its light
+// (mesh.fsh). A fixed physical scale keeps every level alike and avoids changing the lighting when taller types
+// resize the field. interpolate.comp sums the column once and stores the sum above each voxel in uAbove
+// (8 bits, as the face's byte).
 
 layout(local_size_x = SIZE) in; // one row along X. Workgroups: (1, z - uRegion.y, y)
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
-layout(binding = 1) uniform sampler3D uAbove;  // the opacity above each voxel, in field heights (interpolate.comp)
+layout(binding = 1) uniform sampler3D uAbove;  // opacity above, in units of 256 level-0 voxels (interpolate.comp)
 layout(binding = 2) uniform usampler2D uRegionMap; // per column the region now, layout (x, z) (resolve.comp)
 
 // SIZE: voxels per side of a level (along X and Z), a #define from CloudRenderer (Config.lodSize * CHUNK_SIZE).
@@ -44,6 +44,7 @@ const int CHUNKS_X = SIZE / CHUNK_SIZE;
 
 // Runs once per LOD level; all levels share the face buffer, the commands and the row offsets.
 uniform int uLayers;         // the level's voxel layers
+uniform float uDepthStep;    // this level's voxel size / 256, from CloudLodLevel.DEPTH_UNITS
 uniform int uChunkBase;      // index of the level's first chunk (and its opaque command) among all levels' chunks
 uniform int uRowCommandBase; // index of the command of the level's first row
 uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
@@ -124,12 +125,12 @@ bool hidesFaces(ivec3 voxel) {
     return weight(voxel) > 0.0 && unweightedOpacity(voxel) > OPAQUE;
 }
 
-// Summed unweighted opacity of the voxels above in the column, in field heights; written by interpolate.comp.
+// Summed unweighted opacity above, in units of 256 level-0 voxels; written by interpolate.comp.
 float opacityAbove(ivec3 voxel) {
     return texelFetch(uAbove, ivec3((voxel.xz + uWrap) % SIZE, voxel.y), 0).r;
 }
 
-// A depth of cloud in field heights, in the face's depth byte.
+// A depth of cloud in units of 256 level-0 voxels, in the face's depth byte.
 uint depthBits(float depth) {
     return uint(round(clamp(depth, 0.0, 1.0) * 255.0)) << 16;
 }
@@ -147,7 +148,7 @@ void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float a
     uint regionBits = regionOf(voxel) << 24;
     // The top face lies below only the voxels above, the bottom face also below the voxel itself, the sides halfway.
     float above = opacityAbove(voxel);
-    float own = unweightedOpacity(voxel) / float(uLayers);
+    float own = unweightedOpacity(voxel) * uDepthStep;
     uint topDepth = depthBits(above);
     uint bottomDepth = depthBits(above + own);
     uint sideDepth = depthBits(above + 0.5 * own);

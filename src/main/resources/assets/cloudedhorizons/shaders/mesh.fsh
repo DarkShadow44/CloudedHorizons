@@ -9,9 +9,9 @@ uniform float uStorminess; // the cloud type's storminess, 0 to 1
 const vec3 STORM_DARKNESS = vec3(0.9, 0.88, 0.82);
 // Share of the light any cloud loses at most, under SHADE_DEPTH or more of cloud above.
 const float SHADE = 0.2;
-// Depth of full opacity above a face, in field heights, from which it is shaded fully.
+// Depth of full opacity above a face, in units of 256 level-0 voxels, from which it is shaded fully.
 const float SHADE_DEPTH = 0.75;
-// How quickly the light fades through the cloud above, per field height of full opacity.
+// How quickly light fades through the cloud above, per 256 level-0 voxels of full opacity.
 const float SHADOW_DENSITY = 3.0;
 
 flat in float vAlpha;

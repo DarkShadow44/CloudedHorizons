@@ -84,7 +84,9 @@ void main() {
     float minimum = 0.0;
     for (int i = type.layers.x; i < type.layers.x + type.layers.y; i++) {
         NoiseLayer layer = noiseLayers[i];
-        // Linear fall-off to 0 at the band's bottom and top, 0 outside the band. A fade of 0 divides by the tiny
+        // Linear fall-off to the layer's minimum at the band's bottom and top. Multiplying signed noise by the fade
+        // would preserve its sign at cutoff 0, leaving solid columns right down to the field's bottom.
+        // Outside the band the layer adds nothing. A fade of 0 divides by the tiny
         // epsilon instead, which cuts the layer off flat at the band's edges.
         vec4 band = layer.band;
         vec2 edge = vec2(centre.y - band.x, band.x + band.y - centre.y);
@@ -98,8 +100,9 @@ void main() {
         } else {
             n = snoise4(vec4(p, uTime));
         }
-        noise += (n * mulOffset.x + mulOffset.y) * fade;
-        minimum += (mulOffset.y - abs(mulOffset.x)) * fade;
+        float layerMinimum = mulOffset.y - abs(mulOffset.x);
+        noise += mix(layerMinimum, n * mulOffset.x + mulOffset.y, fade);
+        minimum += layerMinimum;
     }
     // Linear fall-off to the summed minimum towards the region's edge.
     float weight = float(entry >> 16) / 65535.0;

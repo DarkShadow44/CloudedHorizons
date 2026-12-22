@@ -31,10 +31,13 @@ final class CloudLodLevel {
      */
     static final int VOXEL_SIZE = 8;
     /**
-     * Thickness of the clouds in level-0 voxels, the same at every level; a level has this many / its voxel size
-     * layers, which must be a multiple of 4 (generator workgroup) and at most 256 (face encoding).
+     * Field heights are rounded to 32 level-0 voxels so even level 3 has whole generator workgroups of four layers.
      */
-    static final int HEIGHT_UNITS = 32;
+    static final int HEIGHT_STEP = 32;
+    /** Maximum field height in level-0 voxels: the face encoding has eight bits for Y. */
+    static final int MAX_HEIGHT_UNITS = 256;
+    /** Fixed depth unit for lighting, independent of the allocated field height. */
+    static final float DEPTH_UNITS = 256.0F;
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
     static final int CHUNK_SIZE = 32;
 
@@ -53,7 +56,9 @@ final class CloudLodLevel {
     /** Voxel size in level-0 voxels and in blocks. */
     final int voxelUnits;
     final int voxelSize;
-    /** Voxel layers: {@link #HEIGHT_UNITS} / voxel size. */
+    /** Field height in level-0 voxels, shared by all levels. */
+    final int heightUnits;
+    /** Voxel layers: {@link #heightUnits} / voxel size. */
     final int layers;
     /**
      * World position of the level's minimum corner in blocks. The level follows the camera: its centre snaps to whole
@@ -113,7 +118,7 @@ final class CloudLodLevel {
     /** Voxel field, R8, layout (x, z, y). */
     private int voxelTexture;
     /**
-     * Per voxel the summed opacity of the voxels above it in its column, in field heights, R8, layout (x, z, y); for
+     * Per voxel the summed opacity above it, in units of {@link #DEPTH_UNITS} level-0 voxels, R8, layout (x, z, y); for
      * the light. Apart from the voxels, so the mesher's neighbour tests read only the small opacity texels.
      */
     private int aboveTexture;
@@ -150,16 +155,19 @@ final class CloudLodLevel {
     private CloudChunk[] chunks;
 
     /** Creates the level's textures and chunks; needs a current GL 4.3 context (see {@link CloudRenderer}). */
-    CloudLodLevel(int level, int size) {
+    CloudLodLevel(int level, int size, int heightUnits) {
         this.level = level;
         this.size = size;
+        this.heightUnits = heightUnits;
         chunkCount = (size / CHUNK_SIZE) * (size / CHUNK_SIZE);
         voxelUnits = 1 << level;
         voxelSize = VOXEL_SIZE * voxelUnits;
-        layers = HEIGHT_UNITS / voxelUnits;
-        if (layers % 4 != 0) {
+        layers = heightUnits / voxelUnits;
+        if (heightUnits < HEIGHT_STEP || heightUnits > MAX_HEIGHT_UNITS || heightUnits % HEIGHT_STEP != 0
+                || layers % 4 != 0) {
             throw new IllegalArgumentException(
-                    "LOD level " + level + " has " + layers + " layers, needs a multiple of 4");
+                    "Invalid field height " + heightUnits + " for LOD level " + level
+                            + ": needs 32..256 voxels in steps of 32 and whole workgroups of four layers");
         }
         originX = -size * voxelSize / 2;
         originZ = -size * voxelSize / 2;
@@ -730,6 +738,7 @@ final class CloudLodLevel {
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uLayers"), layers);
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uDepthStep"), voxelUnits / DEPTH_UNITS);
         for (int[] piece : pieces) {
             GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), piece[0], piece[1]);
             // One invocation per column, which walks its layers.

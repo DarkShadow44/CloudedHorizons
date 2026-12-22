@@ -21,6 +21,7 @@ import org.lwjgl.opengl.GL30;
 import com.cloudedhorizons.CloudRegion;
 import com.cloudedhorizons.CloudState;
 import com.cloudedhorizons.CloudTime;
+import com.cloudedhorizons.CloudType;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
 
@@ -102,7 +103,7 @@ public final class CloudRenderer {
     /** A blend distance in blocks beyond any level: the coarsest level never fades out, the finest never in.
      * */
     private static final double NO_BLEND = 1.0E9D;
-    /** At most 4 levels: level 3 has 4 layers, the fewest the generator's workgroups allow. */
+    /** At most 4 levels: in the smallest field, level 3 has the generator's minimum of four layers. */
     private static final int MAX_LEVELS = 4;
     /** At most 32 chunks per level: a level's row of voxels is one workgroup of the mesher (1024 in GL 4.3). */
     private static final int MAX_LEVEL_CHUNKS = 32;
@@ -114,6 +115,8 @@ public final class CloudRenderer {
      */
     private static int levelSize;
     private static int levelDistance;
+    /** Allocated height in level-0 voxels; follows the active cloud types' height bands. */
+    private static int levelHeight;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
     /**
@@ -166,7 +169,7 @@ public final class CloudRenderer {
         int maxX = Math.min(level.originX + width, bounds[2] * CloudLodLevel.VOXEL_SIZE);
         int maxZ = Math.min(level.originZ + width, bounds[3] * CloudLodLevel.VOXEL_SIZE);
         double fieldY = camera.posY - Config.cloudHeight;
-        int height = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
+        int height = level.heightUnits * CloudLodLevel.VOXEL_SIZE;
         double dx = Math.max(Math.abs(camera.posX - minX), Math.abs(camera.posX - maxX));
         double dz = Math.max(Math.abs(camera.posZ - minZ), Math.abs(camera.posZ - maxZ));
         double dy = Math.max(Math.abs(fieldY), Math.abs(fieldY - height));
@@ -298,9 +301,11 @@ public final class CloudRenderer {
             typeIds = new ArrayList<>(state.types.keySet());
             regionBuffer.invalidate();
         }
-        if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance) {
+        int height = requiredHeight();
+        if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance
+                || levelHeight != height) {
             try {
-                createLevels();
+                createLevels(height);
             } catch (RuntimeException e) {
                 failed = true;
                 CloudedHorizons.LOG.error("GPU cloud level creation failed, clouds disabled", e);
@@ -380,7 +385,7 @@ public final class CloudRenderer {
             int maxX = Math.min(level.originX + levelWidth, bounds[2] * CloudLodLevel.VOXEL_SIZE);
             int maxZ = Math.min(level.originZ + levelWidth, bounds[3] * CloudLodLevel.VOXEL_SIZE);
             double centreX = (minX + maxX) / 2.0D;
-            double centreY = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE / 2.0D;
+            double centreY = level.heightUnits * CloudLodLevel.VOXEL_SIZE / 2.0D;
             double centreZ = (minZ + maxZ) / 2.0D;
             double yawRad = Math.toRadians(yaw);
             double pitchRad = Math.toRadians(pitch);
@@ -452,7 +457,7 @@ public final class CloudRenderer {
      * (Re)creates the levels ({@link #levelChunks}) and the mesh, with the programs that are compiled for the levels'
      * sizes (mesh.comp, order.comp).
      */
-    private static void createLevels() {
+    private static void createLevels(int height) {
         if (levels != null) {
             for (CloudLodLevel level : levels) {
                 level.delete();
@@ -468,13 +473,14 @@ public final class CloudRenderer {
         }
         levelSize = Config.lodSize;
         levelDistance = Config.renderDistance;
+        levelHeight = height;
         int[] chunks = levelChunks();
         levels = new CloudLodLevel[chunks.length];
         meshPrograms = new int[chunks.length];
         orderPrograms = new int[chunks.length];
         for (int i = 0; i < chunks.length; i++) {
             int size = chunks[i] * CloudLodLevel.CHUNK_SIZE;
-            levels[i] = new CloudLodLevel(i, size);
+            levels[i] = new CloudLodLevel(i, size, height);
             if (i > 0 && chunks[i] == chunks[i - 1]) {
                 meshPrograms[i] = meshPrograms[i - 1];
                 orderPrograms[i] = orderPrograms[i - 1];
@@ -488,6 +494,16 @@ public final class CloudRenderer {
         if (GpuTimer.enabled) {
             logMemory();
         }
+    }
+
+    /** Fits the active types, within the face encoding's height limit, without enlarging ordinary low clouds. */
+    private static int requiredHeight() {
+        double top = CloudLodLevel.HEIGHT_STEP;
+        for (CloudType type : state.types.values()) {
+            top = Math.max(top, type.top());
+        }
+        int step = CloudLodLevel.HEIGHT_STEP;
+        return Math.min(CloudLodLevel.MAX_HEIGHT_UNITS, (int) Math.ceil(top / step) * step);
     }
 
     /**

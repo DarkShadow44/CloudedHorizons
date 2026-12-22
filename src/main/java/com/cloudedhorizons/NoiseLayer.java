@@ -5,8 +5,9 @@ package com.cloudedhorizons;
  * {@code snoise(position / scale, time) * multiplier + offset}, with the position in voxels; the cutoff is
  * applied to that sum. Each layer has its own height band, {@link #bottom} to {@code bottom + height} in voxels above
  * the global cloud height ({@link Config#cloudHeight}), which moves all layers together. Within {@link #fadeBottom}
- * and {@link #fadeTop} inside the band's edges, the layer's value falls linearly to 0, reached at the edge; outside the
- * band the layer adds nothing. Below the lowest band and above the highest one there is no cloud, whatever the cutoff
+ * and {@link #fadeTop} inside the band's edges, the layer's value falls linearly to its minimum
+ * ({@code offset - abs(multiplier)}), reached at the edge; outside the band the layer adds nothing.
+ * Below the lowest band and above the highest one there is no cloud, whatever the cutoff
  * ({@link CloudType#bottom}, {@link CloudType#top}).
  */
 public final class NoiseLayer {
@@ -37,7 +38,7 @@ public final class NoiseLayer {
     /** The layer's height band: bottom above the global cloud height and thickness, in voxels. */
     public double bottom = 0.0D;
     public double height = 32.0D;
-    /** Distance inside the band's bottom and top over which the layer falls off, in voxels; 0 = cut off flat. */
+    /** Distance inside the band's edges over which the layer falls to its minimum, in voxels; 0 = cut off flat. */
     public double fadeBottom = 0.0D;
     public double fadeTop = 0.0D;
 
