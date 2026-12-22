@@ -97,6 +97,7 @@ final class CloudMesh {
      */
     private int orderedBuffer;
     private int mirrorBuffer;
+
     /** One {@link CloudChunk} record per chunk; see mesh.vsh. Rewritten with every build, since the levels move. */
     private int chunkBuffer;
     private final IntBuffer chunkRecords;
@@ -387,9 +388,13 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL30.glBindVertexArray(faceVao);
-        // The opaque commands, 16 bytes each.
+        // The opaque commands, 16 bytes each: all of them, or with culling only the stretches of chunks in view.
         CloudRenderer.OPAQUE_TIMER.begin();
-        GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, chunks, 16);
+        if (Config.frustumCulling) {
+            drawVisibleChunks(cameraX, fieldY, cameraZ);
+        } else {
+            GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, chunks, 16);
+        }
         CloudRenderer.OPAQUE_TIMER.end();
 
         // Translucent faces: back to front (see order.comp), alpha blending, tested against the terrain and the opaque
@@ -410,6 +415,84 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+    }
+
+    /**
+     * Draws the opaque lists of the chunks that can be in view: tests each chunk's box (its columns over the whole
+     * field height) against the frustum of the current matrices, and draws each stretch of visible chunks in command
+     * order with one indirect multi-draw. The camera in field coordinates.
+     */
+    private void drawVisibleChunks(double cameraX, double fieldY, double cameraZ) {
+        double[][] planes = frustumPlanes();
+        double height = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
+        int runStart = 0;
+        int index = 0;
+        for (CloudLodLevel level : levels) {
+            double width = CloudLodLevel.CHUNK_SIZE * level.voxelSize;
+            for (CloudChunk chunk : level.chunks()) {
+                double x = chunk.originX - cameraX;
+                double y = chunk.originY - fieldY;
+                double z = chunk.originZ - cameraZ;
+                if (!boxVisible(planes, x, y, z, x + width, y + height, z + width)) {
+                    drawRun(runStart, index);
+                    runStart = index + 1;
+                }
+                index++;
+            }
+        }
+        drawRun(runStart, index);
+    }
+
+    /** Draws the opaque commands [start, end), if any. */
+    private static void drawRun(int start, int end) {
+        if (end > start) {
+            GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, start * 16L, end - start, 16);
+        }
+    }
+
+    /**
+     * The frustum planes (a, b, c, d; inside where a x + b y + c z + d >= 0) of the projection times the view matrix,
+     * in camera-relative positions (Gribb and Hartmann): left, right, bottom and top are row 3 plus or minus rows 0 and
+     * 1, near is row 3 plus row 2. The far plane is left out: it is moved to cover the clouds anyway
+     * (MixinEntityRenderer), and a shader pack may set it differently. Must match order.comp.
+     */
+    private static double[][] frustumPlanes() {
+        // Column-major, like the GL matrices: m[column * 4 + row].
+        double[] m = new double[16];
+        for (int column = 0; column < 4; column++) {
+            for (int row = 0; row < 4; row++) {
+                double sum = 0.0D;
+                for (int k = 0; k < 4; k++) {
+                    sum += PROJECTION.get(k * 4 + row) * MODELVIEW.get(column * 4 + k);
+                }
+                m[column * 4 + row] = sum;
+            }
+        }
+        double[][] planes = new double[5][4];
+        for (int p = 0; p < 5; p++) {
+            // p = 0, 1: left, right (row 0); 2, 3: bottom, top (row 1); 4: near (row 2).
+            double sign = p % 2 == 0 ? 1.0D : -1.0D;
+            int row = p / 2;
+            for (int column = 0; column < 4; column++) {
+                planes[p][column] = m[column * 4 + 3] + sign * m[column * 4 + row];
+            }
+        }
+        return planes;
+    }
+
+    /** Whether the box can be in the frustum: false only if it lies entirely behind one of the planes. */
+    private static boolean boxVisible(
+            double[][] planes, double x0, double y0, double z0, double x1, double y1, double z1) {
+        for (double[] plane : planes) {
+            // The box corner furthest along the plane's normal.
+            double x = plane[0] > 0.0D ? x1 : x0;
+            double y = plane[1] > 0.0D ? y1 : y0;
+            double z = plane[2] > 0.0D ? z1 : z0;
+            if (plane[0] * x + plane[1] * y + plane[2] * z + plane[3] < 0.0D) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -437,6 +520,15 @@ final class CloudMesh {
                     MathHelper.floor_double((cameraX - level.originX) / level.voxelSize),
                     MathHelper.floor_double(fieldY / level.voxelSize),
                     MathHelper.floor_double((cameraZ - level.originZ) / level.voxelSize));
+            GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uCull"), Config.frustumCulling ? 1 : 0);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(orderProgram, "uProj"), false, PROJECTION);
+            GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(orderProgram, "uView"), false, MODELVIEW);
+            GL20.glUniform3f(
+                    GL20.glGetUniformLocation(orderProgram, "uOrigin"),
+                    (float) (level.originX - cameraX),
+                    (float) -fieldY,
+                    (float) (level.originZ - cameraZ));
+            GL20.glUniform1f(GL20.glGetUniformLocation(orderProgram, "uVoxelSize"), level.voxelSize);
             GL43.glDispatchCompute((levelRows + 63) / 64, 1, 1);
             slotBase += 2 * levelRows;
         }

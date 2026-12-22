@@ -17,6 +17,11 @@
 // first, the finest last. The camera is in the finest level and a ray never re-enters a finer level's area once it
 // has left it, so the coarser levels are behind. The levels follow the player, so this holds for the world's camera;
 // not for the preview's camera outside level 0, or with the levels kept on the world origin (Config.lodCentreOrigin).
+//
+// Frustum culling (uCull): each row is cut to the stretch of X its voxels can be seen in. A row is a straight line of
+// boxes and the frustum is convex, so that stretch is one interval: each plane (as in CloudMesh.frustumPlanes,
+// without the far plane) keeps the voxels on one side of an X. The row offsets give the faces at the interval's ends,
+// so both of the row's commands are only trimmed; the order inside stays the same.
 
 layout(local_size_x = 64) in;
 
@@ -45,6 +50,39 @@ layout(std430, binding = 3) writeonly buffer Ordered { Command ordered[]; };
 layout(std430, binding = 4) writeonly buffer Mirrors { uint mirrors[]; };
 
 uniform ivec3 uCameraVoxel; // (x, y, z) in the level's voxels; may be outside the level
+uniform bool uCull;         // frustum culling (Config.frustumCulling)
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform vec3 uOrigin;       // the level's minimum corner relative to the camera, in blocks (like mesh.vsh's positions)
+uniform float uVoxelSize;   // the level's voxel size in blocks
+
+// The voxels [x0, x1) of the row at layer y and z that can be in the view frustum; may be empty (x0 >= x1).
+ivec2 visibleRange(int y, int z) {
+    mat4 rows = transpose(uProj * uView);
+    float low = 0.0;
+    float high = float(SIZE) - 1.0;
+    for (int p = 0; p < 5; p++) {
+        // p = 0, 1: left, right (row 0); 2, 3: bottom, top (row 1); 4: near (row 2).
+        float sign = p % 2 == 0 ? 1.0 : -1.0;
+        vec4 plane = rows[3] + sign * rows[p / 2];
+        // Voxel x reaches furthest along the plane's normal at its corner on the normal's side: a * x + b, with the
+        // Y and Z of that corner fixed for the row.
+        vec3 side = step(0.0, plane.xyz);
+        float cornerY = uOrigin.y + (float(y) + side.y) * uVoxelSize;
+        float cornerZ = uOrigin.z + (float(z) + side.z) * uVoxelSize;
+        float a = plane.x * uVoxelSize;
+        float b = plane.x * (uOrigin.x + side.x * uVoxelSize) + plane.y * cornerY + plane.z * cornerZ + plane.w;
+        if (a > 0.0) {
+            low = max(low, ceil(-b / a));
+        } else if (a < 0.0) {
+            high = min(high, floor(-b / a));
+        } else if (b < 0.0) {
+            return ivec2(0, 0);
+        }
+    }
+    if (low > high) return ivec2(0, 0);
+    return ivec2(int(low), int(high) + 1);
+}
 
 // Position of index i among n in drawing order, with the camera at index c: the indices below c rising, then the ones
 // above c falling, then c itself.
@@ -52,6 +90,14 @@ int rank(int i, int c, int n) {
     if (i < c) return i;
     if (i > c) return clamp(c, 0, n) + (n - 1 - i);
     return n - 1;
+}
+
+// Faces of the row's voxels before voxel x (x may be outside the level).
+uint facesBefore(int row, int x, uint count) {
+    if (x <= 0) return 0u;
+    if (x >= SIZE) return count;
+    // Rows outside the cloud region are not meshed, so their offsets are never written: their count is 0.
+    return min(rowOffsets[uRowOffsetBase + row * SIZE + x], count);
 }
 
 void main() {
@@ -64,22 +110,26 @@ void main() {
     Command list = commands[uRowCommandBase + row];
     uint first = list.first / 6u;
     uint count = list.count / 6u;
-    // Faces of the voxels before the camera's X.
-    uint split;
-    if (uCameraVoxel.x <= 0) {
-        split = 0u;
-    } else if (uCameraVoxel.x >= SIZE) {
-        split = count;
-    } else {
-        // Rows outside the cloud region are not meshed, so their offsets are never written: their count is 0.
-        split = min(rowOffsets[uRowOffsetBase + row * SIZE + uCameraVoxel.x], count);
+    // The faces to draw: those of the visible voxels, [start, end) in the row's list.
+    uint start = 0u;
+    uint end = count;
+    if (uCull && count > 0u) {
+        ivec2 range = visibleRange(y, z);
+        if (range.x >= range.y) {
+            end = 0u;
+        } else {
+            start = facesBefore(row, range.x, count);
+            end = facesBefore(row, range.y, count);
+        }
     }
+    // Faces of the voxels before the camera's X.
+    uint split = clamp(facesBefore(row, uCameraVoxel.x, count), start, end);
 
-    ordered[slot] = Command(split * 6u, 1u, first * 6u, uint(slot + 1));
+    ordered[slot] = Command((split - start) * 6u, 1u, (first + start) * 6u, uint(slot + 1));
     mirrors[slot + 1] = 0u;
-    uint reversed = count - split;
+    uint reversed = end - split;
     ordered[slot + 1] = Command(reversed * 6u, 1u, (first + split) * 6u, uint(slot + 2));
-    // Face f of the range [first + split, first + count) is drawn as 2 * (first + split) + reversed - 1 - f; stored
+    // Face f of the range [first + split, first + end) is drawn as 2 * (first + split) + reversed - 1 - f; stored
     // plus 1, so 0 stays "forward".
     mirrors[slot + 2] = 2u * (first + split) + reversed;
 }

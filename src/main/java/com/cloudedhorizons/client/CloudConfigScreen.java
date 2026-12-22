@@ -402,6 +402,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         () -> Config.regionSizeX / 2,
                         v -> setRegionSize(2 * Math.round(v), 2 * Math.round(v))));
         addCentreRow(global);
+        addCullingRow(global);
         return panel;
     }
 
@@ -970,6 +971,17 @@ public final class CloudConfigScreen extends CustomModularScreen {
         String label = Config.lodCentreOrigin ? "world origin" : "camera";
         column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
             Config.lodCentreOrigin = !Config.lodCentreOrigin;
+            dirty = true;
+        }).top(top).left(FIELD_LEFT));
+    }
+
+    /** Debug switch: frustum culling of the clouds ({@link Config#frustumCulling}), to compare with it off. */
+    private void addCullingRow(Column column) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str("Culling").asWidget().top(top + 4).left(LABEL_LEFT));
+        String label = Config.frustumCulling ? "on" : "off";
+        column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
+            Config.frustumCulling = !Config.frustumCulling;
             dirty = true;
         }).top(top).left(FIELD_LEFT));
     }

@@ -77,6 +77,7 @@ Global settings:
 - `clouds.regionSizeX` and `clouds.regionSizeZ`: cloud-region dimensions in voxels (32..8192, default 1024). See
   Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
+- `clouds.frustumCulling`: debug setting for frustum culling (default true). False draws everything, to compare.
 - `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
 - `clouds.psrdNoise`: noise choice for all layers (default true). See Rendering.
 - `clouds.seed`: noise seed (default 0), also set by `/clouds seed`.
@@ -161,8 +162,8 @@ The global settings column has three groups, each under a title:
 - Base: height ("Cloud Y"), softness, and render distance ("Distance").
 - Expert: the noise button, interpolation ticks ("Interp."), LOD size, LOD blend, distance fade ("Dist. fade"), and
   drop-off.
-- Debug: region size ("Size X", "Size Z", and a temporary "Radius" control that sets both to twice its value), and
-  "Centre", a switch for `Config.lodCentreOrigin`.
+- Debug: region size ("Size X", "Size Z", and a temporary "Radius" control that sets both to twice its value),
+  "Centre", a switch for `Config.lodCentreOrigin`, and "Culling", a switch for `Config.frustumCulling`.
 
 LOD size and distance recreate all levels. They apply at most twice a second, even while a slider is held, and again
 when the screen closes. Distance fade and LOD blend only remesh through `CloudRenderer.meshChanged()`. Region size
@@ -400,8 +401,21 @@ from the field bottom. Moving the field therefore changes only camera uniforms. 
 integer position from chunk origins using integers, then handles the fractional position using floats. This preserves
 precision far from the world origin.
 
-Two `glMultiDrawArraysIndirect` calls draw all opaque faces with depth writes, then all translucent faces back to
+`glMultiDrawArraysIndirect` draws all opaque faces with depth writes, then all translucent faces back to
 front with alpha blending and no depth writes. Back-face culling makes the cloud invisible from inside it.
+
+Frustum culling (`Config.frustumCulling`, on by default) skips what is outside the view, every frame:
+
+- The planes come from the projection times the view matrix (Gribb and Hartmann): left, right, bottom, top and near.
+  The far plane is left out: it is moved to cover the clouds anyway, and a shader pack may set it differently.
+- Opaque: `CloudMesh.drawVisibleChunks` tests each chunk's box (its columns over the whole field height) on the CPU;
+  the chunk positions and the matrices are there anyway. Each stretch of visible chunks, in command order, is one
+  `glMultiDrawArraysIndirect` at an offset into the commands: a few dozen to about a hundred draws instead of one.
+  The commands' counts are only on the GPU, so the CPU cannot drop a chunk from a single multi-draw.
+- Translucent: rows span the whole level, so `order.comp` cuts each row to the voxels that can be in view. A row is
+  a straight line of voxels and the frustum is convex, so that is one interval of X. The row offsets give the faces
+  at its ends; both of the row's commands are only trimmed, so the order stays the same.
+- Both tests are conservative: a box is only dropped when it is entirely behind one plane.
 
 `order.comp` arranges translucent faces every frame before drawing, without sorting individual faces:
 

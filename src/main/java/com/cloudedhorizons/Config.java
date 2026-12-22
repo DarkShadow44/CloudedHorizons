@@ -62,6 +62,8 @@ public final class Config {
      * Debug: keep the LOD levels centred on the world origin instead of following the camera, to look at their seams.
      */
     public static boolean lodCentreOrigin = false;
+    /** Debug: skip the chunks and parts of rows outside the view (frustum culling); off draws everything. */
+    public static boolean frustumCulling = true;
     /**
      * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
      * of 4D simplex noise (morphs along its fourth axis).
@@ -103,6 +105,7 @@ public final class Config {
             regionSizeZ = regionSizeZProperty().getInt();
             dropOff = dropOffProperty().getDouble();
             lodCentreOrigin = lodCentreOriginProperty().getBoolean();
+            frustumCulling = frustumCullingProperty().getBoolean();
             psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
@@ -156,6 +159,7 @@ public final class Config {
         regionSizeZProperty().set(regionSizeZ);
         dropOffProperty().set(dropOff);
         lodCentreOriginProperty().set(lodCentreOrigin);
+        frustumCullingProperty().set(frustumCulling);
         psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
         cloudTypeProperty().set(cloudTypeId);
@@ -274,6 +278,14 @@ public final class Config {
                         + "0 cuts them off hard.",
                 MIN_DROP_OFF,
                 MAX_DROP_OFF);
+    }
+
+    private static Property frustumCullingProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "frustumCulling",
+                true,
+                "Debug: skip the clouds outside the view. False draws everything, to compare.");
     }
 
     private static Property lodCentreOriginProperty() {
