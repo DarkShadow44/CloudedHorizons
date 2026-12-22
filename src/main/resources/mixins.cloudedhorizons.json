@@ -5,7 +5,9 @@
   "refmap": "mixins.cloudedhorizons.refmap.json",
   "target": "@env(DEFAULT)",
   "compatibilityLevel": "JAVA_8",
-  "mixins": [],
+  "mixins": [
+    "MixinWorld"
+  ],
   "client": [
     "MixinEntityPlayerSP",
     "MixinEntityRenderer",

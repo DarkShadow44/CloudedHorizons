@@ -29,6 +29,10 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
 - The ticker also builds a `CloudState` from the server's config every tick (`CloudState.fromConfig`) and sends it
   through `network/CloudStateMessage` when clients log in and whenever it changes. The types go as their JSON, since
   a client may not have their files.
+- `mixin/MixinWorld` turns off vanilla's global weather on the server, so it never rains or thunders everywhere at
+  once; weather is meant to come from the clouds. Before `World.updateWeatherBody` (a Forge method), it switches rain
+  and thunder off and keeps their countdowns from running out; vanilla fades a running rain out. It also overrides
+  `/weather` and `/toggledownfall`. Applied on both sides (the integrated server too), and acts only on the server.
 - `mixin/MixinRenderGlobal` replaces `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on. It
   calls `CloudRenderer.render`.
 - `mixin/MixinEntityRenderer` extends the world projection's far plane to `CloudRenderer.getRequiredFarPlane()`, the

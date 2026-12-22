@@ -205,8 +205,8 @@ Open:
   - Measured 2026-12-22 (LOD size 16, render distance about 1024): generating takes about 0.2 ms per tick for 1/40 of
     a snapshot, so about 8 ms for a whole one; interpolating the whole field about 1.1 ms. About 8 times more per
     voxel: possible with round-robin updates, but not cheap.
-- [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far): how heavily the clouds rain and
-  whether they thunder, weakening towards the cloud's edge; a region may vary it later. Wind per cloud as well (from
-  the `rain` branch Todo).
+- [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far; vanilla's global weather is
+  off): how heavily the clouds rain and whether they thunder, weakening towards the cloud's edge; a region may vary it
+  later. Wind per cloud as well (from the `rain` branch Todo).
 - [ ] Storminess with several types: today one value (`uStorminess`) for all clouds. With the region map it must come
   per column, e.g. the draw shader reads the column's type (and the blend weight in the strips).
