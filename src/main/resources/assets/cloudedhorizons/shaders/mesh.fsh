@@ -1,6 +1,6 @@
 #version 330 core
-// Minecraft's cloud colour, a little darker where more cloud lies above (the light through it, see mesh.comp): thin
-// clouds stay white underneath, thick ones get greyer bottoms. Stormy clouds darken much more by the same light.
+// Minecraft's cloud colour, a little darker where more cloud lies above (the depth, see mesh.comp): thin clouds stay
+// white underneath, thick ones get greyer bottoms. Stormy clouds darken much more by the light through that depth.
 uniform vec3 uColour;
 uniform float uStorminess; // the cloud type's storminess, 0 to 1
 
@@ -11,17 +11,18 @@ const vec3 STORM_DARKNESS = vec3(0.9, 0.88, 0.82);
 const float SHADE = 0.2;
 // Depth of full opacity above a face, in field heights, from which it is shaded fully.
 const float SHADE_DEPTH = 0.75;
-// How quickly the light fades through the cloud above, per field height (mesh.comp's SHADOW_DENSITY).
+// How quickly the light fades through the cloud above, per field height of full opacity.
 const float SHADOW_DENSITY = 3.0;
 
 flat in float vAlpha;
-flat in float vLight;
+flat in float vDepth;
 out vec4 outColor;
 
 void main() {
-    // The depth back from the light, exp(-SHADOW_DENSITY * depth); smoothstep keeps thin clouds nearly unshaded.
-    float depth = -log(max(vLight, 1.0 / 255.0)) / SHADOW_DENSITY;
-    float light = 1.0 - SHADE * smoothstep(0.0, SHADE_DEPTH, depth);
-    vec3 storm = 1.0 - uStorminess * STORM_DARKNESS * (1.0 - vLight);
+    // smoothstep keeps thin clouds nearly unshaded.
+    float light = 1.0 - SHADE * smoothstep(0.0, SHADE_DEPTH, vDepth);
+    // The share of the light reaching the face through the cloud above.
+    float through = exp(-SHADOW_DENSITY * vDepth);
+    vec3 storm = 1.0 - uStorminess * STORM_DARKNESS * (1.0 - through);
     outColor = vec4(uColour * light * storm, vAlpha);
 }

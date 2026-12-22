@@ -462,7 +462,7 @@ meshing, so moving the camera requires a remesh without regenerating noise. `Clo
 at least one level-0 voxel from the last mesh position, or when voxels change.
 
 Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction,
-opacity byte, light byte, and region byte (see Cloud region). Drawing costs work per visible face. Meshing runs when
+opacity byte, depth byte, and region byte (see Cloud region). Drawing costs work per visible face. Meshing runs when
 voxels change or the camera moves enough to change the distance fade, rather than every rendered frame.
 
 The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage has two kinds of lists:
@@ -584,9 +584,9 @@ Lighting shades each face by the cloud above it, multiplied by Minecraft's cloud
 
 - `1 - 0.2 * smoothstep(0, 0.75, depth)`, with depth the opacity above in field heights (see below).
 - Thin clouds stay nearly white underneath; thick ones get greyer bottoms, down to 80 %. Tops are always white.
-- Storminess darkens it much more by the same light (`uStorminess`, from `Config.cloudType`).
+- Storminess darkens it much more by the light through that depth (`uStorminess`, from `Config.cloudType`).
 
-The light:
+The depth:
 
 - The depth is the summed opacity of the voxels above the face in its column. The bottom face also counts its own
   voxel, the sides half of it.
@@ -597,7 +597,8 @@ The light:
     neighbour tests read texels twice as big. Hence its own texture.
 - The sum is measured in field heights, so a column gives about the same depth in every level. A darkness based only
   on height snapped to the layers instead, which banded and showed the level borders.
-- The light reaching the face is `exp(-3 * depth)`, stored in the face's light byte.
+- `mesh.comp` stores it in the face's depth byte (0..1 field height). `mesh.fsh` computes both the shade and the
+  light reaching the face, `exp(-3 * depth)`, from it.
 - Full storminess takes up to 90 % of the missing light away. Blue darkens a little less than red and green (82 %),
   so the dark bottoms look slate rather than grey.
 - Storminess is drawn as one value for all clouds; with several types it must come per column (see Todo).

@@ -31,7 +31,7 @@ uniform ivec3 uCameraBlock;   // camera position in field coordinates, whole blo
 uniform vec3 uCameraFraction; // and the remainder, 0..1
 
 flat out float vAlpha;
-flat out float vLight; // share of the light reaching the face through the cloud above (see mesh.comp)
+flat out float vDepth; // opacity of the cloud above the face, in field heights (see mesh.comp)
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
 // cross(U, W) = N, which makes the quad counter-clockwise when seen from outside.
@@ -50,7 +50,7 @@ void main() {
     ivec4 chunk = chunks[face.x >> 18];
     uint d = face.y & 7u;
     uint alpha = (face.y >> 8) & 0xffu;
-    uint light = (face.y >> 16) & 0xffu;
+    uint depth = (face.y >> 16) & 0xffu;
     uint region = face.y >> 24;
     // The level from the voxel size: 8 << level blocks.
     int level = findLSB(chunk.w) - 3;
@@ -62,7 +62,7 @@ void main() {
 
     vec3 local = p * float(chunk.w);
     vAlpha = float(alpha) / 255.0;
-    vLight = float(light) / 255.0;
+    vDepth = float(depth) / 255.0;
     vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;
     position.xz += displacement;
     gl_Position = uProj * uView * vec4(position, 1.0);
