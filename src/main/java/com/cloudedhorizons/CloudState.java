@@ -81,6 +81,20 @@ public final class CloudState {
         return type == null ? 0.0D : type.storminess;
     }
 
+    /**
+     * Bottom and top of the clouds' bands in voxels above the global cloud height, like {@link #storminess}: the
+     * storm darkening runs from the bottom, fully dark, to the top, white (mesh.fsh). 0 and 1 without regions.
+     */
+    public double cloudBottom() {
+        CloudType type = regions.isEmpty() ? null : types.get(regions.get(0).typeId);
+        return type == null ? 0.0D : type.bottom();
+    }
+
+    public double cloudTop() {
+        CloudType type = regions.isEmpty() ? null : types.get(regions.get(0).typeId);
+        return type == null ? 1.0D : type.top();
+    }
+
     /** Writes the state for a network message; {@link #read} reads it back. The types go as their JSON. */
     public void write(ByteBuf buf) {
         buf.writeInt(regions.size());

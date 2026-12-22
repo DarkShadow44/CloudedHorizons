@@ -32,6 +32,7 @@ uniform vec3 uCameraFraction; // and the remainder, 0..1
 
 flat out float vAlpha;
 flat out float vDepth; // opacity above the face, in units of 256 level-0 voxels (see mesh.comp)
+out float vHeight;     // height above the field bottom, in level-0 voxels
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
 // cross(U, W) = N, which makes the quad counter-clockwise when seen from outside.
@@ -61,6 +62,8 @@ void main() {
     vec3 p = voxel + max(N[d], vec3(0.0)) + U[d] * corner.x + W[d] * corner.y;
 
     vec3 local = p * float(chunk.w);
+    // Level-0 voxels are 8 blocks.
+    vHeight = (float(chunk.y) + local.y) / 8.0;
     vAlpha = float(alpha) / 255.0;
     vDepth = float(depth) / 255.0;
     vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;

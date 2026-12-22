@@ -752,7 +752,6 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(2, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(3, aboveTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(4, regionNowTexture, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32UI);
-        CloudRenderer.types.bind();
         CloudRenderer.regionBuffer.bind();
         GL20.glUseProgram(program);
         float factor = (float) Math.max(0.0D, Math.min(1.0D, interpolationFactor()));
@@ -772,7 +771,6 @@ final class CloudLodLevel {
                 GL20.glGetUniformLocation(program, "uFadeWidth"),
                 Math.max(1e-6F, (float) Config.distanceFade / blocksPerVoxel));
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uThinning"), DISTANCE_THINNING);
-        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uVoxelUnits"), voxelUnits);
         for (int[] piece : pieces) {
             GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), piece[0], piece[1]);
             // One invocation per column, which walks its layers.
@@ -785,7 +783,6 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(2, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(3, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(4, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32UI);
-        CloudRenderer.types.unbind();
         CloudRenderer.regionBuffer.unbind();
     }
 

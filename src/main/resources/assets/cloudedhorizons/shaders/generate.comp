@@ -61,12 +61,10 @@ uniform float uVoxelUnits; // the level's voxel size in level-0 voxels
 const float EMPTY = -1000.0;
 // Noise subtracted at the region's edge; the same as the render distance's (CloudLodLevel.DISTANCE_THINNING).
 const float EDGE_THINNING = 1.5;
-// Above the lowered ceiling towards the region's edge, the noise falls by 1 per this many level-0 voxels; the same
-// as the render distance's (interpolate.comp).
-const float CEILING_SOFTNESS = 16.0;
-// Where the ceiling stops, in level-0 voxels above the type's bottom: a thin, light sheet of the lowest layer reaches
-// out to the edge, where the thinning breaks it up. The same as the render distance's (interpolate.comp).
-const float CEILING_FLOOR = 16.0;
+// Extra noise subtracted at the region's edge, growing with the fourth power of the way through the drop-off: it also
+// breaks up layers with a big offset, which the linear thinning leaves solid up to the edge. The same as the render
+// distance's (interpolate.comp).
+const float END_THINNING = 4.0;
 
 void main() {
     ivec3 voxel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y) in the level
@@ -113,15 +111,11 @@ void main() {
         float range = abs(mulOffset.x) + max(mulOffset.y, 0.0);
         noise += n * mulOffset.x + mulOffset.y - (1.0 - fade) * range;
     }
-    // Towards the region's edge (the region map's weight) the clouds thin out and get lower:
-    // - the noise is lowered linearly, by EDGE_THINNING at the edge, so holes grow outwards until only scattered bits
-    //   are left. Mixing towards the layers' minimum ended the clouds well inside the edge, blunt.
-    // - a ceiling sinks from the type's top to CEILING_FLOOR above its bottom, by the weight squared, and the noise
-    //   falls off above it. Tall parts end well inside the band and a thin, light sheet of the lowest layer reaches
-    //   furthest out. Thinning alone kept layers with a big offset at full height up to the edge; a linear ceiling
-    //   only thinned them gradually, and one sinking to the bottom ended the low layer with the tall parts.
-    float weight = float(entry >> 16) / 65535.0;
-    float ceiling = mix(type.extent.y + CEILING_FLOOR, type.extent.z, weight * weight);
-    noise -= (1.0 - weight) * EDGE_THINNING + max(centre.y - ceiling, 0.0) / CEILING_SOFTNESS;
+    // Towards the region's edge (the region map's weight) the noise is lowered, by EDGE_THINNING linearly plus
+    // END_THINNING steeply near the edge: the clouds get holes that grow outwards until only scattered bits are left,
+    // and the layers with the most margin above the cutoff reach furthest. Mixing towards the layers' minimum ended
+    // the clouds well inside the edge, blunt.
+    float rest = 1.0 - float(entry >> 16) / 65535.0;
+    noise -= EDGE_THINNING * rest + END_THINNING * rest * rest * rest * rest;
     imageStore(uNoise, texel, vec4(noise - type.extent.x));
 }

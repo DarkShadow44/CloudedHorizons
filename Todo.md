@@ -67,9 +67,10 @@ Steps:
 - [ ] Strips: blending into the region below.
 - [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per
   level, which wastes work for regions far apart).
-- [ ] Storminess per column: today one value (`uStorminess`) for all clouds, from the first region's type. With the
-  region map it must come per column, e.g. the draw shader reads the column's type (and the blend weight in the
-  strips). Then `/clouds remove storms` deletes the stormy regions.
+- [ ] Storminess per column: today one value (`uStorminess`, and the type's extent `uCloudExtent` for the darkening
+  ramp) for all clouds, from the first region's type. With the region map it must come per column, e.g. the draw
+  shader reads the column's type (and the blend weight in the strips). Then `/clouds remove storms` deletes the
+  stormy regions.
 - [ ] Remove the temporary "Radius" slider. The region size settings stay: they shape the preview's region (and the
   one region drawn on a server without the mod).
 
@@ -89,6 +90,9 @@ Open:
 - [ ] Skip empty translucent commands (~0.23 ms of the translucent draw), keeping the order: needs
   `glMultiDrawArraysIndirectCount` or a count readback.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
+- [ ] Drop the summed opacity above each voxel: lighting goes by height alone now, so `interpolate.comp`'s R8 texture
+  (1 byte per voxel), its column sum and the faces' depth byte are no longer drawn. Free the byte for something else
+  or remove it, with `CloudLodLevel.DEPTH_UNITS` and `uDepthStep`.
 
 ## Checks
 
