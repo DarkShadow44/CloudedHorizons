@@ -74,9 +74,6 @@ of the cloud state must come from the server too; today each client still uses i
 - [ ] Frustum culling in `order.comp`: per row the visible X interval (a row is a line, the frustum cuts it into one
   interval; the row offsets give the face sub-range), and per chunk a box test for the opaque commands (written into a
   per-frame copy of the commands).
-- [ ] Skip the hole in generation and interpolation too (today only the mesher skips it): about a quarter of a level.
-  The hole moves inside its level when the finer level snaps (every 2 of the finer level's chunks), so the area it
-  uncovers must then be generated, like an entering strip (`CloudLodLevel.generateEntering`), in all three snapshots.
 - [ ] Skip empty translucent commands (~0.23 ms of the translucent draw), keeping the order: needs
   `glMultiDrawArraysIndirectCount` or a count readback.
 - [ ] Face buffer sized by a budget instead of the worst case: today it holds 6 faces per voxel of all levels

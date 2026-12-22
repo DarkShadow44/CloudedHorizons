@@ -1,6 +1,8 @@
 package com.cloudedhorizons.client;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 import org.lwjgl.opengl.GL11;
@@ -62,6 +64,17 @@ final class CloudLodLevel {
     private boolean dirty = true;
     /** Set when the level moved; the next {@link #update} interpolates and reports changed voxels. */
     private boolean moved;
+    /**
+     * The hole: the finer level's area in this level's voxels (x0, z0, x1, z1), multiples of 8, empty for level 0. Its
+     * voxels are never read (see mesh.comp), so they are neither generated nor interpolated.
+     */
+    private final int[] hole = new int[4];
+    /**
+     * What the snapshots hold: the generated area minus the hole, both in world voxels (x0, z0, x1, z1), as of the last
+     * generation. {@link #generateMissing} generates what the current area minus the current hole adds to it.
+     */
+    private final int[] validArea = new int[4];
+    private final int[] validHole = new int[4];
     /** The region of the last {@link #update}; null before the first. */
     private CloudRegion region;
     /**
@@ -165,9 +178,9 @@ final class CloudLodLevel {
      * <p>
      * The textures are addressed by world voxel modulo the level size (see {@link #wrapX}), so the voxels that stay
      * inside the level keep their texels, and the ones that enter take the texels of the ones that left. So a move only
-     * generates the entering area (at most a strip along X and one along Z), in all three snapshots; the third one
-     * completely, which is cheap for a strip. Its row-by-row progress moves with the level. A move by a whole level or
-     * more, or one before the level has been generated, starts from scratch on the next {@link #update}.
+     * needs the entering area (at most a strip along X and one along Z), which the next {@link #update} generates (see
+     * {@link #generateMissing}). The third snapshot's row-by-row progress moves with the level. A move by a whole level
+     * or more, or one before the level has been generated, starts from scratch on the next update.
      */
     void follow(double cameraX, double cameraZ) {
         int snap = 2 * CHUNK_SIZE * voxelSize;
@@ -179,11 +192,6 @@ final class CloudLodLevel {
         }
         int shiftX = (x - originX) / voxelSize;
         int shiftZ = (z - originZ) / voxelSize;
-        // The generated area before the move, in the level's voxels after it.
-        int oldX0 = activeX0 - shiftX;
-        int oldZ0 = activeZ0 - shiftZ;
-        int oldX1 = activeX1 - shiftX;
-        int oldZ1 = activeZ1 - shiftZ;
         originX = x;
         originZ = z;
         chunks = createChunks();
@@ -195,44 +203,120 @@ final class CloudLodLevel {
         // Shifts are whole pairs of chunks, so the generated area stays aligned to the generator's workgroups.
         setRegionRects(region);
         nextRows = Math.max(activeZ0, Math.min(activeZ1, nextRows - shiftZ));
-        CloudRenderer.GENERATE_TIMER.begin();
-        generateEntering(oldX0, oldZ0, oldX1, oldZ1);
-        CloudRenderer.GENERATE_TIMER.end();
         moved = true;
     }
 
     /**
-     * Generates the part of the generated area outside the old one (in the level's voxels), in all three snapshots:
-     * above and below the overlap the full width, beside it the overlap's rows.
+     * Sets the hole: the finer level's area in this level's voxels, or none for level 0. Both levels snap to whole
+     * chunks of the finer level, so its edges are multiples of 8 voxels of this level, like the generator's workgroups.
      */
-    private void generateEntering(int oldX0, int oldZ0, int oldX1, int oldZ1) {
-        int x0 = Math.max(activeX0, oldX0);
-        int z0 = Math.max(activeZ0, oldZ0);
-        int x1 = Math.min(activeX1, oldX1);
-        int z1 = Math.min(activeZ1, oldZ1);
-        if (x1 <= x0 || z1 <= z0) {
-            generateInAllSnapshots(activeX0, activeZ0, activeX1, activeZ1);
+    private void setHole(CloudLodLevel finer) {
+        if (finer == null) {
+            setRect(hole, 0, 0, 0, 0);
             return;
         }
-        generateInAllSnapshots(activeX0, activeZ0, activeX1, z0);
-        generateInAllSnapshots(activeX0, z1, activeX1, activeZ1);
-        generateInAllSnapshots(activeX0, z0, x0, z1);
-        generateInAllSnapshots(x1, z0, activeX1, z1);
+        int x0 = (finer.originX - originX) / voxelSize;
+        int z0 = (finer.originZ - originZ) / voxelSize;
+        int width = finer.size * finer.voxelSize / voxelSize;
+        setRect(hole, x0, z0, x0 + width, z0 + width);
     }
 
-    private void generateInAllSnapshots(int x0, int z0, int x1, int z1) {
-        generate(noiseFromTexture, fromMorphTime, x0, z0, x1, z1);
-        generate(noiseToTexture, toMorphTime, x0, z0, x1, z1);
-        generate(noiseNextTexture, nextMorphTime, x0, z0, x1, z1);
+    /** The hole in this level's voxels (x0, z0, x1, z1), for the mesher (uHole); see {@link #hole}. */
+    int[] hole() {
+        return hole;
+    }
+
+    /**
+     * Generates, in all three snapshots, what the generated area minus the hole needs beyond what the snapshots hold
+     * ({@link #validArea}): the area that entered it (a move, see {@link #follow}), and the part of the old hole that
+     * is no longer in the hole (the finer level snapped). The third snapshot gets it completely too, even ahead of its
+     * row-by-row progress. Returns whether anything was generated.
+     */
+    private boolean generateMissing() {
+        int ox = originX / voxelSize;
+        int oz = originZ / voxelSize;
+        int[] area = { activeX0, activeZ0, activeX1, activeZ1 };
+        int[] oldArea = { validArea[0] - ox, validArea[1] - oz, validArea[2] - ox, validArea[3] - oz };
+        int[] oldHole = { validHole[0] - ox, validHole[1] - oz, validHole[2] - ox, validHole[3] - oz };
+        List<int[]> missing = new ArrayList<>();
+        // Entered the area, outside the hole.
+        for (int[] piece : subtract(area, oldArea)) {
+            missing.addAll(subtract(piece, hole));
+        }
+        // Was in the old hole inside the old area, is not in the hole any more.
+        int[] uncovered = intersect(intersect(area, oldArea), oldHole);
+        missing.addAll(subtract(uncovered, hole));
+        markValid();
+        if (missing.isEmpty()) {
+            return false;
+        }
+        CloudRenderer.GENERATE_TIMER.begin();
+        for (int[] piece : missing) {
+            generate(noiseFromTexture, fromMorphTime, piece);
+            generate(noiseToTexture, toMorphTime, piece);
+            generate(noiseNextTexture, nextMorphTime, piece);
+        }
+        CloudRenderer.GENERATE_TIMER.end();
+        return true;
+    }
+
+    /** Remembers the current generated area and hole, in world voxels, as what the snapshots hold. */
+    private void markValid() {
+        int ox = originX / voxelSize;
+        int oz = originZ / voxelSize;
+        setRect(validArea, activeX0 + ox, activeZ0 + oz, activeX1 + ox, activeZ1 + oz);
+        setRect(validHole, hole[0] + ox, hole[1] + oz, hole[2] + ox, hole[3] + oz);
+    }
+
+    private static void setRect(int[] rect, int x0, int z0, int x1, int z1) {
+        rect[0] = x0;
+        rect[1] = z0;
+        rect[2] = x1;
+        rect[3] = z1;
+    }
+
+    private static boolean isEmpty(int[] rect) {
+        return rect[2] <= rect[0] || rect[3] <= rect[1];
+    }
+
+    private static int[] intersect(int[] a, int[] b) {
+        return new int[] { Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3]) };
+    }
+
+    /**
+     * Rectangle {@code a} minus rectangle {@code b} (x0, z0, x1, z1), as up to four non-empty rectangles: above and
+     * below the overlap the full width, beside it the overlap's rows.
+     */
+    private static List<int[]> subtract(int[] a, int[] b) {
+        List<int[]> pieces = new ArrayList<>(4);
+        if (isEmpty(a)) {
+            return pieces;
+        }
+        int[] overlap = intersect(a, b);
+        if (isEmpty(overlap)) {
+            pieces.add(a);
+            return pieces;
+        }
+        int[][] candidates = { { a[0], a[1], a[2], overlap[1] }, { a[0], overlap[3], a[2], a[3] },
+                { a[0], overlap[1], overlap[0], overlap[3] }, { overlap[2], overlap[1], a[2], overlap[3] } };
+        for (int[] piece : candidates) {
+            if (!isEmpty(piece)) {
+                pieces.add(piece);
+            }
+        }
+        return pieces;
     }
 
     /**
      * Brings the level up to the morph time before it is drawn: after a setting or the region changed, generates the
-     * snapshots from scratch; after the morph time advanced ({@code morphed}), continues the snapshots. Either way, the
-     * voxels are interpolated. Returns whether they changed, so the mesh must be rebuilt.
+     * snapshots from scratch; otherwise generates what a move or the finer level's move ({@code finer}, null for level
+     * 0; its area is this level's hole) added, and after the morph time advanced ({@code morphed}), continues the
+     * snapshots. The voxels are interpolated when anything changed. Returns whether they changed, so the mesh must be
+     * rebuilt.
      */
-    boolean update(double time, boolean morphed, CloudRegion newRegion) {
+    boolean update(double time, boolean morphed, CloudRegion newRegion, CloudLodLevel finer) {
         morphTime = time;
+        setHole(finer);
         if (!newRegion.equals(region)) {
             setRegion(newRegion);
         }
@@ -240,8 +324,11 @@ final class CloudLodLevel {
         moved = false;
         if (dirty) {
             startSnapshots();
-        } else if (morphed) {
-            advanceSnapshots();
+        } else {
+            voxelsChanged |= generateMissing();
+            if (morphed) {
+                advanceSnapshots();
+            }
         }
         dirty = false;
         if (voxelsChanged) {
@@ -347,6 +434,7 @@ final class CloudLodLevel {
         generateRows(noiseToTexture, toMorphTime, activeZ0, activeZ1);
         CloudRenderer.GENERATE_TIMER.end();
         nextRows = activeZ0;
+        markValid();
     }
 
     /**
@@ -385,10 +473,17 @@ final class CloudLodLevel {
 
     /**
      * Writes the noise snapshot for a morph time into a noise texture, for the Z rows from {@code firstRow} up to (not
-     * including) {@code endRow}, both multiples of 8 (see generate.comp), and the generated X range.
+     * including) {@code endRow}, both multiples of 8 (see generate.comp), across the generated X range, except the
+     * hole.
      */
     private void generateRows(int texture, double snapshotMorphTime, int firstRow, int endRow) {
-        generate(texture, snapshotMorphTime, activeX0, firstRow, activeX1, endRow);
+        for (int[] piece : subtract(new int[] { activeX0, firstRow, activeX1, endRow }, hole)) {
+            generate(texture, snapshotMorphTime, piece);
+        }
+    }
+
+    private void generate(int texture, double snapshotMorphTime, int[] rect) {
+        generate(texture, snapshotMorphTime, rect[0], rect[1], rect[2], rect[3]);
     }
 
     /**
@@ -456,8 +551,10 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
     }
 
+    /** Interpolates the voxels of the generated area, except the hole. */
     private void interpolate() {
-        if (activeX1 <= activeX0 || activeZ1 <= activeZ0) {
+        List<int[]> pieces = subtract(new int[] { activeX0, activeZ0, activeX1, activeZ1 }, hole);
+        if (pieces.isEmpty()) {
             return;
         }
         int program = CloudRenderer.interpolateProgram;
@@ -469,10 +566,12 @@ final class CloudLodLevel {
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFactor"), factor);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) Config.cloudType.cutoff);
-        GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), activeX0, activeZ0);
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
-        GL43.glDispatchCompute((activeX1 - activeX0) / 8, (activeZ1 - activeZ0) / 8, layers / 4);
+        for (int[] piece : pieces) {
+            GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), piece[0], piece[1]);
+            GL43.glDispatchCompute((piece[2] - piece[0]) / 8, (piece[3] - piece[1]) / 8, layers / 4);
+        }
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);

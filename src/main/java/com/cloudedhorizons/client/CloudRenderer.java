@@ -211,9 +211,10 @@ public final class CloudRenderer {
         double followX = centred ? 0.0D : camera.posX;
         double followZ = centred ? 0.0D : camera.posZ;
         boolean voxelsChanged = false;
-        for (CloudLodLevel level : levels) {
-            level.follow(followX, followZ);
-            voxelsChanged |= level.update(morphTime, morphed, region);
+        // Finest first: a level's hole is the finer level's area, so the finer level has to have moved already.
+        for (int i = 0; i < levels.length; i++) {
+            levels[i].follow(followX, followZ);
+            voxelsChanged |= levels[i].update(morphTime, morphed, region, i > 0 ? levels[i - 1] : null);
         }
         boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
                 || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE;

@@ -227,7 +227,8 @@ final class CloudMesh {
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uChunkBase"), chunkBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowOffsetBase"), rowOffsetBases[i]);
-            setHole(meshProgram, i);
+            int[] hole = level.hole();
+            GL20.glUniform4i(GL20.glGetUniformLocation(meshProgram, "uHole"), hole[0], hole[1], hole[2], hole[3]);
             GL20.glUniform2i(GL20.glGetUniformLocation(meshProgram, "uWrap"), level.wrapX(), level.wrapZ());
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(meshProgram, "uFadeCentre"),
@@ -253,26 +254,6 @@ final class CloudMesh {
             }
         }
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
-    }
-
-    /**
-     * Sets {@code uHole}: the area of the next finer level in level {@code i}'s voxels (x0, z0, x1, z1), or an empty
-     * one for the finest level. Levels have whole numbers of each other's voxels, so the hole has no partial voxels.
-     */
-    private void setHole(int program, int i) {
-        int x0 = 0;
-        int z0 = 0;
-        int x1 = 0;
-        int z1 = 0;
-        if (i > 0) {
-            CloudLodLevel level = levels[i];
-            CloudLodLevel finer = levels[i - 1];
-            x0 = (finer.originX - level.originX) / level.voxelSize;
-            z0 = (finer.originZ - level.originZ) / level.voxelSize;
-            x1 = x0 + finer.size * finer.voxelSize / level.voxelSize;
-            z1 = z0 + finer.size * finer.voxelSize / level.voxelSize;
-        }
-        GL20.glUniform4i(GL20.glGetUniformLocation(program, "uHole"), x0, z0, x1, z1);
     }
 
     /** Draws the faces with the current matrices; the camera in field coordinates (Y from the field's bottom). */
