@@ -95,9 +95,6 @@ of the cloud state must come from the server too; today each client still uses i
   per-frame copy of the commands).
 - [ ] Skip empty translucent commands (~0.23 ms of the translucent draw), keeping the order: needs
   `glMultiDrawArraysIndirectCount` or a count readback.
-- [ ] Face buffer sized by a budget instead of the worst case: today it holds 6 faces per voxel of all levels
-  (about 190 MB with the default LOD size and distance; more with large LOD sizes or a stretched last level of up to 32
-  chunks). Faces past the budget are dropped and reported.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
 
 ## Checks
@@ -111,8 +108,8 @@ of the cloud state must come from the server too; today each client still uses i
 - [ ] Tall clouds (towers), up to 256 voxels (the face encoding's limit), step by step:
   - [x] Layers add nothing outside their bands, and below the lowest band and above the highest one there is no
     cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
-  - [ ] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
-    256). Count faces with an atomic counter, drop the ones past the budget and report it.
+  - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
+    256): 64 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
   - [ ] The field height follows the type: its highest band top, rounded up to a multiple of 32 voxels, at most 256.
     A change recreates the levels. The light's depth stays measured in 32 voxels, not the field height, so taller
     fields do not shade lighter.

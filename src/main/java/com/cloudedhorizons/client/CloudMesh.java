@@ -14,11 +14,13 @@ import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL32;
 import org.lwjgl.opengl.GL33;
 import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
+import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
 
 /**
@@ -31,7 +33,8 @@ import com.cloudedhorizons.Config;
  * <li>Meshing ({@link #build}): a compute shader turns the voxels into faces, one quad per cloud voxel side that is not
  * covered by an opaque neighbour, in an opaque list per chunk and a translucent list per row of voxels (in X order),
  * with an indirect draw command each. It counts the faces first, places the lists after each other, then writes
- * them.</li>
+ * them. The face buffer is a budget ({@link #FACE_BUDGET_BYTES}), not the worst case: the lists past it are cut
+ * (see mesh_scan.comp), and {@link #build} reports it.</li>
  * <li>Drawing ({@link #draw}): the opaque faces, then the translucent ones back to front with alpha blending: a
  * compute shader writes their draw commands in an order that follows from the camera's voxel (see order.comp).</li>
  * </ol>
@@ -40,6 +43,13 @@ final class CloudMesh {
 
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
+    /**
+     * Size of the face buffer, for all levels together: 8 million faces of 8 bytes. The worst case, 6 faces per voxel,
+     * is about 190 MB at a field of 32 voxels and grows with its height, but real clouds have faces only on their
+     * surfaces and translucent shells.
+     */
+    private static final long FACE_BUDGET_BYTES = 64L << 20;
+    private static final long FACE_LOG_INTERVAL_MS = 10000L;
 
     /** The levels, finest first (index = level). */
     private final CloudLodLevel[] levels;
@@ -69,6 +79,16 @@ final class CloudMesh {
     private int drawBuffer;
     private int cursorBuffer;
     private int rowOffsetBuffer;
+    /** The faces at most in the face buffer: the budget, or the worst case if that is smaller. */
+    private final long maxFaces;
+    /**
+     * The vertices all lists asked for in the last build, before the budget cut them (written by mesh_scan.comp), and
+     * the fence after that build: read once the GPU has passed it, so reporting never stalls.
+     */
+    private int statsBuffer;
+    private long statsFence;
+    private final IntBuffer stats = GLAllocation.createDirectIntBuffer(1);
+    private long lastFaceLogMs;
     /**
      * The translucent draw commands in back-to-front order (two per row), written every frame by order.comp, and the
      * mirror value per draw command, read by mesh.vsh at the command's baseInstance. Entry 0 of the mirror values is
@@ -102,9 +122,8 @@ final class CloudMesh {
         chunkRecords = GLAllocation.createDirectIntBuffer(chunks * CloudChunk.RECORD_BYTES / 4);
         // Mirror values: entry 0 (always forward), then two per row for the back-to-front order.
         int mirrors = 1 + 2 * rows;
-        // Faces in both lists together. A voxel has at most 6 faces and is in only one list, so the face buffer can
-        // never overflow (8 bytes per face).
-        long maxFaces = (long) voxelCount * 6L;
+        // Faces in both lists together, 8 bytes each. A voxel has at most 6 faces and is in only one list.
+        maxFaces = Math.min((long) voxelCount * 6L, FACE_BUDGET_BYTES / 8L);
         commands = GLAllocation.createDirectIntBuffer((chunks + rows) * 4);
         for (int i = 0; i < chunks + rows; i++) {
             commands.put(0).put(1).put(0).put(0);
@@ -121,6 +140,9 @@ final class CloudMesh {
         rowOffsetBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, rowOffsetBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (long) voxelCount * 4L, GL15.GL_DYNAMIC_DRAW);
+        statsBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, statsBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 4L, GL15.GL_DYNAMIC_READ);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         drawBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
@@ -176,6 +198,7 @@ final class CloudMesh {
      * fade around the camera (world blocks).
      */
     void build(double cameraX, double cameraZ) {
+        reportFaces();
         writeChunkBuffer();
         // Start both lists empty again.
         CloudRenderer.MESH_CLEAR_TIMER.begin();
@@ -188,17 +211,22 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, cursorBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, rowOffsetBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, statsBuffer);
 
         // Count the faces of each list. One workgroup per row.
         CloudRenderer.MESH_COUNT_TIMER.begin();
         meshLevels(true, cameraX, cameraZ);
         CloudRenderer.MESH_COUNT_TIMER.end();
 
-        // Place the lists after each other and reset the cursors.
+        // Place the lists after each other, cut them to the budget and reset the cursors.
         CloudRenderer.MESH_SCAN_TIMER.begin();
         GL20.glUseProgram(CloudRenderer.meshScanProgram);
+        GL30.glUniform1ui(
+                GL20.glGetUniformLocation(CloudRenderer.meshScanProgram, "uMaxVertices"),
+                (int) (maxFaces * 6L));
         GL43.glDispatchCompute(1, 1, 1);
-        GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
+        statsFence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         CloudRenderer.MESH_SCAN_TIMER.end();
 
         // Write the faces into their lists.
@@ -211,7 +239,39 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, 0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
+    }
+
+    /**
+     * Reads how many faces the last build asked for, if the GPU is done with it (otherwise that build is not
+     * reported). Warns when they were over the budget, and logs them while profiling ({@code /clouds profile}).
+     */
+    private void reportFaces() {
+        if (statsFence == 0L) {
+            return;
+        }
+        int status = GL32.glClientWaitSync(statsFence, 0, 0L);
+        GL32.glDeleteSync(statsFence);
+        statsFence = 0L;
+        if (status != GL32.GL_ALREADY_SIGNALED && status != GL32.GL_CONDITION_SATISFIED) {
+            return;
+        }
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, statsBuffer);
+        GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, stats);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        long faces = Integer.toUnsignedLong(stats.get(0)) / 6L;
+        long now = System.currentTimeMillis();
+        boolean overBudget = faces > maxFaces;
+        if ((overBudget || GpuTimer.enabled) && now - lastFaceLogMs >= FACE_LOG_INTERVAL_MS) {
+            lastFaceLogMs = now;
+            String message = "Cloud faces: " + faces + " of at most " + maxFaces;
+            if (overBudget) {
+                CloudedHorizons.LOG.warn(message + ", over the face budget: " + (faces - maxFaces) + " not drawn");
+            } else {
+                CloudedHorizons.LOG.info(message);
+            }
+        }
     }
 
     /** One mesh.comp pass (count or write) over every level, each into its ranges of the shared buffers. */
@@ -363,11 +423,15 @@ final class CloudMesh {
 
     /** Frees the mesh's buffers and vertex array. */
     void delete() {
+        if (statsFence != 0L) {
+            GL32.glDeleteSync(statsFence);
+        }
         GL30.glDeleteVertexArrays(faceVao);
         GL15.glDeleteBuffers(faceBuffer);
         GL15.glDeleteBuffers(drawBuffer);
         GL15.glDeleteBuffers(cursorBuffer);
         GL15.glDeleteBuffers(rowOffsetBuffer);
+        GL15.glDeleteBuffers(statsBuffer);
         GL15.glDeleteBuffers(orderedBuffer);
         GL15.glDeleteBuffers(mirrorBuffer);
         GL15.glDeleteBuffers(chunkBuffer);

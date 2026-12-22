@@ -13,7 +13,8 @@
 // adds 6 vertices per face to its list's count; mesh_scan.comp then places the lists one after the other (the
 // commands' first vertices); without uCount, it writes every face into its list's range, and for every voxel the
 // number of translucent faces before it in its row (row offsets, to split rows for the back-to-front order). Drawing
-// needs no readback.
+// needs no readback. The face buffer is a budget: mesh_scan.comp cuts the lists past it, and the write pass drops the
+// faces past their list's (cut) count.
 //
 // Face encoding (uvec2): x = voxel x | z << 5 | y << 10 | chunk << 18, with x and z inside the chunk (0..31), y the
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
@@ -133,7 +134,8 @@ uint lightBits(float depthLayers) {
     return uint(round(light * 255.0)) << 16;
 }
 
-void writeFaces(uint index, ivec3 voxel, int chunk, uint mask, float alpha) {
+// Writes the voxel's faces from index on, but none from end on: the end of its list, cut by the face budget.
+void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float alpha) {
     uint pos = uint(voxel.x % CHUNK_SIZE) | (uint(voxel.z % CHUNK_SIZE) << 5) | (uint(voxel.y) << 10)
             | (uint(chunk) << 18);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
@@ -144,7 +146,7 @@ void writeFaces(uint index, ivec3 voxel, int chunk, uint mask, float alpha) {
     uint bottomLight = lightBits(above + own);
     uint sideLight = lightBits(above + 0.5 * own);
     for (int d = 0; d < 6; d++) {
-        if ((mask & (1u << d)) != 0u) {
+        if ((mask & (1u << d)) != 0u && index < end) {
             uint light = sideLight;
             if (d == 2) light = topLight;
             if (d == 3) light = bottomLight;
@@ -175,9 +177,10 @@ void main() {
         return;
     }
 
+    uint first = commands[command].first / 6u;
+    uint end = first + commands[command].count / 6u;
     if (opaque && faceCount > 0u) {
-        uint index = commands[command].first / 6u + atomicAdd(cursors[command], faceCount);
-        writeFaces(index, voxel, chunk, mask, alpha);
+        writeFaces(first + atomicAdd(cursors[command], faceCount), end, voxel, chunk, mask, alpha);
     }
 
     // Prefix sum of the row's translucent face counts (Hillis-Steele), so the faces are written in X order. Every
@@ -197,5 +200,5 @@ void main() {
     }
     uint before = rowSums[x] - translucent;
     rowOffsets[uRowOffsetBase + row * SIZE + voxel.x] = before;
-    if (translucent > 0u) writeFaces(commands[command].first / 6u + before, voxel, chunk, mask, alpha);
+    if (translucent > 0u) writeFaces(first + before, end, voxel, chunk, mask, alpha);
 }

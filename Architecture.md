@@ -351,20 +351,31 @@ The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage
   settings), in X order for back-to-front drawing.
 
 Each list has a `DrawArraysIndirectCommand`. The draw buffer holds all opaque chunk commands, then all translucent
-row commands. The face buffer holds the corresponding contiguous lists in the same order. It has room for six faces
-per voxel. A voxel appears in only one kind of list, so the buffer cannot overflow.
+row commands. The face buffer holds the corresponding contiguous lists in the same order.
 
-Meshing has three passes and no readback:
+The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 64 MB: 8 million faces):
+
+- It is one buffer for all levels together.
+- The worst case is six faces per voxel: about 190 MB at a field of 32 voxels, 1.5 GB at 256. Real clouds have faces
+  only on their surfaces and translucent shells.
+- Lists past the budget are cut: the scan clamps their counts to what still fits. That goes in command order, so the
+  translucent shells go first, the coarsest level's first.
+- The scan writes the total the lists asked for into a stats buffer. `CloudMesh` reads it at the next build, behind
+  a fence, so it never stalls; a build the GPU is not done with yet is not reported.
+- Over the budget, it logs a warning (at most every 10 seconds). While profiling (`/clouds profile`), it logs the face
+  count too.
+
+Meshing has three passes and no readback of the faces:
 
 1. **Count:** `mesh.comp` with `uCount` adds vertices to each list's command. There is one workgroup per row; its
    size equals the level's X dimension (`SIZE`).
 2. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
    prefix sum in one workgroup of 1024: invocations sum groups of commands, shared memory scans the group sums, and
-   invocations assign first vertices within their groups.
+   invocations assign first vertices within their groups. It then cuts the lists to the budget (above).
 3. **Write:** `mesh.comp` without `uCount` writes faces into the reserved ranges. Opaque voxels use one `atomicAdd`
    on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row. The pass
    also records, for each voxel, how many translucent faces precede it in that row. These row offsets split the rows
-   for back-to-front drawing.
+   for back-to-front drawing. Faces past their list's cut count are dropped.
 
 ### Drawing and translucent order
 

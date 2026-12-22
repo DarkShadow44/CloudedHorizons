@@ -3,6 +3,11 @@
 // in the face buffer, in command order (all opaque lists, then all translucent lists), by setting the commands' first
 // vertices from the counts (an exclusive prefix sum), and resets the write cursors.
 //
+// The face buffer holds only uMaxVertices / 6 faces, a budget rather than the worst case. The lists past the budget
+// are cut: their counts are clamped to what still fits, so the write pass drops their other faces and the draws skip
+// them. In command order, so the translucent shells go first, the coarsest level's first. The total the lists asked
+// for goes to Stats, for CloudMesh to report.
+//
 // Each invocation takes a contiguous block of commands: it sums the block's counts, the block sums are scanned in
 // shared memory, then each invocation walks its block again and sets the first vertices from its block's offset.
 
@@ -19,6 +24,9 @@ struct Command {
 };
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) writeonly buffer Cursors { uint cursors[]; };
+layout(std430, binding = 4) writeonly buffer Stats { uint requestedVertices; };
+
+uniform uint uMaxVertices; // the face buffer's size in vertices (6 per face)
 
 shared uint blockSums[SCAN_SIZE];
 
@@ -50,8 +58,12 @@ void main() {
 
     uint first = blockSums[id] - sum; // exclusive: the vertices of all blocks before this one
     for (uint i = start; i < end; i++) {
-        commands[i].first = first;
-        first += commands[i].count;
+        uint count = commands[i].count;
+        uint placed = min(first, uMaxVertices);
+        commands[i].first = placed;
+        commands[i].count = min(count, uMaxVertices - placed);
+        first += count;
         cursors[i] = 0u;
     }
+    if (id == SCAN_SIZE - 1u) requestedVertices = blockSums[id];
 }
