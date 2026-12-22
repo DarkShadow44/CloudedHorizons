@@ -189,7 +189,7 @@ Open:
     a border, about 2 MB), meshed and thrown away. Memory would be the face budget alone, whatever the height and LOD
     size, and still clouds would cost nothing after the first mesh.
   - Without snapshots, every update generates noise, the expensive part. So chunks update round-robin, near ones
-    more often; the noise changes slowly (about 200 s to reshape at speed 1), but surface voxels may pop at each
+    more often; the noise changes slowly (about 20 s to reshape at speed 1), but surface voxels may pop at each
     update where interpolation changes them by less than a step per tick.
   - Neighbouring chunks meshed at different morph times do not match at their borders (gaps or double faces) until
     both have updated.

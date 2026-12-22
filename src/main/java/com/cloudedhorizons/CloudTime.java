@@ -11,8 +11,8 @@ import net.minecraft.world.WorldSavedData;
  */
 public final class CloudTime extends WorldSavedData {
 
-    /** Noise time units per tick at morph speed 1: 0.005 per second, so the speed reads as 1 by default. */
-    public static final double UNITS_PER_TICK = 0.005D / 20.0D;
+    /** Noise time units per tick at morph speed 1: 0.05 per second, so the speed reads as 1 by default. */
+    public static final double UNITS_PER_TICK = 0.05D / 20.0D;
 
     private static final String NAME = CloudedHorizons.MOD_ID + "_time";
 

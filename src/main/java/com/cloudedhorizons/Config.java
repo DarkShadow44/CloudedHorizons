@@ -15,7 +15,7 @@ public final class Config {
     public static double cloudHeight = 160.0D;
     /** Noise range below the cutoff over which the translucent shell around the clouds fades out; 0 = no shell. */
     public static double softness = 0.1D;
-    /** How fast the clouds morph; 1 = 0.005 noise time units per second of game time, 0 = still. */
+    /** How fast the clouds morph; 1 = 0.05 noise time units per second of game time, 0 = still. */
     public static double morphSpeed = 1.0D;
     /** Ticks between two noise snapshots; the clouds are interpolated in between. 1 = new noise every tick. */
     public static int interpolationTicks = 40;
@@ -184,7 +184,7 @@ public final class Config {
                 CATEGORY_CLOUDS,
                 "morphSpeed",
                 1.0D,
-                "How fast the clouds morph: 1 reshapes them in about 200 seconds, 0 keeps them still.");
+                "How fast the clouds morph: 1 reshapes them in about 20 seconds, 0 keeps them still.");
     }
 
     private static Property psrdNoiseProperty() {
@@ -192,7 +192,7 @@ public final class Config {
                 CATEGORY_CLOUDS,
                 "psrdNoise",
                 true,
-                "Noise of all layers: true for psrdnoise (3D, rotating gradients; the clouds repeat every 21 minutes "
+                "Noise of all layers: true for psrdnoise (3D, rotating gradients; the clouds repeat every 2 minutes "
                         + "at morph speed 1), false for 4D simplex noise.");
     }
 

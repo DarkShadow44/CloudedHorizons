@@ -63,7 +63,7 @@ Global settings:
 
 - `clouds.height`: world Y of the cloud field's bottom.
 - `clouds.softness`: width of the translucent shell.
-- `clouds.morphSpeed`: morph rate. Speed 1 means 0.005 noise-time units per second of game time; 0 stops morphing.
+- `clouds.morphSpeed`: morph rate. Speed 1 means 0.05 noise-time units per second of game time; 0 stops morphing.
   Default: 1. `/clouds morph` also sets it.
 - `clouds.interpolationTicks`: ticks between noise snapshots (1..1200, default 40). Changing it restarts the
   snapshots. See Rendering.
@@ -441,8 +441,8 @@ current morph time (see below). The whole field is remeshed on the next frame. C
 process.
 
 `client/CloudTicker`, registered by `ClientProxy`, calls `CloudRenderer.tick()` once per FML client tick while a
-world is loaded and the game is not paused. At speed 1, morph time advances by 0.005 noise-time units per second of
-game time (0.00025 per tick). The client follows the server's `CloudTime`:
+world is loaded and the game is not paused. At speed 1, morph time advances by 0.05 noise-time units per second of
+game time (0.0025 per tick). The client follows the server's `CloudTime`:
 
 - Network messages are handled on the client thread; Minecraft 1.7.10 queues packets for the main loop. The client
   uses the server's speed and eases a time difference by one tenth of the remaining difference each tick.
@@ -453,8 +453,8 @@ game time (0.00025 per tick). The client follows the server's `CloudTime`:
 
 `generate.comp` receives morph time as `uTime`: psrdnoise's gradient rotation in radians, or the 4D noise's fourth axis.
 To preserve float precision, time is folded into 0..1000 as a continuous triangle wave: it rises, then falls. Every 1000
-units (about 56 hours of play at the default speed), clouds morph backward for a while. With psrdnoise, rotation repeats
-every 2 pi, so the same shape returns about every 21 minutes at default speed.
+units (about 5.6 hours of play at the default speed), clouds morph backward for a while. With psrdnoise, rotation repeats
+every 2 pi, so the same shape returns about every 2 minutes at default speed.
 
 Snapshots are `Config.interpolationTicks` ticks apart (default 40) on a global grid of snapshot-step multiples.
 Clients with the same settings therefore interpolate between the same snapshots. A jump of more than one step

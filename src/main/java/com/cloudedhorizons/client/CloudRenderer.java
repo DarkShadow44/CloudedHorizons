@@ -556,7 +556,7 @@ public final class CloudRenderer {
     /**
      * A morph time folded into 0..{@link #MAX_NOISE_TIME}, so the float in the shader keeps its precision over long
      * sessions: it runs up and down (a triangle wave) instead of wrapping, so the clouds never jump; every
-     * MAX_NOISE_TIME units they just morph backwards for a while (56 hours of play at the default speed).
+     * MAX_NOISE_TIME units they just morph backwards for a while (5.6 hours of play at the default speed).
      */
     static double noiseTime(double time) {
         // Floor-based modulo: also in 0..2 * MAX_NOISE_TIME for negative speeds, where % would go negative.
