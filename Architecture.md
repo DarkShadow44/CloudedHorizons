@@ -200,6 +200,54 @@ draws it.
 
 Lighting is a height ramp only: `0.88 + 0.12 * smoothstep(height)` times Minecraft's cloud colour.
 
+`lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default
+is now 8).
+
+## Design decisions
+
+Why things are the way they are, and what was tried and dropped, so it is not tried again.
+
+- Transparency: the translucent faces are drawn exactly back to front with plain alpha blending, so the height light
+  can stay on every face. Dropped: WBOIT (with any weight, dark faces bleed through or faint near faces take over),
+  one light for the whole shell (the core shows through as patches), accumulating the opaque faces too. Ray traversal
+  of the voxel grid (branch `test`) is exact but costs per pixel and cell (1.42 ms at 4K on a fast GPU), gets hard with
+  LOD levels, and older GPUs must be supported.
+- Faces are stored (8 bytes each) and only rebuilt when the voxels change, not generated per frame.
+- Pre-built triangles instead of vertex pulling would save only ~0.26 ms of the translucent draw at 12x the memory.
+- Rounding the opacity to 8-16 levels does not help: it only matters for merging faces, and merged faces break the
+  exact back-to-front order.
+- Noise snapshots: three per level. Two are not enough without a spike when one is regenerated (or per-row staggered
+  intervals).
+- A per-layer shift and a minimum shell opacity were removed on purpose (also on `old_main`).
+- Per-level textures sized exactly for the level instead of a brick atlas: the clipmap is regular, so there is no
+  allocator, no chunk-to-brick table and no border cells.
+- Meshing runs per tick over all levels (~0.5 ms), not per chunk: while morphing every voxel changes every tick
+  anyway, and the faces at a chunk's border depend on its neighbours.
+- Cloud regions merge at generation (see `Todo.md`, Clouds and priorities), so meshing and drawing only ever see one
+  continuous grid per level. Rejected: looping over all regions per voxel, and strictly one cloud type per voxel (a
+  gap or a wall where two regions meet).
+
+## Measurements
+
+GPU times from `/clouds profile` on the user's machine, 3 LOD levels of 256 x 256 columns (8192 x 8192 blocks):
+
+| pass | ms |
+|---|---|
+| generate (spread over the interpolation interval) | ~0.01–0.15 per tick |
+| interpolate (3 levels) | ~0.07 per tick |
+| mesh count / scan / write | 0.12 / 0.045 / 0.30 per tick |
+| translucent faces | ~0.51 per frame |
+| opaque faces | ~0.27 per frame |
+
+- The scan in `mesh_scan.comp` used to be one invocation over all commands (3.5 of 3.9 ms of meshing); the prefix sum
+  in one workgroup of 1024 takes 0.046 ms.
+- `GL_TIME_ELAPSED` queries do not wait for small compute dispatches, so their time showed up in the next timer;
+  `GpuTimer.end()` issues a full memory barrier while profiling.
+- The translucent draw is vertex-bound, not fill-bound: the same time at full and half window size, and still ~0.87 of
+  1.13 ms (one level, before LOD) when `mesh.vsh` reads nothing and collapses every triangle. ~0.23 ms of it is the
+  overhead of the mostly empty indirect commands (measured with softness 0). What helps is fewer faces and commands:
+  LOD (done), frustum culling, skipping empty commands.
+
 ## Code conventions
 
 - Shaders: GLSL 330 for vertex/fragment, 430 for compute and `mesh.vsh`. Shared shader code is linked in as a
