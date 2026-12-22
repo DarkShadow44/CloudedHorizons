@@ -2,8 +2,8 @@ package com.cloudedhorizons.client;
 
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 import net.minecraft.client.Minecraft;
@@ -65,7 +65,9 @@ public final class CloudRenderer {
      */
     static int[] meshPrograms;
     static int[] orderPrograms;
-    /** The cloud types for generate.comp; for now only {@link Config#cloudType}, as type 0. */
+    /** What shapes the clouds, read once per frame; null before the first. */
+    static CloudState state;
+    /** The cloud types for generate.comp: those of {@link #state}, in its order. */
     static CloudTypeBuffers types;
     /** The cloud regions for resolve.comp and generate.comp ({@link #regions}). */
     static CloudRegionBuffer regionBuffer;
@@ -86,7 +88,7 @@ public final class CloudRenderer {
      */
     private static int levelSize;
     private static int levelDistance;
-    /** The cloud regions of the current frame, in priority order: one from the config for now. Null before then. */
+    /** The cloud regions as last uploaded, in priority order; null before the first frame. */
     private static List<CloudRegion> regions;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
@@ -252,14 +254,13 @@ public final class CloudRenderer {
                 return false;
             }
         }
-        List<CloudRegion> newRegions = Collections
-                .singletonList(CloudRegion.centred(Config.cloudTypeId, Config.regionSizeX, Config.regionSizeZ));
-        if (typesChanged || !newRegions.equals(regions)) {
+        state = CloudState.fromConfig();
+        if (typesChanged || !state.regions.equals(regions)) {
             // The regions refer to the types by their index in the uploaded list.
             typesChanged = false;
-            regions = newRegions;
-            types.upload(Collections.singletonList(Config.cloudType));
-            regionBuffer.upload(regions, Collections.singletonList(Config.cloudTypeId));
+            regions = state.regions;
+            types.upload(new ArrayList<>(state.types.values()));
+            regionBuffer.upload(regions, new ArrayList<>(state.types.keySet()));
         }
         if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance) {
             try {
@@ -568,7 +569,7 @@ public final class CloudRenderer {
 
     /** Morph time between two noise snapshots. */
     static double snapshotStep() {
-        return morphSpeed() * CloudTime.UNITS_PER_TICK * Config.interpolationTicks;
+        return morphSpeed() * CloudTime.UNITS_PER_TICK * state.interpolationTicks;
     }
 
     /**

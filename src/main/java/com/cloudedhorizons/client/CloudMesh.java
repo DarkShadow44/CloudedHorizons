@@ -383,7 +383,7 @@ final class CloudMesh {
                 (float) colour.zCoord);
         GL20.glUniform1f(
                 GL20.glGetUniformLocation(drawProgram, "uStorminess"),
-                (float) Config.cloudType.storminess);
+                (float) CloudRenderer.state.storminess());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);

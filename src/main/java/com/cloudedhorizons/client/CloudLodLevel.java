@@ -584,9 +584,9 @@ final class CloudLodLevel {
                 (float) originX / VOXEL_SIZE,
                 (float) originZ / VOXEL_SIZE);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uVoxelUnits"), voxelUnits);
-        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPsrdNoise"), Config.psrdNoise ? 1 : 0);
+        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uPsrdNoise"), CloudRenderer.state.psrdNoise ? 1 : 0);
         // java.util.Random's sequence is fixed by its specification, so a seed gives the same offset everywhere.
-        Random seedRandom = new Random(Config.seed);
+        Random seedRandom = new Random(CloudRenderer.state.seed);
         GL20.glUniform3f(
                 GL20.glGetUniformLocation(program, "uSeedOffset"),
                 (float) (seedRandom.nextDouble() * SEED_RANGE),
@@ -619,7 +619,7 @@ final class CloudLodLevel {
                 (float) originX / VOXEL_SIZE,
                 (float) originZ / VOXEL_SIZE);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uVoxelUnits"), voxelUnits);
-        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uDropOff"), (float) Config.dropOff);
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uDropOff"), (float) CloudRenderer.state.dropOff);
         CloudRenderer.regionBuffer.bind();
         GL43.glDispatchCompute((x1 - x0) / 8, (z1 - z0) / 8, 1);
         // The region map is read by generate.comp through imageLoad.
@@ -642,7 +642,7 @@ final class CloudLodLevel {
         GL20.glUseProgram(program);
         float factor = (float) Math.max(0.0D, Math.min(1.0D, interpolationFactor()));
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFactor"), factor);
-        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) CloudRenderer.state.softness);
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uLayers"), layers);

@@ -102,8 +102,9 @@ Server:
 
 - The server owns the regions, per dimension (per-world storage), and drops expired ones. Types come from the
   server's `cloudtypes/` and are sent by content (JSON), since the client may not have the file. The seed is saved
-  per world next to the morph time; softness, drop-off and `interpolationTicks` come from the server's config.
-  Rendering settings (LOD size, distance) stay per client.
+  per world next to the morph time; the noise choice (`psrdNoise`), softness, drop-off and `interpolationTicks` come
+  from the server's config. Rendering settings (LOD size, distance) stay per client. Open: the cloud height, a
+  rendering setting for now, but it moves the clouds every player sees.
 - One message sends the regions, the types they use and these settings: at login and on every change. The renderer
   reads them from one state object instead of `Config`. In singleplayer the integrated server reads the same
   `cloudtypes/` folder.
@@ -123,9 +124,12 @@ Commands: `/clouds` moves to the server.
 
 Steps:
 
-- [ ] Server state and sync: regions per dimension, types from the server, seed per world, the region clock with
-  the regions' motion and lifetime (positions and noise offsets per snapshot time, uploaded with the regions); the
-  renderer reads one state object.
+- [ ] Sync from the server: one message with the regions, their types and the settings in `CloudState`, at login
+  and on every change. The server stores the regions per dimension and the seed per world; its one region comes from
+  its config for now. Without the mod on the server, the client keeps `CloudState.fromConfig`.
+- [ ] Region clock: a region time with its own speed, saved and synced like the morph time; the snapshot grid in
+  ticks; the regions' motion and lifetime (positions and noise offsets per snapshot time, uploaded with the regions);
+  expired regions dropped.
 - [ ] The server `/clouds` (spawn, info, remove, remove all, morph, seed) and the client forwarding. From here several
   moving regions can be tested.
 - [ ] Grow time.

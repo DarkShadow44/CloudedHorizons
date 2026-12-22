@@ -186,6 +186,11 @@ incorrectly.
 
 - `client/CloudRenderer` is called by the mixin. It owns the morph time, GPU timers, and programs compiled by
   `client/Shaders`.
+- `client/CloudState` holds what shapes the clouds, which every player must share: the regions, the cloud types they
+  use, the seed, the noise choice, softness, drop-off and interpolation ticks. The renderer reads these only from it,
+  once per frame (`CloudRenderer.state`), so they can come from the server. For now `CloudState.fromConfig` fills it
+  from the local config, with `Config.cloudType` itself, so edits show live. Rendering settings (LOD size, distance,
+  fades, cloud height) stay in `Config`; the morph time has its own sync.
 - Each `client/CloudLodLevel` is a chunked grid of same-sized voxels. Its chunks share noise-snapshot and voxel
   textures, so faces can be culled across chunk borders.
 - `client/CloudMesh` combines all levels into one face buffer, one array of draw commands, and one translucent order.
@@ -208,8 +213,7 @@ Cloud settings and positions are in voxels, the size of a level-0 voxel. They do
 A `CloudRegion` is an X/Z rectangle in voxels with a cloud type (by id). Outside all regions there are no clouds.
 
 - The regions come as a list whose order is their priority: where several overlap, the last one wins.
-- For now there is one, centred at the world origin. `CloudRenderer` builds it each frame from the config's type and
-  size (`CloudRegion.centred`).
+- For now there is one, centred at the world origin, from the config's type and size (`CloudState.fromConfig`).
 - A voxel belongs to a region when its centre is inside. Clouds fade towards its edge over `Config.dropOff` voxels
   (see Generation).
 - `client/CloudRegionBuffer` uploads the regions to a storage buffer: each one's rectangle and the index of its type
