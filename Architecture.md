@@ -1,245 +1,339 @@
 # Architecture
 
-High-level overview of Clouded Horizons. Keep this file up to date: when a change adds, removes or reshapes a part
-described here (classes, shaders, passes, buffers, data flow, design decisions), update the matching section in the
-same change. Details that only matter inside one file belong in that file's comments, not here. Planned work is in
-`Todo.md`.
+This is the high-level overview of Clouded Horizons. Update the matching section when a change adds, removes, or
+reshapes a class, shader, pass, buffer, data flow, or design decision described here. Keep details that matter only
+inside one file in that file's comments. Planned work belongs in `Todo.md`.
 
 ## Environment
 
-- Minecraft 1.7.10 (Forge). The clouds are server authoritative: the server owns their state (for now the morph
-  time) and sends it to the clients, which render. Either side may lack the mod (`acceptableRemoteVersions = "*"`);
-  without it on the server, each client morphs its clouds on its own.
-- Runs with Angelica, LWJGL3ify and modern OpenGL; the clouds need OpenGL 4.3 (compute shaders, storage buffers,
-  indirect draws). Without it the renderer logs an error and stays off.
-- Angelica redirects every GL call of the mod through its `GLStateManager`. Getters are answered from its cache, and
-  the attribute stack (`glPushAttrib`/`glPopAttrib`) is emulated there; the mod relies on that instead of saving and
-  restoring state by hand. The mod's own programs never use fixed-function state.
+- Minecraft 1.7.10 (Forge). The server owns cloud state and sends it to clients, which render the clouds. For now,
+  that state is the morph time. Either side may lack the mod (`acceptableRemoteVersions = "*"`). Without the mod on
+  the server, each client advances its own morph time.
+- Angelica, LWJGL3ify, and OpenGL 4.3. The renderer needs compute shaders, storage buffers, and indirect draws. If
+  OpenGL 4.3 is unavailable, it logs an error and stays off.
+- Angelica routes the mod's GL calls through its `GLStateManager`. GL getters use Angelica's cache, and Angelica
+  emulates `glPushAttrib`/`glPopAttrib`. The mod relies on that state handling. Its own programs do not use fixed
+  function state.
 - ModularUI2 for the config screen.
 
 ## Entry points
 
-- `CloudedHorizons`: the Forge mod; `CommonProxy` loads `Config` and registers the network channel and the server
-  ticker (on both sides, so also for the integrated server), `ClientProxy` registers the key bindings, the `/clouds`
-  command and the client ticker, and hands the server's messages to the renderer.
-- `CloudTime`: the morph time, `WorldSavedData` of the save (`data/cloudedhorizons_time.dat`, shared by all
-  dimensions), independent of the world time. `CloudServerTicker` (FML server tick) advances it by `Config.morphSpeed`
-  every server tick (the integrated server stops while the game is paused) and sends it with the speed to the clients
-  (`network/MorphTimeMessage` on the `network/CloudNetwork` channel) when they log in, every 100 ticks and right after
-  the speed changes.
-- `mixin/MixinRenderGlobal`: cancels `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on and
-  calls `CloudRenderer.render` instead.
-- `mixin/MixinEntityRenderer`: moves the world projection's far plane (vanilla: twice the render distance) out to
-  `CloudRenderer.getRequiredFarPlane()`, the distance to the field's farthest corner, so no cloud is clipped. It
-  must be the world's projection: the far plane is part of the depth mapping, so only the same one keeps the clouds'
-  depths matching the terrain's (precision comes almost entirely from the near plane). Angelica's NotFine raises it
-  the same way for its clouds; both take the maximum. Shader packs that linearise depth with their own `far`
-  uniform may disagree with the moved plane.
-- `mixin/MixinGuiOptions`: adds a 20x20 "CH" button to the vanilla options screen, right of the first row
-  (`width / 2 + 160`). Distant Horizons puts its button left of that row (`width / 2 - 180`, id 99), so both fit.
+- `CloudedHorizons` is the Forge mod entry point. `CommonProxy` loads `Config` and registers the network channel and
+  server ticker on both sides, including the integrated server. `ClientProxy` registers key bindings, the `/clouds`
+  command, and the client ticker. It also passes server messages to the renderer.
+- `CloudTime` stores morph time as `WorldSavedData` in `data/cloudedhorizons_time.dat`. It is shared by all dimensions
+  and independent of world time. `CloudServerTicker` advances it by `Config.morphSpeed` on each FML server tick. The
+  integrated server stops ticking while the game is paused. The ticker sends time and speed through
+  `network/MorphTimeMessage` on `network/CloudNetwork` when clients log in, every 100 ticks, and immediately after a
+  speed change.
+- `mixin/MixinRenderGlobal` replaces `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on. It
+  calls `CloudRenderer.render`.
+- `mixin/MixinEntityRenderer` extends the world projection's far plane to `CloudRenderer.getRequiredFarPlane()`, the
+  distance to the farthest corner of the part of the cloud region the coarsest level covers. Vanilla uses twice the
+  render distance. The clouds and terrain must use the same projection because its far plane affects depth mapping.
+  Depth precision comes almost entirely from the near plane. Angelica's NotFine also extends the far plane for its
+  clouds; both use the larger distance. Shader packs that linearise depth with their own `far` uniform may disagree with
+  it.
+- `mixin/MixinGuiOptions` adds a 20x20 "CH" button to vanilla's options screen, at `width / 2 + 160` beside the first
+  row. Distant Horizons uses `width / 2 - 180` (id 99), so both buttons fit.
 - `client/KeyBindings`: "Open Config" key, unbound by default.
-- `client/CloudTicker`: FML client tick handler for the per-tick cloud updates (morphing, see Rendering).
-- `client/CloudsCommand`: client-side `/clouds` dev helpers. `flyspeed [speed]` sets the creative fly speed on the
-  client and, in singleplayer, on the integrated server's player so it is saved in level.dat. `morph [speed]` shows or
-  sets `Config.morphSpeed` and saves it, `seed [seed]` likewise `Config.seed`. `profile` toggles `client/GpuTimer`:
-  `GL_TIME_ELAPSED` queries around the noise generation, the interpolation, the four mesh steps (clear, count, scan,
-  write), the opaque draw, the translucent order pass and the translucent draw, read back a few frames later from a ring
-  of queries (no stall), average and maximum logged every 2 seconds. Off by default.
-- `mixin/MixinEntityPlayerSP`: dev hack, scales the creative-flight rise/sink impulse (vanilla 0.15 per tick) by
-  flySpeed / 0.05, so fly speed also affects vertical flight.
+- `client/CloudTicker` handles per-tick morph updates (see Rendering).
+- `client/CloudsCommand` provides client-side `/clouds` development helpers:
+  - `flyspeed [speed]` changes creative flight speed on the client. In singleplayer it also changes the integrated
+    server's player, so the value is saved in `level.dat`.
+  - `morph [speed]` shows or changes and saves `Config.morphSpeed`; `seed [seed]` does the same for `Config.seed`.
+  - `profile` toggles `client/GpuTimer`, off by default. It places `GL_TIME_ELAPSED` queries around noise generation,
+    interpolation, mesh clear/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
+    ring of queries is read a few frames later without a stall. Average and maximum times are logged every 2 seconds.
+- `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
+  per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
 
 ## Config
 
-- `Config`: Forge configuration. `general.enabled`, and the global cloud settings `clouds.height` (world Y of the cloud
-  field's bottom), `clouds.softness` (width of the translucent shell), `clouds.morphSpeed` (1 = 0.005 noise time units
-  per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.interpolationTicks` (ticks between
-  two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.lodSize`
-  (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.renderDistance` (how far the clouds
-  reach from the camera in units, 32..3840, default 512 = 4096 blocks, whatever the LOD size; see Rendering),
-  `clouds.distanceFade` (fade width inside the render distance in units, 0..1024, default 64 = 512 blocks, 0 = hard
-  cut), `clouds.regionSizeX`/`regionSizeZ` (size of the cloud region in units, 32..8192, default 1024 = 8192 blocks; see
-  Rendering), `clouds.lodCentreOrigin` (debug: keep the LOD levels on the world origin instead of following the camera,
-  default false), `clouds.dropOff` (fade width inside the region's edge in units, 0..1024, default 32, 0 = hard cut; see
-  Rendering), `clouds.psrdNoise` (the noise of all layers, see Rendering; default true) and `clouds.seed` (default 0;
-  set with `/clouds seed`). `Config.save()` writes them back, together with the cloud type.
-- `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
-  now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
-  missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
-  noise, -1 to 1, default 0) and the noise layers (`NoiseLayer`, 1 to `MAX_NOISE_LAYERS` 8: `scaleX/Y/Z` feature size in
-  units, `multiplier`, `offset`, `bottom`/`height` height band in units above the global cloud height,
-  `fadeBottom`/`fadeTop` fall-off distance inside the band in units). The limits of each setting are constants in
-  `CloudType` and `NoiseLayer`. Keys missing in the JSON keep their defaults; `CloudType.fromJson` rejects invalid types
-  as a whole.
-- `client/CloudConfigScreen` (ModularUI2): fullscreen, the settings in a column on the left, the preview on the right.
-  One row per setting, a text field and a slider that edit the same value. Changes apply right away (softness and the
-  cloud type's settings regenerate the field through `CloudRenderer.fieldChanged()`, height only moves it) and are saved
-  at most once per second and when the screen closes. Rows: softness, height ("Cloud Y"), the noise button, the
-  interpolation ticks ("Interp."), the LOD size and the render distance ("Distance"; both global, they recreate all
-  levels, so they are applied at most twice a second, also while a slider is held, and when the screen closes), the
-  distance fade ("Dist. fade", only remeshes through `CloudRenderer.meshChanged()`), the region size ("Size X", "Size
-  Z", applied right away; "Radius", temporary for testing, sets both to twice its value), the drop-off ("Drop-off",
-  regenerates the field), cutoff (cloud type). Below them, a layer bar (a button per layer selects it, "+" adds one
-  octave finer: half the scale and multiplier of the last layer, "-" removes the selected one; the screen is reopened
-  after each) and the selected layer's rows. "Import" and "Export" in the title row (`client/CloudTypeFiles`) read or
-  write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next
-  to `default.json`; the result shows in the bottom row.
-- `client/CloudPreviewWidget`: the preview, a view of the clouds drawn by `CloudRenderer.renderPreview` into the
-  widget's rectangle (viewport and scissor from the GUI transform): Minecraft's plains sky at noon (0x78A7FF), white
-  clouds, a camera orbiting the centre of the cloud region (the part the coarsest level covers) in field coordinates.
-  Only the cloud settings affect it: no world colours, and the global cloud height does not move it. Drag to orbit,
-  scroll to zoom (64 to 65536 blocks); the camera is kept when the screen reopens. It draws the same mesh as the world
-  (`CloudRenderer.prepare` brings both up to date; also without a world, from the main menu), so it shows the current
-  morph time. The levels follow the player, not the preview's camera, which usually orbits outside level 0; the
-  translucent order across levels is only right from inside it, so the shell may blend wrongly in the preview.
+`Config` holds the Forge settings. `general.enabled` switches the clouds on or off. `Config.save()` writes the
+settings and cloud type back to disk.
+
+Global settings:
+
+- `clouds.height`: world Y of the cloud field's bottom.
+- `clouds.softness`: width of the translucent shell.
+- `clouds.morphSpeed`: morph rate. Speed 1 means 0.005 noise-time units per second of game time; 0 stops morphing.
+  Default: 1. `/clouds morph` also sets it.
+- `clouds.interpolationTicks`: ticks between noise snapshots (1..1200, default 40). Changing it restarts the
+  snapshots. See Rendering.
+- `clouds.lodSize`: chunks per side of each LOD level (4..32, default 8). See Rendering.
+- `clouds.renderDistance`: cloud reach from the camera in units (32..3840, default 512 = 4096 blocks), independent of
+  LOD size. See Rendering.
+- `clouds.distanceFade`: fade width inside the render distance in units (0..1024, default 64 = 512 blocks). Zero
+  makes a hard cut.
+- `clouds.regionSizeX` and `clouds.regionSizeZ`: cloud-region dimensions in units (32..8192, default 1024 = 8192
+  blocks). See Rendering.
+- `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
+- `clouds.dropOff`: fade width inside the cloud region's edge in units (0..1024, default 32). Zero makes a hard cut.
+- `clouds.psrdNoise`: noise choice for all layers (default true). See Rendering.
+- `clouds.seed`: noise seed (default 0), also set by `/clouds seed`.
+
+`CloudType` (`Config.cloudType`) describes what the clouds look like. There is one type for now. Gson stores it at
+`.minecraft/cloudtypes/default.json`, creating defaults if the file is absent. A file that cannot be parsed is logged,
+and the defaults are used. Missing JSON keys retain their defaults; `CloudType.fromJson` rejects an invalid type as
+a whole. Limits for each setting are constants in `CloudType` and `NoiseLayer`.
+
+- `cutoff` is the summed-noise threshold (-1..1, default 0).
+- There are 1..8 `NoiseLayer` entries (`MAX_NOISE_LAYERS`). Each has `scaleX/Y/Z` for feature size in units,
+  `multiplier`, `offset`, `bottom`/`height` for its height band above the global cloud height, and
+  `fadeBottom`/`fadeTop` for fall-off distances inside that band.
+
+`client/CloudConfigScreen` uses ModularUI2. It fills the screen with settings on the left and a preview on the right.
+Each setting has a text field and slider that edit the same value. Changes apply immediately and are saved at most
+once a second and when the screen closes. Softness and cloud-type changes regenerate the field through
+`CloudRenderer.fieldChanged()`; height only moves it.
+
+- The main rows are softness, height ("Cloud Y"), the noise button, interpolation ticks ("Interp."), LOD size, render
+  distance ("Distance"), distance fade ("Dist. fade"), region size ("Size X", "Size Z", and a temporary "Radius"
+  control), drop-off, and cutoff.
+- LOD size and distance recreate all levels. They apply at most twice a second, even while a slider is held, and
+  again when the screen closes. Distance fade only remeshes through `CloudRenderer.meshChanged()`.
+- Region size applies immediately. The temporary "Radius" control sets both dimensions to twice its value.
+  Drop-off regenerates the field.
+- Below the main rows, a layer bar selects layers. "+" adds an octave with half the last layer's scale and
+  multiplier; "-" removes the selected layer. The screen reopens after either change. Rows for the selected layer
+  appear below the bar.
+- "Import" and "Export" in the title row use `client/CloudTypeFiles` and native LWJGL3 TinyFileDialogs. They read or
+  write the same JSON, starting beside `default.json` in `.minecraft/cloudtypes`. The result appears in the bottom
+  row.
+
+`client/CloudPreviewWidget` draws through `CloudRenderer.renderPreview` into its rectangle, with viewport and scissor
+from the GUI transform. It shows a noon plains sky (0x78A7FF), white clouds, and a camera orbiting, in field
+coordinates, the centre of the part of the cloud region the coarsest level covers. Only cloud settings affect the
+preview; world colours do not, and global cloud height does not move it. Drag to orbit and scroll to zoom from 64 to
+65536 blocks. The camera position survives screen reopenings.
+
+The preview draws the same mesh as the world and therefore shows the current morph time. `CloudRenderer.prepare`
+updates that mesh even on the main menu, without a world. LOD levels follow the player rather than the preview
+camera. The preview camera often orbits outside level 0, where cross-level translucent ordering can blend the shell
+incorrectly.
 
 ## Rendering
 
-`client/CloudRenderer` is the entry from the mixin and owns what all LOD levels share: the programs (compiled by
-`client/Shaders`), the morph time and the GPU timers. `client/CloudLodLevel` is one LOD level: a grid of voxels of one
-size, made of chunks, with its snapshot and voxel textures; its chunks share them, so faces are culled across chunk
-borders. `client/CloudMesh` is the mesh of all levels: one face buffer, one array of draw commands and one translucent
-order, so all levels are drawn with two draws (opaque, translucent). The levels are meshed and ordered level by level
-into the shared buffers (each into its own ranges), and the translucent order puts the coarsest level first. On the
-first frame `CloudRenderer` checks for OpenGL 4.3, compiles the programs and creates the levels and the mesh; any
-failure disables the clouds for the session. Every frame it pushes the GL state, brings the levels up to the morph time
-(`CloudLodLevel.update`), rebuilds the mesh if any level's voxels changed (`CloudMesh.build`), and draws it
-(`CloudMesh.draw`) with the camera position (interpolated from `mc.renderViewEntity`, because `RenderManager.renderPos*`
-is not set yet when the clouds are drawn below Y 128) and Minecraft's matrices and cloud colour. Afterwards it restores
-the state (program and vertex array by hand, they are not in the attribute stack) and leaves the current colour white
-like vanilla.
+### Components and frame flow
 
-Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
+- `client/CloudRenderer` is called by the mixin. It owns the morph time, GPU timers, and programs compiled by
+  `client/Shaders`.
+- Each `client/CloudLodLevel` is a chunked grid of same-sized voxels. Its chunks share noise-snapshot and voxel
+  textures, so faces can be culled across chunk borders.
+- `client/CloudMesh` combines all levels into one face buffer, one array of draw commands, and one translucent order.
+  Each level writes into its own ranges. The translucent order puts the coarsest level first. All levels are drawn
+  with two draws: opaque, then translucent.
 
-`CloudRegion` is the area that has clouds: a rectangle in X and Z in units. There is one for now, centred on the world
-origin with the size from the config (`CloudRegion.centred`, built by `CloudRenderer` every frame). Towards its edge
-the clouds fade out over the global drop-off (`Config.dropOff`, in units, see Generation); nothing is drawn past the
-edge: a voxel is inside when its centre is. Each level keeps the voxels the region covers
-(`CloudLodLevel` region rectangle, given on `update`; a changed region regenerates the level), and only those are
-generated, interpolated and meshed: generation and interpolation run over that rectangle rounded out to whole 8 x 8
-workgroups (`uOffset`), the mesher only over the rows that cross it, and it counts everything outside as empty
-(`uRegion`). The rest of the textures is never written. The far plane only reaches the region.
+On the first frame, `CloudRenderer` checks for OpenGL 4.3, compiles programs, and creates the levels and mesh. A
+failure disables clouds for the session. Each frame, it pushes GL state, updates the levels to the current morph time
+(`CloudLodLevel.update`), rebuilds the mesh if needed (`CloudMesh.build`), and draws it (`CloudMesh.draw`).
 
-A LOD level L (`new CloudLodLevel(L, size)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): size x size voxel
-columns, `Config.lodSize` chunks per side (`clouds.lodSize`, 4..32, default 8: 256 x 256 columns), and `HEIGHT_UNITS /
-2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a multiple of 4, so levels 0 to 3. Each
-level is twice as wide as the one before. The clouds reach the same distance whatever the LOD size
-(`Config.renderDistance`, `CloudRenderer.levelChunks`): there are as many levels as are needed for the coarsest to reach
-it (at most 4), and the last level is then sized to the distance instead of the LOD size, stretched where the levels
-fall short and shrunk where they overshoot: one chunk more than the distance on each side, since its centre can be a
-chunk off the camera; at least enough to contain the finer level, at most 32 chunks (another level is added if it needs
-more; beyond level 3 the distance is cut short). With the defaults: levels 0 to 2, 2048 / 4096 / 10240 blocks wide. The
-last level can therefore have another size than the others: `CloudMesh` keeps per-level bases for chunks, rows and row
-offsets, and `mesh.comp`/`order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`, one pair
-shared by the levels of the LOD size). The region does not change the levels. The clouds end at the render distance, not
-at the last level's edge: the mesher fades their opacity out towards it (see Meshing), so the edge and its snapping,
-beyond the distance, never show. When `Config.lodSize` or `Config.renderDistance` changes, it frees the levels and the
-mesh and creates them again on the next frame. The levels follow the player (`CloudLodLevel.follow`, every frame before
-the update): each level's centre snaps to the nearest multiple of two of its own chunks (level 0: 512 blocks at the
-default size), so the player is always inside level 0, and the finer level, which snaps to single chunks of the coarser
-one, is always inside it and made of whole coarser voxels. The level's textures are addressed by world voxel modulo the
-level size (`CloudLodLevel.wrapX`/`wrapZ`, `uWrap` in `generate.comp`, `interpolate.comp` and `mesh.comp`), so when a
-level moves, the voxels that stay inside keep their texels and the entering ones take the texels of the ones that left:
-only the entering area (at most a strip along X and one along Z, 2 chunks wide) is generated, in all three snapshots,
-the third one completely (its row-by-row progress moves with the level). A move by a whole level or more, or before the
-level was first generated, starts from scratch. Everything else works in the level's own voxel positions (0..size-1);
-only the texture addresses wrap, so the mesher's "outside the level is empty" test and the faces' positions are
-unaffected. `CloudMesh.build` rewrites the chunk records every build. Without a world, or with the debug setting
-`clouds.lodCentreOrigin`, the levels stay centred on the world origin. Their bottom is at `Config.cloudHeight`. The size
-reaches `mesh.comp` and `order.comp` as `#define SIZE` (`Shaders.createComputeProgramWithDefines`, recompiled with the
-levels), since the mesher's workgroup is one row (so at most 1024 columns, 32 chunks); the layers, origin and voxel size
-are uniforms (`uLayers`, `uOriginUnits`, `uVoxelUnits`). A level's hole is the area of the next finer level: its voxels
-count as empty for meshing (`uHole` in `mesh.comp`), so every place is drawn by exactly one level, and the finer level
-draws it.
+Rendering uses Minecraft's matrices and cloud colour. The camera position comes from an interpolation of
+`mc.renderViewEntity`, because `RenderManager.renderPos*` has not been set yet when clouds are drawn below Y 128.
+After drawing, the renderer restores GL state. It restores the program and vertex array explicitly because they are
+outside the attribute stack, and it leaves the current colour white, as vanilla does.
 
-1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
-   summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows of the region's
-   columns. There are two snapshots in use, and `interpolate.comp` interpolates the noise linearly between them to the
-   current morph time (see Updates), then writes the voxel's opacity into an R8 3D texture: 1 where the noise is above
-   the cutoff (opaque), a linear fade to 0 over `uSoftness` below it (translucent shell), 0 elsewhere. The noise, not
-   the opacity, is interpolated, so the clouds reshape instead of cross-fading. The noise is the sum of the noise
-   layers, each `snoise(position / scale + seedOffset, time) * multiplier + offset` with the voxel centre in units; each
-   layer has its own height band (`uLayerBand`, in units above the field's bottom, which is the global
-   `Config.cloudHeight`, so that height moves all layers together); within the layer's fade distances inside the band's
-   bottom and top its value falls linearly to its minimum `offset - |multiplier|`, reached at the edge and kept outside
-   the band. Parts of a band outside the field are cut off. Towards the region's edge the summed noise falls the same
-   way to the sum of the layers' minimums, linearly over `uDropOff` from the edge (`uRegionUnits`, the region in units;
-   a drop-off of 0 is a hard cut), so the clouds thin out instead of being sliced. A type whose minimum is above the
-   cutoff stays solid up to the edge. `snoise` is one of two noises in `noise.glsl`, the same for
-   all layers (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex
-   noise whose gradients rotate by the time (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D
-   simplex noise from webgl-noise (MIT, header kept) with the time as its fourth axis, its spatial frequency and output
-   contrast calibrated to 3D noise so scales and cutoffs give similar feature sizes and coverage. `seedOffset`
-   (`uSeedOffset`) is the same for all layers: three values in 0..289 (the noises' period) from
-   `java.util.Random(Config.seed)`, whose sequence the Java specification fixes. So the same seed, morph time and
-   position always give the same clouds (up to float differences between GPUs).
-2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour (outside
-   the level and the region counts as empty). Towards the render distance the opacity fades out: each voxel's opacity is
-   scaled by `clamp((renderDistance - d) / distanceFade, 0, 1)`, with `d` the horizontal distance from the camera to the
-   voxel's centre (`uFadeCentre`, `uFadeEnd`, `uFadeWidth`, in the level's voxels), so near the edge opaque voxels
-   become translucent and beyond it empty. It is an opacity fade at meshing, not a noise fade at generation, so moving
-   the camera only remeshes: `CloudRenderer` rebuilds the mesh when the camera is a level-0 voxel (8 blocks) away from
-   where it was built, besides when the voxels change. Opaque voxels show through translucent neighbours, and
-   translucent voxels are full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk
-   index, voxel position inside the chunk, direction and the opacity byte. Faces are stored, not rebuilt per frame:
-   drawing then costs per visible face instead of per voxel, and meshing only runs when the field changes.
-   - The field is split into chunks of 32 x 32 voxel columns (`CHUNK_SIZE`). Opaque faces go into one list per
-     chunk, in any order. Translucent faces go into one list per row of voxels along X (one per layer and Z, 16384),
-     in X order, so they can be drawn back to front (step 3). Each list has its own
-     `DrawArraysIndirectCommand`; the draw buffer holds all chunks' opaque commands, then all rows' translucent
-     ones. The face buffer holds the lists back to back in that order, each contiguous. It is sized for 6 faces per
-     voxel; a voxel is in only one list, so it can never overflow.
-   - Meshing is count, scan, write, with no readback, one workgroup per row (the workgroup size in `mesh.comp` must
-     equal X, 512): `mesh.comp` with `uCount` adds each list's vertex count to its command, `mesh_scan.comp` sets the
-     commands' first vertices so the lists follow each other (an exclusive prefix sum in one workgroup of 1024: each
-     invocation sums a block of commands, the block sums are scanned in shared memory, then each invocation sets its
-     block's first vertices) and resets the write cursors, and `mesh.comp` without `uCount` writes the faces into the
-     lists' ranges: opaque voxels reserve their faces with one `atomicAdd` on their list's cursor, translucent voxels
-     take their place in the row from a prefix sum over the row in shared memory. The write pass also stores, per voxel,
-     the translucent faces before it in its row (row offsets, to split rows for the back-to-front order).
-3. Drawing (`mesh.vsh`, `mesh.fsh`): vertex pulling. `gl_VertexID` (which includes the command's first vertex)
-   selects the face and the corner of its two triangles. The only vertex attribute, `aMirror`, is instanced and read
-   at the command's `baseInstance`, so it is a value per command: 0 draws the range forward, otherwise face f is
-   drawn as `aMirror - 1 - f` (reversed ranges for the back-to-front order; GL 4.2, no draw parameters
-   extension). Entry 0 of the mirror buffer is always 0, so the commands with `baseInstance` 0 (the opaque ones)
-   are drawn forward. A chunk buffer (one `ivec4` per `CloudChunk`, written once by `CloudMesh`) gives each
-   chunk's origin in blocks and its voxel size. Positions are computed relative to the camera in field coordinates
-   (Y from the field bottom, so moving the field only changes the camera uniforms): chunk origin minus the camera's
-   whole blocks in integers, then the camera's fraction in floats, so they stay exact far from the world origin. Two
-   `glMultiDrawArraysIndirect` calls: the opaque faces of all chunks with depth writes, then the translucent faces
-   back to front with alpha blending and no depth writes. Back-face culling; inside a cloud its faces are culled, so
-   it is invisible from within.
-   - Back to front without sorting (`order.comp`, every frame before the translucent draw): along each axis, a ray
-     from the camera moves in one direction, so a voxel can only cover voxels at least as far from the camera's
-     voxel along every axis. Ranking each axis towards the camera (indices below the camera's rising, above it
-     falling, the camera's own index last) and drawing by layer rank, then Z rank, then X rank is back to front, so
-     plain alpha blending is exact with any light per face. One invocation per row writes two commands at the
-     row's rank into the ordered command buffer: the faces before the camera's X forward, then the rest reversed
-     (the split comes from the row offsets, clamped to the row's count, since rows outside the region are not
-     meshed and their offsets never written; the reversed command gets its mirror value). 32768 commands, many
-     empty; command i has `baseInstance` i + 1, past the reserved mirror entry.
-4. Updates: `CloudRenderer.fieldChanged()` regenerates both snapshots completely (from the current morph time and one
-   step later) and remeshes the whole field on the next frame; also when the morph speed changes. Morphing:
-   `client/CloudTicker` (FML client tick, registered by `ClientProxy`) calls `CloudRenderer.tick()` once per tick while
-   a world is loaded and the game is not paused; it advances the morph time by the morph speed times 0.005 per second of
-   game time (0.00025 per tick at the default speed 1). The morph time follows the server's (`CloudTime`): on a message
-   (handled on the client thread, 1.7.10 queues packets for the main loop) the client uses the server's speed and
-   eases the difference out (a tenth of the rest per tick), and jumps instead (restarting the snapshots) on the first
-   message from a server, when the speed changed, or when it is more than 100 ticks of morphing off. Without a message
-   (no mod on the server) it counts on its own with `Config.morphSpeed`; leaving the world resets that. The time goes
-   to `generate.comp` as the noise's gradient rotation in radians, folded into 0..1000 for float precision as a
-   triangle wave (up, then down), so it never jumps; every 1000 units (56 hours of play at the default speed) the
-   clouds just morph backwards for a while. With psrdnoise the rotation repeats every 2 pi, so the clouds return to
-   the same shape every 21 minutes at the default speed.
-   Snapshots are `Config.interpolationTicks` ticks apart (default 40), on a global grid (multiples of the snapshot
-   step), so clients with the same settings interpolate between the same snapshots; after a jump of more than a step
-   they start over instead of catching up. While the speed is not 0, the voxels are
-   interpolated and the whole field remeshed once per tick (20 per second, independent of the frame rate; the change per
-   tick is far below one opacity step), and a third snapshot, one step after the second, is generated as far as the
-   interval has progressed, in whole workgroups of 8 rows, so its cost is spread over the interval's ticks. When the
-   morph time reaches the second snapshot, the three move on by one (the textures rotate; the old first one becomes the
-   new third), so the interpolation only ever uses complete snapshots.
+Cloud settings and positions use units of 8 blocks. They do not depend on field size or voxel resolution.
 
-Lighting is a height ramp only: `0.88 + 0.12 * smoothstep(height)` times Minecraft's cloud colour.
+### Cloud region
+
+`CloudRegion` is the X/Z rectangle that can contain clouds. For now there is one, centred at the world origin.
+`CloudRenderer` builds it each frame from the configured size with `CloudRegion.centred`. A voxel belongs to it when
+its centre is inside. Clouds fade towards its edge over `Config.dropOff` units (see Generation); nothing is drawn
+past the edge. The far plane only extends as far as the region.
+
+Each level keeps the rectangle of its voxels inside the region. `CloudLodLevel.update` receives the region, and a
+change regenerates that level. Generation and interpolation cover this rectangle rounded out to whole 8 x 8
+workgroups (`uOffset`). Meshing runs only on rows crossing the rectangle and treats everything outside it as empty
+(`uRegion`). The rest of the textures is never written.
+
+### LOD levels
+
+Level L (`new CloudLodLevel(L, size)`) has:
+
+- Voxels `2^L` units wide (`VOXEL_SIZE * 2^L` blocks). Voxel width doubles with each level.
+- `size x size` voxel columns. `Config.lodSize` sets the number of chunks per side (4..32, default 8), giving
+  256 x 256 columns by default.
+- `HEIGHT_UNITS / 2^L` voxel layers. All levels are 32 units (256 blocks) thick. The layer count must be a multiple
+  of 4, which limits the system to levels 0 through 3.
+
+`CloudRenderer.levelChunks` chooses enough levels for the coarsest one to cover `Config.renderDistance`, regardless
+of LOD size. There are at most four. The last level can have a different size: it extends one chunk beyond the render
+distance on each side, because its centre can be one chunk from the camera. It must also contain the finer level and
+cannot exceed 32 chunks per side. Another level is added if needed; beyond level 3, render distance is cut short.
+With defaults, levels 0 through 2 are 2048, 4096, and 10240 blocks wide.
+
+Because the last level may differ in size, `CloudMesh` stores per-level bases for chunks, rows, and row offsets.
+`mesh.comp` and `order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`), with one pair
+shared by levels of the usual LOD size. `Shaders.createComputeProgramWithDefines` passes the size as `#define SIZE`.
+The mesher uses one row per workgroup, so a level can have at most 1024 columns (32 chunks). Layer count, origin,
+and voxel size are uniforms: `uLayers`, `uOriginUnits`, and `uVoxelUnits`.
+
+The region does not change level sizes. Clouds end at render distance because meshing fades opacity towards it (see
+Meshing). The last level's edge and its snapping lie beyond that distance and are not visible. Changing
+`Config.lodSize` or `Config.renderDistance` frees and recreates the levels and mesh on the next frame. The bottom of
+every level is `Config.cloudHeight`.
+
+`CloudLodLevel.follow` moves each level before its update. The centre snaps to the nearest multiple of two of its
+own chunks (512 blocks for level 0 at the default size), so the player stays inside level 0. A finer level snaps to
+single chunks of the coarser level. It remains inside that level and covers whole coarser voxels. Without a world,
+or with `clouds.lodCentreOrigin`, all levels stay centred at the world origin.
+
+The finer level forms a hole in the coarser level. The coarser level treats voxels inside that hole as empty when
+meshing (`uHole` in `mesh.comp`), so each location is drawn by exactly one level.
+
+### Moving levels and texture reuse
+
+When a level moves, the world voxels still inside it retain their texture data:
+
+- A world voxel keeps the same texel. Its X and Z texture addresses are its world voxel coordinates modulo the
+  level size (`CloudLodLevel.wrapX`/`wrapZ`, `uWrap` in `generate.comp`, `interpolate.comp`, and `mesh.comp`). For
+  example, when an 8-column window moves from world columns 0–7 to 2–9, columns 2–7 keep their slots. The old slots
+  for 0–1 are reused for 8–9.
+- The move generates only the entering area. One snap exposes two chunks along X, Z, or both. All three noise
+  snapshots receive the new area. The third snapshot's new area is completed immediately, while its existing
+  row-by-row progress moves with the level.
+- A move by a whole level or more, or before the first generation, regenerates the level from scratch.
+
+Only texture addresses wrap. The generator and mesher use voxel positions within the level (0..size-1) to calculate
+world positions, boundaries, and faces. The mesher still treats positions outside the level as empty.
+`CloudMesh.build` rewrites chunk records each time it builds the mesh.
+
+### Generation
+
+Generation has two steps:
+
+1. `generate.comp` and `noise.glsl` write noise snapshots. One invocation per voxel writes summed noise at a morph
+   time into an R16F 3D texture laid out as (x, z, y). The work is dispatched over ranges of Z rows within the
+   region's columns.
+2. `interpolate.comp` blends the two snapshots in use to the current morph time (see Updates). It writes opacity to
+   an R8 3D voxel texture: 1 above the cutoff, a linear fade to 0 across `uSoftness` below it, and 0 elsewhere.
+   Blending noise rather than opacity reshapes the clouds instead of cross-fading them.
+
+Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the
+voxel centre in units. Layers have separate height bands (`uLayerBand`) above the field bottom at
+`Config.cloudHeight`. Moving that height moves every band together. Within a band's top and bottom fade distances,
+its contribution falls linearly to `offset - |multiplier|`. It stays at that minimum outside the band; portions of
+a band outside the field are cut off.
+
+Near the cloud region's edge, summed noise fades linearly to the sum of the layers' minimums. `uDropOff` sets the
+width inside the edge, and `uRegionUnits` gives the region in units. A zero drop-off makes a hard cut. The fade thins
+clouds instead of slicing them. A cloud type whose minimum remains above the cutoff stays solid up to the edge.
+
+`Config.psrdNoise` selects one of two functions in `noise.glsl` for all layers:
+
+- psrdnoise (Gustavson and McEwan, MIT, kept unchanged) is 3D simplex noise. Its gradients rotate with `uTime` in
+  radians, making clouds swirl in place.
+- 4D simplex noise from webgl-noise (MIT, header kept) uses time as its fourth axis. Its spatial frequency and
+  output contrast are calibrated to the 3D noise so feature sizes and coverage respond similarly to the settings.
+
+`uSeedOffset` is shared by all layers. It contains three values in 0..289, the noises' period, from
+`java.util.Random(Config.seed)`. Java specifies that random sequence. The same seed, morph time, and world position
+therefore produce the same clouds, apart from floating-point differences between GPUs.
+
+### Meshing
+
+`mesh.comp` makes a face for each voxel side whose neighbour is not opaque. Outside the level or cloud region counts
+as empty. Opaque voxels show through translucent neighbours. Translucent voxels are full cubes, so their opacity
+builds up through the shell.
+
+Meshing fades each voxel's opacity near render distance by
+`clamp((renderDistance - d) / distanceFade, 0, 1)`, where `d` is horizontal distance from the camera to the voxel
+centre. `uFadeCentre`, `uFadeEnd`, and `uFadeWidth` express this in the level's voxels. Opaque voxels become
+translucent near the edge and empty beyond it. This fade is applied during meshing, so moving the camera requires a
+remesh without regenerating noise. `CloudRenderer` remeshes when the camera is at least one level-0 voxel (8 blocks)
+from the last mesh position, or when voxels change.
+
+Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction, and
+opacity byte. Drawing costs work per visible face. Meshing runs when voxels change or the camera moves enough to
+change the distance fade, rather than every rendered frame.
+
+The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage has two kinds of lists:
+
+- Opaque faces go into one list per chunk, in any order.
+- Translucent faces go into one list per row along X (one row per layer and Z of every level; 14848 rows with default
+  settings), in X order for back-to-front drawing.
+
+Each list has a `DrawArraysIndirectCommand`. The draw buffer holds all opaque chunk commands, then all translucent
+row commands. The face buffer holds the corresponding contiguous lists in the same order. It has room for six faces
+per voxel. A voxel appears in only one kind of list, so the buffer cannot overflow.
+
+Meshing has three passes and no readback:
+
+1. **Count:** `mesh.comp` with `uCount` adds vertices to each list's command. There is one workgroup per row; its
+   size equals the level's X dimension (`SIZE`).
+2. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
+   prefix sum in one workgroup of 1024: invocations sum blocks of commands, shared memory scans the block sums, and
+   invocations assign first vertices within their blocks.
+3. **Write:** `mesh.comp` without `uCount` writes faces into the reserved ranges. Opaque voxels use one `atomicAdd`
+   on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row. The pass
+   also records, for each voxel, how many translucent faces precede it in that row. These row offsets split the rows
+   for back-to-front drawing.
+
+### Drawing and translucent order
+
+`mesh.vsh` and `mesh.fsh` use vertex pulling. `gl_VertexID`, including the command's first vertex, selects a face
+and a corner of its two triangles. The only vertex attribute is instanced `aMirror`, read at the command's
+`baseInstance`. It controls the order of that command's faces: 0 draws forward, while any other value draws face
+`f` as `aMirror - 1 - f`. Reversing a range supports back-to-front drawing with GL 4.2, without a draw-parameters
+extension. Mirror-buffer entry 0 is always 0, so opaque commands with `baseInstance` 0 draw forward.
+
+A chunk buffer provides one `ivec4` per `CloudChunk`: origin in blocks and voxel size. `CloudMesh` rewrites it on
+each mesh build as levels move. Vertex positions are relative to the camera in field coordinates, with Y measured
+from the field bottom. Moving the field therefore changes only camera uniforms. The shader subtracts the camera's
+whole-block position from chunk origins using integers, then handles the fractional position using floats. This
+preserves precision far from the world origin.
+
+Two `glMultiDrawArraysIndirect` calls draw all opaque faces with depth writes, then all translucent faces back to
+front with alpha blending and no depth writes. Back-face culling makes the cloud invisible from inside it.
+
+`order.comp` arranges translucent faces every frame before drawing, without sorting individual faces:
+
+- Along any axis, a ray from the camera travels in one direction. A voxel can cover only voxels at least as far from
+  the camera's voxel on every axis. Indices below the camera rise toward it; indices above fall toward it; the
+  camera's own index comes last.
+- Drawing by layer rank, then Z rank, then X rank is back to front. Plain alpha blending is therefore exact even
+  with different lighting on each face.
+- One invocation per row places two commands at that row's rank in the ordered buffer: faces before the camera's X
+  position forward, then the rest reversed. Row offsets give the split, clamped to the row's count because rows
+  outside the region were not meshed and have no written offsets. The reversed command gets its mirror value.
+- There are two commands per row (29696 with default settings), many empty. Command `i` uses `baseInstance = i + 1`,
+  after the reserved mirror entry.
+
+### Updates and morphing
+
+`CloudRenderer.fieldChanged()` causes both snapshots to regenerate completely, at the snapshot-grid times around the
+current morph time (see below). The whole field is remeshed on the next frame. Changing morph speed also restarts this
+process.
+
+`client/CloudTicker`, registered by `ClientProxy`, calls `CloudRenderer.tick()` once per FML client tick while a
+world is loaded and the game is not paused. At speed 1, morph time advances by 0.005 noise-time units per second of
+game time (0.00025 per tick). The client follows the server's `CloudTime`:
+
+- Network messages are handled on the client thread; Minecraft 1.7.10 queues packets for the main loop. The client
+  uses the server's speed and eases a time difference by one tenth of the remaining difference each tick.
+- It jumps to server time and restarts snapshots on the first message from a server, after a speed change, or when
+  the difference exceeds 100 ticks of morphing.
+- With no messages, as when the server lacks the mod, the client advances time using `Config.morphSpeed`. Leaving
+  the world resets that local time.
+
+`generate.comp` receives morph time as `uTime`: psrdnoise's gradient rotation in radians, or the 4D noise's fourth axis.
+To preserve float precision, time is folded into 0..1000 as a continuous triangle wave: it rises, then falls. Every 1000
+units (about 56 hours of play at the default speed), clouds morph backward for a while. With psrdnoise, rotation repeats
+every 2 pi, so the same shape returns about every 21 minutes at default speed.
+
+Snapshots are `Config.interpolationTicks` ticks apart (default 40) on a global grid of snapshot-step multiples.
+Clients with the same settings therefore interpolate between the same snapshots. A jump of more than one step
+restarts generation instead of catching up one snapshot at a time.
+
+While speed is nonzero, voxels are interpolated and the whole field is remeshed once per tick (20 times per second,
+regardless of frame rate). The opacity change per tick is far below one R8 step. A third snapshot, one step after the
+second, is generated in whole workgroups of eight rows as the interval progresses. This spreads its cost across the
+interval. When morph time reaches the second snapshot, the three textures rotate: the old first becomes the new
+third. Interpolation therefore always reads two complete snapshots.
+
+Lighting uses only a height ramp: `0.88 + 0.12 * smoothstep(height)`, multiplied by Minecraft's cloud colour.
 
 `lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default
 is now 8).
@@ -248,29 +342,34 @@ is now 8).
 
 Why things are the way they are, and what was tried and dropped, so it is not tried again.
 
-- Transparency: the translucent faces are drawn exactly back to front with plain alpha blending, so the height light
-  can stay on every face. Dropped: WBOIT (with any weight, dark faces bleed through or faint near faces take over),
-  one light for the whole shell (the core shows through as patches), accumulating the opaque faces too. Ray traversal
-  of the voxel grid (branch `test`) is exact but costs per pixel and cell (1.42 ms at 4K on a fast GPU), gets hard with
-  LOD levels, and older GPUs must be supported.
-- Faces are stored (8 bytes each) and only rebuilt when the voxels change, not generated per frame.
-- Pre-built triangles instead of vertex pulling would save only ~0.26 ms of the translucent draw at 12x the memory.
-- Rounding the opacity to 8-16 levels does not help: it only matters for merging faces, and merged faces break the
-  exact back-to-front order.
-- Noise snapshots: three per level. Two are not enough without a spike when one is regenerated (or per-row staggered
-  intervals).
+- **Transparency:** Translucent faces draw exactly back to front with plain alpha blending. Each face can keep its
+  height-based lighting. Earlier approaches were dropped:
+  - WBOIT: dark faces bleed through, or faint near faces take over, regardless of weight.
+  - One light for the entire shell: the core shows through as patches.
+  - Accumulating the opaque faces too.
+  - Ray traversal of the voxel grid (branch `test`): exact, but costs per pixel and cell. It measured 1.42 ms at 4K on a
+    fast GPU and becomes difficult with LOD levels, and older GPUs must be supported.
+- **Stored faces:** Each face uses 8 bytes. Faces are rebuilt when voxels or the distance fade change, rather than
+  generated on every rendered frame.
+- **Vertex pulling:** Pre-built triangles would save about 0.26 ms of the translucent draw at twelve times the
+  memory cost.
+- **Opacity:** Rounding to 8–16 levels does not help. It would only help if faces could be merged, and merged faces
+  break exact back-to-front order.
+- **Noise snapshots:** Each level keeps three. With only two, regenerating one causes a spike unless snapshot
+  intervals are staggered per row.
 - A per-layer shift and a minimum shell opacity were removed on purpose (also on `old_main`).
-- Per-level textures sized exactly for the level instead of a brick atlas: the clipmap is regular, so there is no
-  allocator, no chunk-to-brick table and no border cells.
-- Meshing runs per tick over all levels (~0.5 ms), not per chunk: while morphing every voxel changes every tick
-  anyway, and the faces at a chunk's border depend on its neighbours.
-- Cloud regions merge at generation (see `Todo.md`, Clouds and priorities), so meshing and drawing only ever see one
-  continuous grid per level. Rejected: looping over all regions per voxel, and strictly one cloud type per voxel (a
-  gap or a wall where two regions meet).
+- **Texture layout:** Each level's textures fit that level exactly. The regular clipmap needs no brick atlas,
+  allocator, chunk-to-brick table, or border cells.
+- **Meshing granularity:** Meshing runs across all levels per tick while morphing (about 0.5 ms). Each voxel changes
+  every tick, and faces on chunk borders depend on neighbouring chunks, so per-chunk meshing is not used yet.
+- **Regions:** Cloud regions merge during generation (see "Clouds and priorities" in `Todo.md`). Meshing and drawing
+  see one continuous grid per level. Looping over regions for every voxel was rejected. Assigning strictly one cloud
+  type per voxel was also rejected because it creates a gap or wall where regions meet.
 
 ## Measurements
 
-GPU times from `/clouds profile` on the user's machine, 3 LOD levels of 256 x 256 columns (8192 x 8192 blocks):
+GPU times from `/clouds profile` on the user's machine, with three LOD levels of 256 x 256 columns
+(8192 x 8192 blocks):
 
 | pass | ms |
 |---|---|
@@ -280,17 +379,18 @@ GPU times from `/clouds profile` on the user's machine, 3 LOD levels of 256 x 25
 | translucent faces | ~0.51 per frame |
 | opaque faces | ~0.27 per frame |
 
-- The scan in `mesh_scan.comp` used to be one invocation over all commands (3.5 of 3.9 ms of meshing); the prefix sum
-  in one workgroup of 1024 takes 0.046 ms.
-- `GL_TIME_ELAPSED` queries do not wait for small compute dispatches, so their time showed up in the next timer;
+- `mesh_scan.comp` once used one invocation for all commands. That took 3.5 ms of 3.9 ms total meshing time. A
+  prefix sum in one 1024-invocation workgroup takes about 0.046 ms.
+- `GL_TIME_ELAPSED` queries do not wait for small compute dispatches, so work appeared in the next timer.
   `GpuTimer.end()` issues a full memory barrier while profiling.
-- The translucent draw is vertex-bound, not fill-bound: the same time at full and half window size, and still ~0.87 of
-  1.13 ms (one level, before LOD) when `mesh.vsh` reads nothing and collapses every triangle. ~0.23 ms of it is the
-  overhead of the mostly empty indirect commands (measured with softness 0). What helps is fewer faces and commands:
-  LOD (done), frustum culling, skipping empty commands.
+- The translucent draw is limited by vertices rather than filled pixels. Full and half window sizes take about the
+  same time. Before LOD, with one level, it still took about 0.87 of 1.13 ms when `mesh.vsh` read nothing and
+  collapsed every triangle. Mostly empty indirect commands account for about 0.23 ms, measured with softness 0.
+  Fewer faces and commands help: LOD is done; frustum culling and skipping empty commands are planned.
 
 ## Code conventions
 
-- Shaders: GLSL 330 for vertex/fragment, 430 for compute and `mesh.vsh`. Shared shader code is linked in as a
-  separate shader object with a prototype in the main file (e.g. `noise.glsl`, see `Shaders.createComputeProgram`).
-- Javadoc `/** */` comments with `{@link}` / `{@code}`; comments explain the why.
+- Use GLSL 330 for vertex and fragment shaders. Compute shaders and `mesh.vsh` use GLSL 430. Link shared shader
+  code as a separate shader object, with a prototype in the main file (for example `noise.glsl`; see
+  `Shaders.createComputeProgram`).
+- Use Javadoc `/** */` comments with `{@link}` and `{@code}`. Comments explain why the code works this way.
