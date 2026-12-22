@@ -99,19 +99,11 @@ Generation:
 - Everything is per voxel, measured in level-0 voxels, so every LOD level evaluates the same function.
 - Each level generates the bounding box of the regions at both snapshot times, until per-chunk masks.
 
-Server:
+Server: done (see `Architecture.md`), except dropping expired regions (with motion and lifetime). Open: the cloud
+height, a rendering setting for now, but it moves the clouds every player sees.
 
-- The server owns the regions, per dimension (per-world storage), and drops expired ones. Types come from the
-  server's `cloudtypes/` and are sent by content (JSON), since the client may not have the file. The seed is saved
-  per world next to the morph time; the noise choice (`psrdNoise`), softness and drop-off come from the server's
-  config. Rendering settings (LOD size, distance, `interpolationTicks`) stay per client. Open: the cloud height, a
-  rendering setting for now, but it moves the clouds every player sees.
-- One message sends the regions, the types they use and these settings: at login and on every change. The renderer
-  reads them from one state object instead of `Config`. In singleplayer the integrated server reads the same
-  `cloudtypes/` folder.
-- Without the mod on the server, the client keeps today's behaviour: the region and type from its own config.
-
-Commands: `/clouds` moves to the server.
+Commands: `/clouds` is on the server (done for spawn without motion, info, remove, morph and seed; see
+`Architecture.md`).
 
 - `spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]`: x and z default to the player's
   position, the size to 1000 x 1000 world coordinates, the lifetime to one Minecraft day (24000 ticks), the grow time
@@ -125,20 +117,17 @@ Commands: `/clouds` moves to the server.
 
 Steps:
 
-- [ ] Region motion and lifetime (see Clock): each region's age, positions and noise offsets per snapshot (at its
-  tick, like `morphTimeAt`), uploaded with the regions; each level's generated area
-  covers the regions at all three snapshots, and grows without regenerating (like a level move); expired regions
-  dropped.
-- [ ] The server `/clouds` (spawn, info, remove, remove all, morph, seed) and the client forwarding. The server stores
-  the regions per dimension and the seed per world, next to the morph time; `CloudState` is then built from them
-  instead of the config, per dimension. Singleplayer and the LAN host then take the integrated server's regions and
-  seed directly (same JVM) instead of `CloudState.fromConfig`. From here several moving regions can be tested.
+- [ ] Region motion and lifetime (see Clock): `spawn` gets lifetime, direction and speed; each region's age, saved
+  with it; positions and noise offsets per snapshot (at its tick, like `morphTimeAt`), uploaded with the regions;
+  each level's generated area covers the regions at all three snapshots, and grows without regenerating (like a
+  level move); expired regions dropped by the server.
 - [ ] Grow time.
 - [ ] Strips: blending into the region below.
 - [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per
   level, which wastes work for regions far apart).
 - [ ] Storminess per column (see Later), then `remove storms`.
-- [ ] Remove the temporary "Radius" slider and the region size settings once regions come from the server.
+- [ ] Remove the temporary "Radius" slider and the region size settings: they only shape the one region drawn on a
+  server without the mod now (also in singleplayer they do nothing any more).
 
 Open:
 

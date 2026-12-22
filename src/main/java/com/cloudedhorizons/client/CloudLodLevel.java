@@ -352,8 +352,8 @@ final class CloudLodLevel {
      * Brings the level up to the client's ticks ({@code tick}) before it is drawn: after a setting or the regions
      * changed, generates the snapshots from scratch; otherwise generates what a move of the level or of the hole around
      * the camera (world coordinates) added, and after the clouds changed with the ticks ({@code morphed}), continues
-     * the snapshots. The voxels are interpolated when anything changed. Returns whether they changed, so the mesh must be
-     * rebuilt.
+     * the snapshots. The voxels are interpolated when anything changed. Returns whether they changed, so the mesh must
+     * be rebuilt.
      */
     boolean update(double tick, boolean morphed, List<CloudRegion> newRegions, double cameraX, double cameraZ) {
         ticks = tick;

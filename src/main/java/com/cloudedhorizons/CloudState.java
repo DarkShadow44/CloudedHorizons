@@ -39,20 +39,34 @@ public final class CloudState {
     }
 
     /**
-     * The state from the config of this side: one region of the config's type and size, centred on the world origin.
-     * The type is {@link Config#cloudType} itself, the draft the config screen edits, so edits show live.
+     * The state of the given regions and seed, with this side's types and settings. The config's type is
+     * {@link Config#cloudType} itself, the draft the config screen edits, so edits show live; the other types are the
+     * saved ones ({@link CloudTypes}). A type that does not exist is left out, and its regions are not drawn.
+     */
+    public static CloudState of(List<CloudRegion> regions, int seed) {
+        Map<String, CloudType> types = new LinkedHashMap<>();
+        for (CloudRegion region : regions) {
+            if (types.containsKey(region.typeId)) {
+                continue;
+            }
+            boolean draft = region.typeId.equals(Config.cloudTypeId);
+            CloudType type = draft ? Config.cloudType : CloudTypes.get(region.typeId);
+            if (type != null) {
+                types.put(region.typeId, type);
+            }
+        }
+        return new CloudState(regions, types, seed, Config.psrdNoise, Config.softness, Config.dropOff);
+    }
+
+    /**
+     * The state from this side's config alone, for a server without the mod: one region of the config's type and size,
+     * centred on the world origin, and the config's seed.
      */
     public static CloudState fromConfig() {
-        Map<String, CloudType> types = new LinkedHashMap<>();
-        types.put(Config.cloudTypeId, Config.cloudType);
-        return new CloudState(
+        return of(
                 Collections
                         .singletonList(CloudRegion.centred(Config.cloudTypeId, Config.regionSizeX, Config.regionSizeZ)),
-                types,
-                Config.seed,
-                Config.psrdNoise,
-                Config.softness,
-                Config.dropOff);
+                Config.seed);
     }
 
     /**

@@ -21,7 +21,9 @@ public class CommonProxy {
 
     public void postInit(FMLPostInitializationEvent event) {}
 
-    public void serverStarting(FMLServerStartingEvent event) {}
+    public void serverStarting(FMLServerStartingEvent event) {
+        event.registerServerCommand(new CloudsServerCommand());
+    }
 
     /** The server's morph time and speeds arrived; only the client uses it. */
     public void receiveTime(double morphTime, double morphSpeed, double regionSpeed) {}

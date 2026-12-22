@@ -19,16 +19,31 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
 ## Entry points
 
 - `CloudedHorizons` is the Forge mod entry point. `CommonProxy` loads `Config` and registers the network channel and
-  server ticker on both sides, including the integrated server. `ClientProxy` registers key bindings, the `/clouds`
-  command, and the client ticker. It also passes server messages to the renderer.
+  server ticker on both sides, including the integrated server, and the server's `/clouds` when a server starts.
+  `ClientProxy` registers key bindings, the client's `/clouds` command, and the client ticker. It also passes server
+  messages to the renderer.
 - `CloudTime` stores morph time as `WorldSavedData` in `data/cloudedhorizons_time.dat`. It is shared by all dimensions
-  and independent of world time. `CloudServerTicker` advances it by `Config.morphSpeed` on each FML server tick. The
-  integrated server stops ticking while the game is paused. The ticker sends the morph time and the speeds
-  (`Config.regionSpeed` too) through `network/CloudTimeMessage` on `network/CloudNetwork` when clients log in, every
-  100 ticks, and immediately after a speed change. The client does the rest from there (see Updates and morphing).
-- The ticker also builds a `CloudState` from the server's config every tick (`CloudState.fromConfig`) and sends it
-  through `network/CloudStateMessage` when clients log in and whenever it changes. The types go as their JSON, since
-  a client may not have their files.
+  and independent of world time. It also holds the clouds' seed, saved with the world: taken from the world's seed
+  when the save first gets one, changed by `/clouds seed`.
+- `CloudServerTicker` advances the morph time by `Config.morphSpeed` on each FML server tick. The integrated server
+  stops ticking while the game is paused. The ticker sends the morph time and the speeds (`Config.regionSpeed` too)
+  through `network/CloudTimeMessage` on `network/CloudNetwork` when clients log in, every 100 ticks, and immediately
+  after a speed change. The client does the rest from there (see Updates and morphing).
+- `CloudRegions` holds the cloud regions of one dimension as `WorldSavedData`, saved in that dimension's
+  `data/cloudedhorizons_regions.dat`, in priority order (a region added later lies on top), at most 255. A new
+  world has none, so no clouds until a region is spawned. The list is replaced on every change, never changed in
+  place.
+- The ticker builds each loaded dimension's `CloudState` every tick (`CloudState.of`: its regions, the save's seed,
+  the types they use and the server's settings) and sends it through `network/CloudStateMessage` to the players in
+  that dimension whenever it changes, to a player when they log in, and when they change dimension. The types go as
+  their JSON, since a client may not have their files; a region whose type the server does not have is left out.
+- `CloudsServerCommand` is the server's `/clouds`, for operators (permission level 2). It acts on the sender's
+  dimension; positions and sizes are in world coordinates:
+  - `spawn [type] [x z] [sizeX sizeZ]` adds a region on top: of the type (default: the server's `clouds.type`),
+    centred on x and z (default: the sender's position; `~` for relative coordinates), of the size (default
+    1000 x 1000), rounded to whole voxels. Regions stand still and last until removed, for now.
+  - `info` lists the regions above the sender; `remove` deletes them; `remove all` deletes all of the dimension's.
+  - `morph [speed]` shows or sets and saves the server's `Config.morphSpeed`; `seed [seed]` the world's seed.
 - `mixin/MixinWorld` turns off vanilla's global weather on the server, so it never rains or thunders everywhere at
   once; weather is meant to come from the clouds. Before `World.updateWeatherBody` (a Forge method), it switches rain
   and thunder off and keeps their countdowns from running out; vanilla fades a running rain out. It also overrides
@@ -45,10 +60,13 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   row. Distant Horizons uses `width / 2 - 180` (id 99), so both buttons fit.
 - `client/KeyBindings`: "Open Config" key, unbound by default.
 - `client/CloudTicker` handles per-tick morph updates (see Rendering).
-- `client/CloudsCommand` provides client-side `/clouds` development helpers:
+- `client/CloudsCommand` is the client's `/clouds`. In 1.7.10 a client command hides a server command of the same
+  name, so it handles only its development helpers and sends every other line to the server as a chat message
+  (`sendChatMessage` goes straight to the server). On a server without the mod it handles `morph` and `seed` itself.
   - `flyspeed [speed]` changes creative flight speed on the client. In singleplayer it also changes the integrated
     server's player, so the value is saved in `level.dat`.
-  - `morph [speed]` shows or changes and saves `Config.morphSpeed`; `seed [seed]` does the same for `Config.seed`.
+  - On a server without the mod, `morph [speed]` shows or changes and saves `Config.morphSpeed`; `seed [seed]` does
+    the same for `Config.seed`.
   - `profile` toggles `client/GpuTimer`, off by default. It places `GL_TIME_ELAPSED` queries around noise generation,
     interpolation, mesh clear/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
     ring of queries is read a few frames later without a stall. Every 2 seconds, it logs each section's average and
@@ -83,13 +101,14 @@ Global settings:
   default 16; each band is clamped to what its level always covers). Zero switches hard.
 - `clouds.distanceFade`: fade width inside the render distance in voxels (0..1024, default 64). Zero
   makes a hard cut.
-- `clouds.regionSizeX` and `clouds.regionSizeZ`: cloud-region dimensions in voxels (32..8192, default 1024). See
-  Rendering.
+- `clouds.regionSizeX` and `clouds.regionSizeZ`: the dimensions in voxels of the one region a client draws on a server
+  without the mod (32..8192, default 1024). See Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
 - `clouds.frustumCulling`: debug setting for frustum culling (default true). False draws everything, to compare.
 - `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
 - `clouds.psrdNoise`: noise choice for all layers (default true). See Rendering.
-- `clouds.seed`: noise seed (default 0), also set by `/clouds seed`.
+- `clouds.seed`: noise seed on a server without the mod (default 0), also set by `/clouds seed` there. With the mod,
+  the world's seed is used (`CloudTime`).
 
 Cloud types (`CloudType`) describe what the clouds look like. A type only decides the noise; everything after it
 (softness, morph speed, seed) is global.
@@ -199,13 +218,15 @@ incorrectly.
   the seed, the noise choice, softness and drop-off. The renderer reads these only from it, once per frame
   (`CloudRenderer.state`). Rendering settings (LOD size, distance, fades, interpolation ticks, cloud height) stay in
   `Config`; the morph time has its own sync.
-  - On a remote server with the mod, the state is the server's last `CloudStateMessage`. A changed state regenerates
-    the field; leaving the server goes back to the local config.
-  - Otherwise `CloudState.fromConfig` builds it from the local config, with `Config.cloudType` itself, so edits show
-    live. This includes singleplayer and the LAN host: the integrated server reads the same `Config`, and it stops
-    ticking while a screen pauses the game, so its messages would bring the screen's edits only after closing it.
-    The client ignores its messages.
-  - On a remote server, the config screen changes only the local config, so its edits do not show in the world.
+  - `CloudRenderer.currentState` picks it each frame, and a changed state regenerates the field.
+  - On a remote server with the mod, it is the server's last `CloudStateMessage`, for the player's dimension. The
+    config screen changes only the local config there, so its edits do not show in the world.
+  - In singleplayer and on the LAN host, it is the integrated server's regions and seed with this side's types and
+    settings (`CloudState.of`), with `Config.cloudType` itself, so edits show live. The integrated server reads the
+    same `Config`, but it stops ticking while a screen pauses the game, so its messages would bring the screen's
+    edits only after closing it.
+  - Without the mod on the server, `CloudState.fromConfig` builds it from the local config: one region of the
+    config's type and size, centred at the world origin, and `Config.seed`. Leaving a server goes back to it.
 - Each `client/CloudLodLevel` is a chunked grid of same-sized voxels. Its chunks share noise-snapshot and voxel
   textures, so faces can be culled across chunk borders.
 - `client/CloudMesh` combines all levels into one face buffer, one array of draw commands, and one translucent order.
@@ -228,7 +249,8 @@ Cloud settings and positions are in voxels, the size of a level-0 voxel. They do
 A `CloudRegion` is an X/Z rectangle in voxels with a cloud type (by id). Outside all regions there are no clouds.
 
 - The regions come as a list whose order is their priority: where several overlap, the last one wins.
-- For now there is one, centred at the world origin, from the config's type and size (`CloudState.fromConfig`).
+- The server keeps them per dimension (`CloudRegions`) and sends them in the `CloudState`; without the mod on the
+  server, the client draws one from its config.
 - A voxel belongs to a region when its centre is inside. Clouds fade towards its edge over `Config.dropOff` voxels
   (see Generation).
 - `client/CloudRegionBuffer` uploads the regions to a storage buffer: each one's rectangle and the index of its type

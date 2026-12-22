@@ -13,10 +13,16 @@ import net.minecraft.util.ChatComponentText;
 
 import com.cloudedhorizons.Config;
 
-/** Client-side {@code /clouds} command for dev helpers at runtime. */
+/**
+ * Client-side {@code /clouds} command. It hides the server's {@code /clouds}
+ * ({@link com.cloudedhorizons.CloudsServerCommand}), which 1.7.10 does for any client command of the same name, so it
+ * handles only its dev helpers ({@code flyspeed}, {@code profile}) and passes every other line on to the server. On
+ * a server without the mod, {@code morph} and {@code seed} change the local config instead.
+ */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | profile | spawn | info | remove | morph | seed>";
+    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile>";
 
     @Override
     public String getCommandName() {
@@ -40,8 +46,15 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
+        boolean local = args.length > 0
+                && ("flyspeed".equalsIgnoreCase(args[0]) || "profile".equalsIgnoreCase(args[0]));
+        if (!local && CloudRenderer.hasServerState()) {
+            // The server's command: sent as a chat line, which goes straight to the server, past the client commands.
+            Minecraft.getMinecraft().thePlayer.sendChatMessage("/clouds " + String.join(" ", args));
+            return;
+        }
         if (args.length == 0 || args.length > 2) {
-            throw new WrongUsageException(USAGE);
+            throw new WrongUsageException(local || !CloudRenderer.hasServerState() ? LOCAL_USAGE : USAGE);
         }
         // parseDouble and parseInt throw a NumberInvalidException, which Minecraft reports in chat.
         if ("flyspeed".equalsIgnoreCase(args[0])) {
@@ -56,7 +69,7 @@ public final class CloudsCommand extends CommandBase {
                 reply(sender, "Fly speed: " + capabilities.getFlySpeed());
             }
         } else if ("morph".equalsIgnoreCase(args[0])) {
-            // Morph speed of the clouds in noise time units per second; 0 keeps them still. Saved in the config.
+            // Without the mod on the server: morph speed of the clouds; 0 keeps them still. Saved in the config.
             if (args.length == 2) {
                 Config.morphSpeed = parseDouble(sender, args[1]);
                 Config.save();
@@ -67,7 +80,7 @@ public final class CloudsCommand extends CommandBase {
                 reply(sender, "Morph speed: " + Config.morphSpeed);
             }
         } else if ("seed".equalsIgnoreCase(args[0])) {
-            // Seed of the clouds. Saved in the config.
+            // Without the mod on the server: seed of the clouds. Saved in the config.
             if (args.length == 2) {
                 Config.seed = parseInt(sender, args[1]);
                 Config.save();
@@ -87,7 +100,7 @@ public final class CloudsCommand extends CommandBase {
                 reply(sender, "Cloud GPU profiling off");
             }
         } else {
-            throw new WrongUsageException(USAGE);
+            throw new WrongUsageException(LOCAL_USAGE);
         }
     }
 
@@ -116,6 +129,20 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        return args.length == 1 ? getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile") : null;
+        if (args.length != 1) {
+            return null;
+        }
+        if (CloudRenderer.hasServerState()) {
+            return getListOfStringsMatchingLastWord(
+                    args,
+                    "flyspeed",
+                    "profile",
+                    "spawn",
+                    "info",
+                    "remove",
+                    "morph",
+                    "seed");
+        }
+        return getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile");
     }
 }

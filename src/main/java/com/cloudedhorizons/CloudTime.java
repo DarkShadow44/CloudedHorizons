@@ -18,6 +18,13 @@ public final class CloudTime extends WorldSavedData {
 
     /** Position on the noise's time axis. */
     public double morphTime;
+    /**
+     * The seed of the clouds' noise (see {@link CloudState#seed}): from the world's seed when the save first gets one,
+     * changed by {@code /clouds seed}.
+     */
+    public int seed;
+    /** Whether {@link #seed} has been set; saves from before it have none. */
+    private boolean seeded;
 
     /** Called by the world's storage when it loads the data; {@link #get} creates it otherwise. */
     public CloudTime(String name) {
@@ -31,16 +38,27 @@ public final class CloudTime extends WorldSavedData {
             time = new CloudTime(NAME);
             world.setItemData(NAME, time);
         }
+        if (!time.seeded) {
+            long worldSeed = world.getSeed();
+            time.seed = (int) (worldSeed ^ (worldSeed >>> 32));
+            time.seeded = true;
+            time.markDirty();
+        }
         return time;
     }
 
     @Override
     public void readFromNBT(NBTTagCompound nbt) {
         morphTime = nbt.getDouble("morphTime");
+        if (nbt.hasKey("seed")) {
+            seed = nbt.getInteger("seed");
+            seeded = true;
+        }
     }
 
     @Override
     public void writeToNBT(NBTTagCompound nbt) {
         nbt.setDouble("morphTime", morphTime);
+        nbt.setInteger("seed", seed);
     }
 }

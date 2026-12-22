@@ -75,12 +75,9 @@ public final class CloudRenderer {
      */
     static int[] meshPrograms;
     static int[] orderPrograms;
-    /** What shapes the clouds, once per frame: {@link #serverState} or the local config's. Null before the first. */
+    /** What shapes the clouds, once per frame (see {@link #currentState}). Null before the first. */
     static CloudState state;
-    /**
-     * The last cloud state from a remote server; null without one (a server without the mod), and in singleplayer and
-     * on the LAN host, which use their own config directly (see {@link #receiveCloudState}).
-     */
+    /** The last cloud state from the server, of the player's dimension; null without one (a server without the mod). */
     private static CloudState serverState;
     /** The cloud types for generate.comp: those of {@link #state}, in its order. */
     static CloudTypeBuffers types;
@@ -269,7 +266,11 @@ public final class CloudRenderer {
                 return false;
             }
         }
-        state = serverState != null ? serverState : CloudState.fromConfig();
+        CloudState newState = currentState();
+        if (!newState.equals(state)) {
+            state = newState;
+            fieldChanged();
+        }
         if (typesChanged || !state.regions.equals(regions)) {
             // The regions refer to the types by their index in the uploaded list.
             typesChanged = false;
@@ -575,29 +576,39 @@ public final class CloudRenderer {
         }
     }
 
-    /**
-     * A cloud state from the server arrived: from now on the clouds take it instead of the local config. Ignored when
-     * the integrated server runs (singleplayer, or hosting a LAN game): it builds its state from the same Config this
-     * side reads, and it stops ticking while a screen pauses the game, so the config screen's edits would only arrive
-     * after closing it.
-     */
+    /** A cloud state from the server arrived: the clouds take it from the next frame on (see {@link #currentState}). */
     public static void receiveCloudState(CloudState state) {
-        if (Minecraft.getMinecraft().isSingleplayer() || state.equals(serverState)) {
-            return;
-        }
         serverState = state;
-        fieldChanged();
+    }
+
+    /** Whether the server has the mod: it sent a cloud state. */
+    static boolean hasServerState() {
+        return serverState != null;
+    }
+
+    /**
+     * What shapes the clouds now. Without the mod on the server, the local config's ({@link CloudState#fromConfig}).
+     * On a remote server, the server's state. When the integrated server runs (singleplayer, or hosting a LAN game),
+     * its regions and seed with this side's types and settings: it reads the same Config, but it stops ticking while a
+     * screen pauses the game, so the config screen's edits would only arrive with its state after closing it. A
+     * changed state regenerates the field ({@link #prepare}).
+     */
+    private static CloudState currentState() {
+        if (serverState == null) {
+            return CloudState.fromConfig();
+        }
+        if (Minecraft.getMinecraft().isSingleplayer()) {
+            return CloudState.of(serverState.regions, serverState.seed);
+        }
+        return serverState;
     }
 
     /** Called while there is no world: the next server sends its own morph time, or none (then the client counts). */
     static void disconnected() {
         synced = false;
         correction = 0.0D;
-        if (serverState != null) {
-            // Back to the local config, which may differ in anything.
-            serverState = null;
-            fieldChanged();
-        }
+        // Back to the local config, from the next frame on.
+        serverState = null;
     }
 
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */
