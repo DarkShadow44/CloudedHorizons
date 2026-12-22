@@ -533,6 +533,7 @@ final class CloudLodLevel {
                 (float) (seedRandom.nextDouble() * SEED_RANGE),
                 (float) (seedRandom.nextDouble() * SEED_RANGE));
         CloudType cloudType = Config.cloudType;
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) cloudType.cutoff);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uNoiseLayers"), cloudType.noiseLayers.size());
         for (int i = 0; i < cloudType.noiseLayers.size(); i++) {
             NoiseLayer layer = cloudType.noiseLayers.get(i);
@@ -574,7 +575,6 @@ final class CloudLodLevel {
         float factor = (float) Math.max(0.0D, Math.min(1.0D, interpolationFactor()));
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFactor"), factor);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
-        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) Config.cloudType.cutoff);
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         for (int[] piece : pieces) {

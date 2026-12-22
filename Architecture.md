@@ -239,8 +239,9 @@ Generation has two steps:
 1. `generate.comp` and `noise.glsl` write noise snapshots. One invocation per voxel writes summed noise at a morph
    time into an R16F 3D texture laid out as (x, z, y). The work is dispatched over ranges of Z rows within the
    region's columns.
+   The snapshot holds the noise minus the cloud type's cutoff, so each type can have its own cutoff in one grid.
 2. `interpolate.comp` blends the two snapshots in use to the current morph time (see Updates). It writes opacity to
-   an R8 3D voxel texture: 1 above the cutoff, a linear fade to 0 across `uSoftness` below it, and 0 elsewhere.
+   an R8 3D voxel texture: 1 above 0, a linear fade to 0 across `uSoftness` below it, and 0 elsewhere.
    Blending noise rather than opacity reshapes the clouds instead of cross-fading them.
 
 Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the voxel

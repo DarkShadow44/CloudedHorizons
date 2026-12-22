@@ -36,8 +36,6 @@ ever see one continuous grid per level and there are no seams between clouds.
   region below it, `w = clamp(distance to the edge / dropOff, 0, 1)`, `v = mix(below, value, w)`, and only into its
   own type's minimum when there is none. The weight then comes from the type map instead of `uRegionUnits`. The
   mesher's `uRegion` test stays: it bounds the written part of the textures, not the cloud's edge.
-- Cutoff in the noise: each type has its own cutoff, so `generate.comp` stores `noise - cutoff` and interpolate.comp
-  compares against 0. Softness stays global.
 - Cloud types go to the shader as storage buffers (std430, only `vec4`/`ivec4` fields): one shared array of noise
   layers and one array of types, each type pointing at its range of layers (so no fixed `MAX_NOISE_LAYERS`). Written
   only when a type changes; morphing only changes `uTime`. The regions themselves only go to the resolve pass.
@@ -50,7 +48,6 @@ ever see one continuous grid per level and there are no seams between clouds.
 
 Steps:
 
-- [ ] Cutoff into the noise (`noise - cutoff`, interpolate.comp against 0).
 - [ ] Cloud types in storage buffers (layers array + types array) instead of the uniforms in `CloudLodLevel.generate`.
 - [ ] Region list (rectangle, type, priority); one default region.
 - [ ] Resolve pass and type map per level; `generate.comp` reads it, one type inside regions, two in the strips.

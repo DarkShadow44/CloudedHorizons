@@ -1,8 +1,8 @@
 #version 430 core
 // Writes the voxel field as opacity, one invocation per voxel: 0 = empty, 1 = opaque, between = translucent. The noise
 // is interpolated linearly between two snapshots (generate.comp), so the noise only has to be generated every few
-// ticks. A voxel is opaque where the noise is above uCutoff, and a translucent shell whose opacity falls to 0 over
-// uSoftness below the cutoff rounds off the cloud surfaces. The noise is interpolated, not the opacity, so the clouds
+// ticks. The snapshots hold the noise minus the cutoff: a voxel is opaque where it is above 0, and a translucent shell
+// whose opacity falls to 0 over uSoftness below 0 rounds off the cloud surfaces. The noise is interpolated, not the opacity, so the clouds
 // reshape instead of cross-fading. Only runs over the columns inside the cloud region, from uOffset on.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
@@ -12,7 +12,6 @@ layout(binding = 2, r8) uniform writeonly image3D uVoxels;
 
 uniform float uFactor;   // 0 = uNoiseFrom, 1 = uNoiseTo
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
-uniform float uCutoff;   // voxel is opaque where the summed noise is above this
 uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's voxels
 uniform ivec2 uWrap;     // texel of the level's voxel 0 (see generate.comp)
 uniform int uSize;       // the level's size in voxels along X and Z
@@ -22,10 +21,10 @@ void main() {
     ivec3 texel = ivec3((voxel.xy + uWrap) % uSize, voxel.z);
     float noise = mix(imageLoad(uNoiseFrom, texel).r, imageLoad(uNoiseTo, texel).r, uFactor);
     float opacity = 0.0;
-    if (noise > uCutoff) {
+    if (noise > 0.0) {
         opacity = 1.0;
-    } else if (noise > uCutoff - uSoftness) {
-        opacity = (noise - (uCutoff - uSoftness)) / uSoftness;
+    } else if (noise > -uSoftness) {
+        opacity = (noise + uSoftness) / uSoftness;
     }
     imageStore(uVoxels, texel, vec4(opacity));
 }
