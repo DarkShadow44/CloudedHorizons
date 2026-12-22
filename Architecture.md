@@ -42,8 +42,8 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   their JSON, since a client may not have their files; a region whose type the server does not have is left out.
 - `CloudsServerCommand` is the server's `/clouds`, for operators (permission level 2). It acts on the sender's
   dimension; positions and sizes are in world coordinates:
-  - `spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]` adds a region on top: of the type
-    (default: the server's `clouds.type`), centred on x and z (default: the sender's position; `~` for relative
+  - `spawn <type> [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]` adds a region on top: of the type
+    (required; without it, the syntax is shown), centred on x and z (default: the sender's position; `~` for relative
     coordinates), of the size (default 1000 x 1000), rounded to whole voxels. It lives for the lifetime in ticks
     (default one day, 24000; 0 for ever), grows and shrinks over the grow time in ticks (default 0), and moves in the
     direction in degrees like a yaw (default random) at the speed in world coordinates per second (default 0.6, about

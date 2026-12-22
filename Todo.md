@@ -44,27 +44,9 @@ Decided design (2026-12-22). Clouds exist only inside regions: rectangles that a
 and expire. Outside all regions there are no clouds. Regions merge at generation, so meshing and drawing only ever
 see one continuous grid per level and there are no seams between them.
 
-A region:
-
-- Type (by id), centre and size (X/Z, in world coordinates), start time, lifetime, grow time, direction (an angle in
-  degrees, like yaw) and speed. The list order is the priority (done, see `Architecture.md`): a later spawned region
-  lies on top.
-- Its position and size at any time follow from these, so it is sent once (when spawned, and at login), not per tick.
-- It moves along its direction at its speed. The noise moves with it: the region samples its type's noise in its
-  own coordinates (the voxel position minus how far it has moved), so a cloud keeps its shape while it travels
-  instead of the region being a window sliding over still clouds.
-- Over its grow time it grows from its centre to full size, and shrinks back over the same time before its lifetime
-  ends. A grow time of 0 appears and disappears at full size.
-
-Clock:
-
-- Each region stores its own age (ticks lived, scaled by `clouds.regionSpeed`, the global modifier). Its position
-  follows from it: spawn centre + direction x speed x age; it expires when its age reaches its lifetime. The server
-  advances every region's age by `regionSpeed` per tick and saves it with the regions.
-- The state message carries each region's age as it is when sent; the client advances it from the tick it arrived
-  on, as age + (tick - that tick) x regionSpeed, the same way it advances the morph time. No ages every tick: the
-  state is only sent again on a spawn, a removal or a settings change.
-- Done (see `Architecture.md`): `clouds.regionSpeed`, and the snapshot grid in the client's own ticks.
+Regions with type, priority, motion, lifetime and grow time, on the server per dimension, with the server's
+`/clouds`: done (see `Architecture.md`). Open below: the strips, per-chunk masks, storminess per column, the speed
+limit.
 
 Generation:
 
@@ -99,29 +81,12 @@ Generation:
 - Everything is per voxel, measured in level-0 voxels, so every LOD level evaluates the same function.
 - Each level generates the bounding box of the regions at both snapshot times, until per-chunk masks.
 
-Server: done (see `Architecture.md`), except dropping expired regions (with motion and lifetime). Open: the cloud
-height, a rendering setting for now, but it moves the clouds every player sees.
+Open: the cloud height, a rendering setting for now, but it moves the clouds every player sees.
 
-Commands: `/clouds` is on the server (done for spawn without motion, info, remove, morph and seed; see
-`Architecture.md`).
-
-- `spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]`: x and z default to the player's
-  position, the size to 1000 x 1000 world coordinates, the lifetime to one Minecraft day (24000 ticks), the grow time
-  to 0, the direction to random and the speed to about vanilla's cloud drift.
-- `info`: shows the regions above the player. `remove`: deletes them. `remove all`: deletes every region.
-  `remove storms` (later): deletes the stormy ones.
-- `morph` and `seed` as today, on the server.
-- `profile` and `flyspeed` stay on the client (GPU, client player). A client command hides a server command of the
-  same name in 1.7.10, so the client `/clouds` handles those two and passes every other line to the server
-  (`EntityClientPlayerMP.sendChatMessage` goes straight to the server).
+Commands: `remove storms` (later) deletes the stormy regions.
 
 Steps:
 
-- [ ] Region motion and lifetime (see Clock): `spawn` gets lifetime, direction and speed; each region's age, saved
-  with it; positions and noise offsets per snapshot (at its tick, like `morphTimeAt`), uploaded with the regions;
-  each level's generated area covers the regions at all three snapshots, and grows without regenerating (like a
-  level move); expired regions dropped by the server.
-- [ ] Grow time.
 - [ ] Strips: blending into the region below.
 - [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per
   level, which wastes work for regions far apart).

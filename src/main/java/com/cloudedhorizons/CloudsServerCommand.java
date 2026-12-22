@@ -17,7 +17,8 @@ import net.minecraft.util.ChunkCoordinates;
  */
 public final class CloudsServerCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed] | info | remove [all] | morph [speed] | seed [seed]>";
+    private static final String USAGE = "/clouds <spawn <type> [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed] | info | remove <above | all> | morph [speed] | seed [seed]>";
+    private static final String SPAWN_USAGE = "/clouds spawn <type> [x z] [sizeX sizeZ] [lifetime ticks, 0 = for ever] [growTime ticks] [direction degrees | random] [speed per second]";
 
     /** Default region size in world coordinates. */
     private static final int DEFAULT_SIZE = 1000;
@@ -59,7 +60,7 @@ public final class CloudsServerCommand extends CommandBase {
             spawn(sender, args);
         } else if ("info".equalsIgnoreCase(args[0]) && args.length == 1) {
             info(sender);
-        } else if ("remove".equalsIgnoreCase(args[0]) && args.length == 1) {
+        } else if ("remove".equalsIgnoreCase(args[0]) && args.length == 2 && "above".equalsIgnoreCase(args[1])) {
             double[] position = position(sender);
             int removed = CloudRegions.get(sender.getEntityWorld()).removeAt(position[0], position[1]);
             reply(sender, "Removed " + removed + " cloud region(s) above you");
@@ -92,19 +93,19 @@ public final class CloudsServerCommand extends CommandBase {
     }
 
     /**
-     * {@code spawn [type] [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]}: a region on top of the
-     * others, of the type (default: the server's {@link Config#cloudTypeId}), centred on x and z (default: the
-     * sender's position; {@code ~} for relative coordinates), of the given size (default {@link #DEFAULT_SIZE}). It
+     * {@code spawn <type> [x z] [sizeX sizeZ] [lifetime] [growTime] [direction] [speed]}: a region on top of the
+     * others, of the type, centred on x and z (default: the sender's position; {@code ~} for relative coordinates), of the given size (default {@link #DEFAULT_SIZE}). It
      * lives for the lifetime in ticks (default {@link #DEFAULT_LIFETIME}, 0 for ever), grows and shrinks over the grow
      * time in ticks (default 0), and moves in the direction in degrees like a yaw (default {@code random}) at the speed
      * in world coordinates per second (default {@link #DEFAULT_SPEED}). Lifetime, grow time and speed are scaled by
      * {@link Config#regionSpeed}.
      */
     private static void spawn(ICommandSender sender, String[] args) {
-        if (args.length == 3 || args.length == 5) {
-            throw new WrongUsageException(USAGE);
+        // The type is required; a lone x or a lone size is not enough. Shows the syntax.
+        if (args.length == 1 || args.length == 3 || args.length == 5) {
+            throw new WrongUsageException(SPAWN_USAGE);
         }
-        String typeId = args.length > 1 ? args[1] : Config.cloudTypeId;
+        String typeId = args[1];
         if (CloudTypes.get(typeId) == null) {
             throw new CommandException("There is no cloud type " + typeId);
         }
@@ -188,7 +189,7 @@ public final class CloudsServerCommand extends CommandBase {
             return getListOfStringsFromIterableMatchingLastWord(args, CloudTypes.ids());
         }
         if (args.length == 2 && "remove".equalsIgnoreCase(args[0])) {
-            return getListOfStringsMatchingLastWord(args, "all");
+            return getListOfStringsMatchingLastWord(args, "above", "all");
         }
         return null;
     }
