@@ -52,7 +52,8 @@ uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, 
 uniform ivec2 uWrap;         // texel of the level's voxel 0: the textures are addressed by world voxel modulo SIZE
 uniform vec2 uFadeCentre;    // the camera (x, z) in this level's voxels
 uniform float uFadeEnd;      // the render distance in this level's voxels: nothing is drawn beyond it
-uniform float uFadeWidth;    // the distance inside it over which the opacity fades out, in this level's voxels
+uniform float uFadeWidth;    // the distance inside it over which the opacity fades out, in this level's voxels: the
+                             // outer end of the band over which interpolate.comp thins the clouds
 // Blend bands between the levels, by the larger of the X and Z distances to the camera, in this level's voxels: the
 // level fades out in the second half of uBlendOut.x - uBlendOut.y to uBlendOut.x (where the next coarser level takes
 // over), and fades in over the first half of uBlendIn.x to uBlendIn.x + uBlendIn.y (where the finer level hands

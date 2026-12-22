@@ -44,8 +44,11 @@ public final class Config {
     public static double lodBlend = 16.0D;
     public static final double MIN_LOD_BLEND = 0.0D;
     public static final double MAX_LOD_BLEND = 1024.0D;
-    /** Distance in voxels inside the render distance over which the clouds fade out; 0 = cut off hard. */
-    public static double distanceFade = 64.0D;
+    /**
+     * Distance in voxels inside the render distance over which the clouds thin out (interpolate.comp), and over its
+     * outer quarter also fade out; 0 = cut off hard.
+     */
+    public static double distanceFade = 256.0D;
     public static final double MIN_DISTANCE_FADE = 0.0D;
     public static final double MAX_DISTANCE_FADE = 1024.0D;
     /**
@@ -245,9 +248,9 @@ public final class Config {
         return configuration.get(
                 CATEGORY_CLOUDS,
                 "distanceFade",
-                64.0D,
-                "Distance in voxels inside the render distance over which the clouds fade out. "
-                        + "0 cuts them off hard.",
+                256.0D,
+                "Distance in voxels inside the render distance over which the clouds thin out into scattered bits "
+                        + "and fade. 0 cuts them off hard.",
                 MIN_DISTANCE_FADE,
                 MAX_DISTANCE_FADE);
     }

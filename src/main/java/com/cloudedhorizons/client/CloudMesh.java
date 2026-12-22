@@ -343,7 +343,9 @@ final class CloudMesh {
                     Config.renderDistance / blocksPerVoxel);
             GL20.glUniform1f(
                     GL20.glGetUniformLocation(meshProgram, "uFadeWidth"),
-                    Math.max(1e-6F, (float) Config.distanceFade / blocksPerVoxel));
+                    Math.max(
+                            1e-6F,
+                            (float) (Config.distanceFade * CloudLodLevel.DISTANCE_OPACITY_SHARE) / blocksPerVoxel));
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(meshProgram, "uBlendOut"),
                     (float) (level.blendOutEnd / level.voxelSize),

@@ -12,6 +12,9 @@
 // moves its field instead of cross-fading between the snapshots' positions, at any speed. Outside all regions there is
 // no cloud. A read outside the level counts as no cloud: the region was beyond the level then.
 //
+// Towards the render distance the noise is thinned (see main), so this depends on the camera too: CloudLodLevel
+// interpolates again when the camera moves a voxel of the level.
+//
 // Each voxel also gets the summed opacity of the voxels above it in its column, in units of 256 level-0 voxels,
 // for the light (see mesh.comp). This fixed scale keeps resizing the field from changing the lighting.
 // Walking the column once here is much cheaper than summing
@@ -44,6 +47,10 @@ uniform ivec2 uWrap;     // texel of the level's voxel 0 (see generate.comp)
 uniform int uSize;       // the level's size in voxels along X and Z
 uniform int uLayers;     // the level's voxel layers
 uniform float uDepthStep; // this level's voxel size / 256, from CloudLodLevel.DEPTH_UNITS
+uniform vec2 uFadeCentre; // the camera (x, z) in this level's voxels
+uniform float uFadeEnd;   // the render distance in this level's voxels
+uniform float uFadeWidth; // the distance inside it over which the clouds thin out, in this level's voxels
+uniform float uThinning;  // noise subtracted at the render distance (CloudLodLevel.DISTANCE_THINNING)
 
 // The texel of a column of the level, or -1 when it is outside the level.
 ivec2 texelOf(ivec2 column) {
@@ -62,12 +69,17 @@ void main() {
         fromTexel = texelOf(column + shift.xy);
         toTexel = texelOf(column + shift.zw);
     }
+    // Towards the render distance the noise is lowered linearly, up to uThinning at the end: the clouds get holes that
+    // grow outwards until only scattered bits are left, instead of a solid disc that only turns see-through (mesh.comp
+    // fades the opacity over the band's outer end). A fade width of 0 thins nothing.
+    float distance = length(vec2(column) + 0.5 - uFadeCentre);
+    float thinning = uThinning * (1.0 - clamp((uFadeEnd - distance) / uFadeWidth, 0.0, 1.0));
     float above = 0.0;
     for (int y = uLayers - 1; y >= 0; y--) {
         ivec3 voxel = ivec3(texel, y);
         float from = fromTexel.x < 0 ? EMPTY : imageLoad(uNoiseFrom, ivec3(fromTexel, y)).r;
         float to = toTexel.x < 0 ? EMPTY : imageLoad(uNoiseTo, ivec3(toTexel, y)).r;
-        float noise = mix(from, to, uFactor);
+        float noise = mix(from, to, uFactor) - thinning;
         float opacity = 0.0;
         if (noise > 0.0) {
             opacity = 1.0;

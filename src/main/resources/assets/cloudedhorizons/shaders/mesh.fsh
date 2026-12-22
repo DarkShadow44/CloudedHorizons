@@ -5,8 +5,8 @@ uniform vec3 uColour;
 uniform float uStorminess; // the cloud type's storminess, 0 to 1
 
 // Share of the light a fully stormy cloud loses where no light reaches through the cloud above, per channel: blue
-// loses a little less, so the dark bottoms look slate rather than grey.
-const vec3 STORM_DARKNESS = vec3(0.9, 0.88, 0.82);
+// loses less, so the dark bottoms turn dark blue rather than grey.
+const vec3 STORM_DARKNESS = vec3(1.0, 1.0, 0.8);
 // Share of the light any cloud loses at most, under SHADE_DEPTH or more of cloud above.
 const float SHADE = 0.2;
 // Depth of full opacity above a face, in units of 256 level-0 voxels, from which it is shaded fully.

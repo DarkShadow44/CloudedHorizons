@@ -38,6 +38,13 @@ final class CloudLodLevel {
     static final int MAX_HEIGHT_UNITS = 256;
     /** Fixed depth unit for lighting, independent of the allocated field height. */
     static final float DEPTH_UNITS = 256.0F;
+    /**
+     * Noise subtracted at the render distance (see interpolate.comp): over {@link Config#distanceFade} the clouds get
+     * holes that grow outwards until only scattered bits are left.
+     */
+    static final float DISTANCE_THINNING = 1.5F;
+    /** Share of {@link Config#distanceFade}, at its outer end, over which the opacity also fades out (see mesh.comp). */
+    static final double DISTANCE_OPACITY_SHARE = 0.25D;
     /** Chunk size in voxels along X and Z; must match mesh.comp. Each chunk has its own lists and draw commands. */
     static final int CHUNK_SIZE = 32;
 
@@ -71,6 +78,13 @@ final class CloudLodLevel {
     private boolean dirty = true;
     /** Set when the level moved; the next {@link #update} interpolates and reports changed voxels. */
     private boolean moved;
+    /**
+     * The camera (world blocks) and {@link Config#distanceFade} the voxels were thinned for at the last interpolation
+     * (see interpolate.comp); they are interpolated again when the camera moves a voxel of this level away from it.
+     */
+    private double thinnedCameraX;
+    private double thinnedCameraZ;
+    private double thinnedFade = -1.0D;
     /**
      * The blend bands with the neighbouring levels, in blocks, by the larger of the X and Z distances to the camera
      * (set by {@link CloudRenderer} every frame, see mesh.comp). The level fades out over {@code blendOutWidth} up to
@@ -391,8 +405,16 @@ final class CloudLodLevel {
             // The same regions, but their ages may count from a newer state (CloudRenderer.regionAgeAt).
             regions = newRegions;
         }
-        boolean voxelsChanged = dirty || morphed || moved;
+        boolean thinningMoved = Math.abs(cameraX - thinnedCameraX) >= voxelSize
+                || Math.abs(cameraZ - thinnedCameraZ) >= voxelSize
+                || thinnedFade != Config.distanceFade;
+        boolean voxelsChanged = dirty || morphed || moved || thinningMoved;
         moved = false;
+        if (voxelsChanged) {
+            thinnedCameraX = cameraX;
+            thinnedCameraZ = cameraZ;
+            thinnedFade = Config.distanceFade;
+        }
         if (dirty) {
             startSnapshots();
         } else {
@@ -739,6 +761,16 @@ final class CloudLodLevel {
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uLayers"), layers);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uDepthStep"), voxelUnits / DEPTH_UNITS);
+        GL20.glUniform2f(
+                GL20.glGetUniformLocation(program, "uFadeCentre"),
+                (float) ((thinnedCameraX - originX) / voxelSize),
+                (float) ((thinnedCameraZ - originZ) / voxelSize));
+        float blocksPerVoxel = (float) voxelSize / VOXEL_SIZE;
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFadeEnd"), Config.renderDistance / blocksPerVoxel);
+        GL20.glUniform1f(
+                GL20.glGetUniformLocation(program, "uFadeWidth"),
+                Math.max(1e-6F, (float) Config.distanceFade / blocksPerVoxel));
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uThinning"), DISTANCE_THINNING);
         for (int[] piece : pieces) {
             GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), piece[0], piece[1]);
             // One invocation per column, which walks its layers.

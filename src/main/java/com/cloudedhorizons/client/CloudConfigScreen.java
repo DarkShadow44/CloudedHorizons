@@ -869,7 +869,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
         dirty = true;
     }
 
-    /** Fade width in voxels inside the render distance; only remeshes. */
+    /** Fade width in voxels inside the render distance; remeshes, and the levels interpolate again (thinning). */
     private void setDistanceFade(double voxels) {
         Config.distanceFade = voxels;
         CloudRenderer.meshChanged();
