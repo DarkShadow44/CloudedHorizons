@@ -4,7 +4,13 @@
 // has to be generated every few ticks. The snapshots hold the noise minus the cutoff: a voxel is opaque where it is
 // above 0, and a translucent shell whose opacity falls to 0 over uSoftness below 0 rounds off the cloud surfaces. The
 // noise is interpolated, not the opacity, so the clouds reshape instead of cross-fading. Only runs over the columns
-// inside the cloud region, from uOffset on.
+// around the cloud regions, from uOffset on.
+//
+// The regions move: each column takes its region now from the current region map (resolve.comp, run right before),
+// and reads each snapshot where that region's field lay at the snapshot's tick, a whole number of voxels away (the
+// region's shifts; regions are placed at offsets rounded to whole voxels, see CloudRegionBuffer). So a moving region
+// moves its field instead of cross-fading between the snapshots' positions, at any speed. Outside all regions there is
+// no cloud. A read outside the level counts as no cloud: the region was beyond the level then.
 //
 // Each voxel also gets the summed opacity of the voxels above it in its column, as a share of the field's height
 // (the level's layers), for the light (see mesh.comp). Walking the column once here is much cheaper than summing
@@ -16,6 +22,19 @@ layout(binding = 0, r16f) uniform readonly image3D uNoiseFrom; // layout (x, z, 
 layout(binding = 1, r16f) uniform readonly image3D uNoiseTo;
 layout(binding = 2, r8) uniform writeonly image3D uVoxels;
 layout(binding = 3, r8) uniform writeonly image3D uAbove; // the opacity above, in field heights
+layout(binding = 4, r32ui) uniform readonly uimage2D uRegionMap; // layout (x, z): the regions now (resolve.comp)
+
+struct Region {
+    vec4 rect;    // min x, min z, max x, max z, in level-0 voxels
+    vec4 offset;  // noise offset (x, z), in level-0 voxels
+    ivec4 type;   // index of the cloud type (x)
+    ivec4 shift;  // where its field lies in the first snapshot (x, y) and in the second (z, w), in the level's voxels
+};
+layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
+
+const uint NO_REGION = 255u;
+// Stored for no cloud; far below any shell (as generate.comp).
+const float EMPTY = -1000.0;
 
 uniform float uFactor;   // 0 = uNoiseFrom, 1 = uNoiseTo
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
@@ -24,13 +43,29 @@ uniform ivec2 uWrap;     // texel of the level's voxel 0 (see generate.comp)
 uniform int uSize;       // the level's size in voxels along X and Z
 uniform int uLayers;     // the level's voxel layers
 
+// The texel of a column of the level, or -1 when it is outside the level.
+ivec2 texelOf(ivec2 column) {
+    if (any(lessThan(column, ivec2(0))) || any(greaterThanEqual(column, ivec2(uSize)))) return ivec2(-1);
+    return (column + uWrap) % uSize;
+}
+
 void main() {
     ivec2 column = ivec2(gl_GlobalInvocationID.xy) + uOffset; // (x, z) in the level
     ivec2 texel = (column + uWrap) % uSize;
+    uint primary = imageLoad(uRegionMap, texel).r & 0xFFu;
+    ivec2 fromTexel = ivec2(-1);
+    ivec2 toTexel = ivec2(-1);
+    if (primary != NO_REGION) {
+        ivec4 shift = regions[primary].shift;
+        fromTexel = texelOf(column + shift.xy);
+        toTexel = texelOf(column + shift.zw);
+    }
     float above = 0.0;
     for (int y = uLayers - 1; y >= 0; y--) {
         ivec3 voxel = ivec3(texel, y);
-        float noise = mix(imageLoad(uNoiseFrom, voxel).r, imageLoad(uNoiseTo, voxel).r, uFactor);
+        float from = fromTexel.x < 0 ? EMPTY : imageLoad(uNoiseFrom, ivec3(fromTexel, y)).r;
+        float to = toTexel.x < 0 ? EMPTY : imageLoad(uNoiseTo, ivec3(toTexel, y)).r;
+        float noise = mix(from, to, uFactor);
         float opacity = 0.0;
         if (noise > 0.0) {
             opacity = 1.0;

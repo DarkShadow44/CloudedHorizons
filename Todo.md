@@ -60,13 +60,14 @@ Generation:
      between two regions it evaluates both types, each at its own region's offset, and mixes their summed noise, so
      shapes reshape into each other instead of cross-fading. Where three regions meet, the resolve pass keeps the two
      strongest.
-- Interpolating between two snapshots moves the regions' edges and noise smoothly. It only blends the noise at fixed
-  voxels, though: it looks like motion while a region moves less than about one level-0 voxel per snapshot (8 world
-  units per 40 ticks, 0.2 per tick). Vanilla's cloud drift (0.03 per tick) moves about 0.15 voxels per snapshot.
-  Faster regions cross-fade between positions (ghosting). Open: cap the speed, or space the snapshots closer when the
-  fastest region needs it (more generation).
-- The field stays fixed to the world, so a moving cloud is resampled on fixed voxels: its surface voxels flip as it
-  moves, faded by the interpolation and the shell.
+- Fast regions, up to 100 world units per second (done, part 1, see `Architecture.md`): offsets rounded to whole
+  voxels per level, and interpolation reads the snapshots shifted by whole voxels, so a region moves its field
+  rigidly instead of cross-fading. It still moves in voxel steps, 20 times a second.
+- [ ] Part 2, smooth motion: `mesh.comp` writes each face's region index into the free top 8 bits of the face's
+  second word; a small per-frame buffer gives each region and level the remainder `o(now) - k(last remesh)` (under a
+  voxel, plus the motion since the tick, from the partial tick); `mesh.vsh` shifts the face by it. When a remesh moves
+  the content a voxel, the remainder drops by a voxel in the same frame. Frustum culling widens the chunk boxes by a
+  voxel. Where two regions moving differently touch, their faces are shifted differently (small gaps or overlaps).
 - Spawning or removing a region regenerates the field (rare events). Movement does not: it is in the snapshots.
 - Drop-off (built for the one region, see `Architecture.md`): a region blends into the next region below it,
   `w = clamp(distance to the edge / dropOff, 0, 1)`, `v = mix(below, value, w)`, and only into its own type's minimum

@@ -43,8 +43,9 @@ layout(std430, binding = 1) readonly buffer CloudTypes { CloudType cloudTypes[];
 // them.
 struct Region {
     vec4 rect;   // min x, min z, max x, max z, in voxels
-    vec4 offset; // how far the region has moved (x, z), in voxels: its noise moves with it
+    vec4 offset; // how far the region has moved (x, z), in whole voxels of the level: its noise moves with it
     ivec4 type;  // index of the cloud type in cloudTypes (x)
+    ivec4 shift; // unused here (interpolate.comp)
 };
 layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
 

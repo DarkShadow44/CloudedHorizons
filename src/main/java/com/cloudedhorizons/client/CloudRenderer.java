@@ -146,7 +146,7 @@ public final class CloudRenderer {
     public static float getRequiredFarPlane() {
         EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
         CloudLodLevel level = levels == null ? null : levels[levels.length - 1];
-        int[] bounds = state == null ? null : regionBounds(state.regions, ticks, ticks);
+        int[] bounds = state == null ? null : regionBounds(state.regions, ticks, ticks, 0.0D);
         if (!Config.enabled || failed || camera == null || level == null || bounds == null) {
             return 0.0F;
         }
@@ -187,7 +187,7 @@ public final class CloudRenderer {
                             + megabytes(level.voxelBytes())
                             + ", noise snapshots "
                             + megabytes(level.noiseBytes())
-                            + ", region map "
+                            + ", region maps "
                             + megabytes(level.regionMapBytes()));
             total += level.voxelBytes() + level.noiseBytes() + level.regionMapBytes();
         }
@@ -345,7 +345,7 @@ public final class CloudRenderer {
                 return;
             }
             // Without regions there are no clouds to orbit: only the sky.
-            int[] bounds = regionBounds(state.regions, ticks, ticks);
+            int[] bounds = regionBounds(state.regions, ticks, ticks, 0.0D);
             if (bounds == null) {
                 return;
             }
@@ -647,9 +647,10 @@ public final class CloudRenderer {
     /**
      * The smallest rectangle in voxels (min x, min z, max x, max z, rounded out to whole voxels) around the living
      * regions at full size at two of this client's ticks, so also at every tick between them: a region moves in a
-     * straight line. Null when none lives at either.
+     * straight line. Widened by {@code margin} voxels on every side (a level's snapping, see
+     * {@link CloudRegionBuffer#snap}). Null when none lives at either.
      */
-    static int[] regionBounds(List<CloudRegion> regions, double fromTick, double toTick) {
+    static int[] regionBounds(List<CloudRegion> regions, double fromTick, double toTick, double margin) {
         double[] bounds = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
                 Double.NEGATIVE_INFINITY };
         boolean any = false;
@@ -670,8 +671,17 @@ public final class CloudRenderer {
         if (!any) {
             return null;
         }
-        return new int[] { (int) Math.floor(bounds[0]), (int) Math.floor(bounds[1]), (int) Math.ceil(bounds[2]),
-                (int) Math.ceil(bounds[3]) };
+        return new int[] { (int) Math.floor(bounds[0] - margin), (int) Math.floor(bounds[1] - margin),
+                (int) Math.ceil(bounds[2] + margin), (int) Math.ceil(bounds[3] + margin) };
+    }
+
+    /** The farthest any of the regions moves over the given ticks, in level-0 voxels. */
+    static double maxRegionMotion(List<CloudRegion> regions, double ticks) {
+        double motion = 0.0D;
+        for (CloudRegion region : regions) {
+            motion = Math.max(motion, Math.abs(region.speed * regionSpeed() * ticks));
+        }
+        return motion;
     }
 
     /**

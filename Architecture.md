@@ -48,7 +48,7 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     (default one day, 24000; 0 for ever), grows and shrinks over the grow time in ticks (default 0), and moves in the
     direction in degrees like a yaw (default random) at the speed in world coordinates per second (default 0.6, about
     vanilla's cloud drift).
-  - `info` lists the regions above the sender, with their age and motion; `remove` deletes them; `remove all`
+  - `info` lists the regions above the sender, with their age and motion; `remove above` deletes them; `remove all`
     deletes all of the dimension's.
   - `morph [speed]` shows or sets and saves the server's `Config.morphSpeed`; `seed [seed]` the world's seed.
 - `mixin/MixinWorld` turns off vanilla's global weather on the server, so it never rains or thunders everywhere at
@@ -80,9 +80,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     maximum per run (a section can run once per level, or only while the clouds morph), then the totals: drawing per
     frame, field and meshing per tick, and all of it per second.
   - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
-    recreated, and replies with the total. Per level: the voxel and light textures, the noise snapshots and the region
-    map; for the mesh: the face buffer, the row offsets, and the commands and order. Computed from the sizes, not
-    queried from the driver.
+    recreated, and replies with the total. Per level: the voxel and light textures, the noise snapshots and the two
+    region maps; for the mesh: the face buffer, the row offsets, and the commands and order. Computed from the sizes,
+    not queried from the driver.
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
   per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
 
@@ -268,11 +268,19 @@ A `CloudRegion` is an X/Z rectangle in voxels with a cloud type (by id). Outside
   server, the client draws one from its config.
 - A voxel belongs to a region when its centre is inside. Clouds fade towards its edge over `Config.dropOff` voxels
   (see Generation).
-- `client/CloudRegionBuffer` uploads the regions to a storage buffer as they are at one tick, a snapshot's: each
-  one's rectangle, its noise offset and the index of its type among the uploaded types (`CloudTypeBuffers`). At most
-  255 regions (8-bit index); regions whose lifetime is over at that tick are left out. Uploaded before each
-  generation whose tick or regions differ from the last upload. So each snapshot has the regions where they are at
-  its tick, and the interpolation between two snapshots moves them smoothly.
+- `client/CloudRegionBuffer` uploads the regions to a storage buffer as they are at one tick, for one level: each
+  one's rectangle, its noise offset, the index of its type among the uploaded types (`CloudTypeBuffers`), and for the
+  current tick its shifts to the two snapshots in use. At most 255 regions (8-bit index); regions whose lifetime is
+  over at that tick are left out. Uploaded before each pass whose regions, tick or level differ from the last upload.
+- A region's offset is rounded to whole voxels of the level (`CloudRegionBuffer.snap`), for its rectangle and its
+  noise. Moving a region then only moves the same field by whole voxels; sampling the noise anew between the voxels
+  would flip its surface voxels as it moves. The remainder, under a voxel, is not drawn yet (see `Todo.md`), so a
+  region moves in voxel steps for now.
+- Each snapshot has the regions where they are at its tick. `interpolate.comp` does not blend the snapshots at fixed
+  voxels: each column takes its region now from a second region map (resolved at the current tick), and reads each
+  snapshot where that region's field lay at the snapshot's tick, a whole number of voxels away. So a region moves
+  its field instead of cross-fading between the snapshots' positions, at any speed; only the morphing and a growing
+  region's size are blended. A read outside the level counts as no cloud.
 - The far plane only extends as far as the regions' bounds (`CloudRenderer.regionBounds`).
 
 Each level keeps the rectangle of its voxels inside the regions' bounds at the first and the third snapshot's ticks
@@ -335,7 +343,8 @@ Neighbouring levels blend into each other in a band around the camera (`CloudRen
 Inside the band, the finer level draws alone. The coarser level's weight is 0 there, which counts as empty and is
 checked before any texture read. The coarser voxels entirely inside, rounded inwards to multiples of 8, form its hole
 (`CloudLodLevel.hole`). The hole moves with the camera. Generation and interpolation skip it: they cover the generated
-area minus the hole, as up to four rectangles.
+area minus the hole, as up to four rectangles. The hole is smaller by how far the fastest region moves within a
+snapshot step, plus a voxel: interpolation reads the snapshots that far from a column (see Cloud region).
 
 ### Moving levels and texture reuse
 
