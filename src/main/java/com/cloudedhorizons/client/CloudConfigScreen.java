@@ -5,12 +5,17 @@ import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Predicate;
 
+import net.minecraft.client.gui.Gui;
+
 import com.cleanroommc.modularui.api.drawable.IKey;
 import com.cleanroommc.modularui.factory.ClientGUI;
 import com.cleanroommc.modularui.screen.CustomModularScreen;
 import com.cleanroommc.modularui.screen.ModularPanel;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
+import com.cleanroommc.modularui.theme.WidgetThemeEntry;
 import com.cleanroommc.modularui.value.DoubleValue;
+import com.cleanroommc.modularui.widget.ParentWidget;
+import com.cleanroommc.modularui.widget.Widget;
 import com.cleanroommc.modularui.widgets.ButtonWidget;
 import com.cleanroommc.modularui.widgets.SliderWidget;
 import com.cleanroommc.modularui.widgets.textfield.TextFieldWidget;
@@ -21,8 +26,9 @@ import com.cloudedhorizons.Config;
 import com.cloudedhorizons.NoiseLayer;
 
 /**
- * Global Clouded Horizons settings (ModularUI2), opened from the options screen: fullscreen, the settings on the left
- * and a preview of the clouds on the right ({@link CloudPreviewWidget}). Every change applies to the clouds right away
+ * Clouded Horizons settings (ModularUI2), opened from the options screen, fullscreen: the cloud type on the left (its
+ * noise layers, import and export), the global settings on the right (grouped into base, expert and debug), and a
+ * preview of the clouds in between ({@link CloudPreviewWidget}). Every change applies to the clouds right away
  * and is written to the config file at most once per second, and when the screen closes.
  */
 public final class CloudConfigScreen extends CustomModularScreen {
@@ -58,12 +64,24 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
-    /** Width of the settings column on the left; the preview fills the rest of the screen. */
-    private static final int SETTINGS_WIDTH = 220;
+    /** Width of each settings column (cloud type left, global settings right); the preview fills the space between. */
+    private static final int SETTINGS_WIDTH = 240;
+    /** A row: the label at the left edge, then the text field, then the slider up to the right edge. */
+    private static final int LABEL_LEFT = 7;
+    private static final int FIELD_LEFT = 68;
+    private static final int FIELD_WIDTH = 44;
+    private static final int SLIDER_LEFT = FIELD_LEFT + FIELD_WIDTH + 4;
+    private static final int SLIDER_WIDTH = SETTINGS_WIDTH - SLIDER_LEFT - 7;
+    private static final int CONTROL_HEIGHT = 14;
+    /** Colour of the line behind each slider (ARGB). */
+    private static final int SLIDER_TRACK_COLOUR = 0xFF555555;
     private static final int PREVIEW_MARGIN = 4;
+    /** Distance of the import and export buttons from the bottom of the screen. */
+    private static final int BOTTOM_MARGIN = 6;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
-    private static final int NOISE_BUTTON_WIDTH = 161;
+    /** Width of a button in place of a text field and slider (the noise and centre switches). */
+    private static final int NOISE_BUTTON_WIDTH = SETTINGS_WIDTH - FIELD_LEFT - 7;
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
@@ -85,7 +103,6 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private int pendingRenderDistance = Config.renderDistance;
     private long lastSaveMs;
     private long lastLevelsMs;
-    private int rows;
 
     private CloudConfigScreen() {
         super(CloudedHorizons.MOD_ID);
@@ -97,37 +114,132 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     @Override
     public ModularPanel buildUI(ModularGuiContext context) {
-        rows = 0;
         List<NoiseLayer> layers = Config.cloudType.noiseLayers;
         selectedLayer = Math.max(0, Math.min(selectedLayer, layers.size() - 1));
         ModularPanel panel = ModularPanel.defaultPanel("cloud_config").full();
-        panel.child(IKey.str(CloudedHorizons.MOD_NAME).asWidget().top(7).left(7));
-        panel.child(
-                button("Export", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.exportToFile())
-                        .top(4)
-                        .left(SETTINGS_WIDTH - 7 - FILE_BUTTON_WIDTH));
-        panel.child(
-                button("Import", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.importFromFile())
-                        .top(4)
-                        .left(SETTINGS_WIDTH - 7 - 2 * FILE_BUTTON_WIDTH - 2));
+        // The cloud type on the left, the preview in the middle, the global settings on the right.
+        Column type = new Column(new ParentWidget<>().width(SETTINGS_WIDTH).top(0).bottom(0).left(0));
+        Column global = new Column(new ParentWidget<>().width(SETTINGS_WIDTH).top(0).bottom(0).right(0));
+        panel.child(type.widget);
+        panel.child(global.widget);
         panel.child(
                 new CloudPreviewWidget().top(PREVIEW_MARGIN)
                         .left(SETTINGS_WIDTH)
-                        .right(PREVIEW_MARGIN)
+                        .right(SETTINGS_WIDTH)
                         .bottom(PREVIEW_MARGIN));
+
+        type.widget.child(IKey.str("Cloud Settings").asWidget().top(7).alignX(0.5F));
         addRow(
-                panel,
+                type,
+                "Cutoff",
+                doubleField(
+                        () -> Config.cloudType.cutoff,
+                        typeChanged(v -> Config.cloudType.cutoff = v),
+                        CloudType.MIN_CUTOFF,
+                        CloudType.MAX_CUTOFF),
+                slider(
+                        CloudType.MIN_CUTOFF,
+                        CloudType.MAX_CUTOFF,
+                        () -> Config.cloudType.cutoff,
+                        typeChanged(v -> Config.cloudType.cutoff = round2(v))));
+        addLayerBar(type, layers.size());
+        NoiseLayer layer = layers.get(selectedLayer);
+        addScaleRow(type, "Scale X", () -> layer.scaleX, v -> layer.scaleX = v);
+        addScaleRow(type, "Scale Y", () -> layer.scaleY, v -> layer.scaleY = v);
+        addScaleRow(type, "Scale Z", () -> layer.scaleZ, v -> layer.scaleZ = v);
+        addRow(
+                type,
+                "Multiplier",
+                doubleField(
+                        () -> layer.multiplier,
+                        typeChanged(v -> layer.multiplier = v),
+                        NoiseLayer.MIN_MULTIPLIER,
+                        NoiseLayer.MAX_MULTIPLIER),
+                slider(
+                        SLIDER_MIN_MULTIPLIER,
+                        SLIDER_MAX_MULTIPLIER,
+                        () -> layer.multiplier,
+                        typeChanged(v -> layer.multiplier = round2(v))));
+        addRow(
+                type,
+                "Offset",
+                doubleField(
+                        () -> layer.offset,
+                        typeChanged(v -> layer.offset = v),
+                        NoiseLayer.MIN_OFFSET,
+                        NoiseLayer.MAX_OFFSET),
+                slider(
+                        SLIDER_MIN_OFFSET,
+                        SLIDER_MAX_OFFSET,
+                        () -> layer.offset,
+                        typeChanged(v -> layer.offset = round2(v))));
+        addRow(
+                type,
+                "Bottom",
+                doubleField(
+                        () -> layer.bottom,
+                        typeChanged(v -> layer.bottom = v),
+                        NoiseLayer.MIN_BOTTOM,
+                        NoiseLayer.MAX_BOTTOM),
+                slider(0.0D, SLIDER_MAX_BAND, () -> layer.bottom, typeChanged(v -> layer.bottom = round2(v))));
+        addRow(
+                type,
+                "Height",
+                doubleField(
+                        () -> layer.height,
+                        typeChanged(v -> layer.height = v),
+                        NoiseLayer.MIN_HEIGHT,
+                        NoiseLayer.MAX_HEIGHT),
+                slider(
+                        NoiseLayer.MIN_HEIGHT,
+                        SLIDER_MAX_BAND,
+                        () -> layer.height,
+                        typeChanged(v -> layer.height = round2(v))));
+        addFadeRow(type, "Fade bot", () -> layer.fadeBottom, v -> layer.fadeBottom = v);
+        addFadeRow(type, "Fade top", () -> layer.fadeTop, v -> layer.fadeTop = v);
+        // Import and export at the bottom, the result of the last one just above them.
+        type.widget.child(
+                button("Import", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.importFromFile())
+                        .bottom(BOTTOM_MARGIN)
+                        .left(LABEL_LEFT));
+        type.widget.child(
+                button("Export", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.exportToFile())
+                        .bottom(BOTTOM_MARGIN)
+                        .left(LABEL_LEFT + FILE_BUTTON_WIDTH + 2));
+        if (status != null) {
+            type.widget.child(
+                    IKey.str(status).asWidget().bottom(BOTTOM_MARGIN + CONTROL_HEIGHT + 4).left(LABEL_LEFT));
+        }
+
+        global.widget.child(IKey.str("Global Settings").asWidget().top(7).alignX(0.5F));
+        addHeader(global, "Base");
+        addRow(
+                global,
+                "Cloud Y",
+                doubleField(() -> Config.cloudHeight, this::setHeight, MIN_HEIGHT, MAX_HEIGHT),
+                slider(SLIDER_MIN_HEIGHT, SLIDER_MAX_HEIGHT, () -> Config.cloudHeight, v -> setHeight(Math.round(v))));
+        addRow(
+                global,
                 "Softness",
                 doubleField(() -> Config.softness, this::setSoftness, MIN_SOFTNESS, MAX_SOFTNESS),
                 slider(MIN_SOFTNESS, SLIDER_MAX_SOFTNESS, () -> Config.softness, v -> setSoftness(round2(v))));
         addRow(
-                panel,
-                "Cloud Y",
-                doubleField(() -> Config.cloudHeight, this::setHeight, MIN_HEIGHT, MAX_HEIGHT),
-                slider(SLIDER_MIN_HEIGHT, SLIDER_MAX_HEIGHT, () -> Config.cloudHeight, v -> setHeight(Math.round(v))));
-        addNoiseRow(panel);
+                global,
+                "Distance",
+                doubleField(
+                        () -> pendingRenderDistance,
+                        this::setRenderDistance,
+                        Config.MIN_RENDER_DISTANCE,
+                        Config.MAX_RENDER_DISTANCE),
+                slider(
+                        Config.MIN_RENDER_DISTANCE,
+                        Config.MAX_RENDER_DISTANCE,
+                        () -> pendingRenderDistance,
+                        this::setRenderDistance));
+        addHeader(global, "Expert");
+        addNoiseRow(global);
         addRow(
-                panel,
+                global,
                 "Interp.",
                 doubleField(
                         () -> Config.interpolationTicks,
@@ -140,12 +252,12 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         () -> Config.interpolationTicks,
                         this::setInterpolationTicks));
         addRow(
-                panel,
+                global,
                 "LOD size",
                 doubleField(() -> pendingLodSize, this::setLodSize, Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE),
                 slider(Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE, () -> pendingLodSize, this::setLodSize));
         addRow(
-                panel,
+                global,
                 "LOD blend",
                 doubleField(() -> Config.lodBlend, this::setLodBlend, Config.MIN_LOD_BLEND, Config.MAX_LOD_BLEND),
                 slider(
@@ -154,20 +266,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         () -> Config.lodBlend,
                         v -> setLodBlend(Math.round(v))));
         addRow(
-                panel,
-                "Distance",
-                doubleField(
-                        () -> pendingRenderDistance,
-                        this::setRenderDistance,
-                        Config.MIN_RENDER_DISTANCE,
-                        Config.MAX_RENDER_DISTANCE),
-                slider(
-                        Config.MIN_RENDER_DISTANCE,
-                        Config.MAX_RENDER_DISTANCE,
-                        () -> pendingRenderDistance,
-                        this::setRenderDistance));
-        addRow(
-                panel,
+                global,
                 "Dist. fade",
                 doubleField(
                         () -> Config.distanceFade,
@@ -180,7 +279,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         () -> Config.distanceFade,
                         v -> setDistanceFade(Math.round(v))));
         addRow(
-                panel,
+                global,
+                "Drop-off",
+                doubleField(() -> Config.dropOff, this::setDropOff, Config.MIN_DROP_OFF, Config.MAX_DROP_OFF),
+                slider(Config.MIN_DROP_OFF, SLIDER_MAX_DROP_OFF, () -> Config.dropOff, v -> setDropOff(Math.round(v))));
+        addHeader(global, "Debug");
+        addRow(
+                global,
                 "Size X",
                 doubleField(
                         () -> Config.regionSizeX,
@@ -193,7 +298,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         () -> Config.regionSizeX,
                         v -> setRegionSize(v, Config.regionSizeZ)));
         addRow(
-                panel,
+                global,
                 "Size Z",
                 doubleField(
                         () -> Config.regionSizeZ,
@@ -207,7 +312,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         v -> setRegionSize(Config.regionSizeX, v)));
         // Temporary, for testing: sets both sizes to twice the radius (a square region).
         addRow(
-                panel,
+                global,
                 "Radius",
                 doubleField(
                         () -> Config.regionSizeX / 2,
@@ -219,119 +324,48 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         Config.MAX_REGION_SIZE / 2,
                         () -> Config.regionSizeX / 2,
                         v -> setRegionSize(2 * Math.round(v), 2 * Math.round(v))));
-        addRow(
-                panel,
-                "Drop-off",
-                doubleField(() -> Config.dropOff, this::setDropOff, Config.MIN_DROP_OFF, Config.MAX_DROP_OFF),
-                slider(Config.MIN_DROP_OFF, SLIDER_MAX_DROP_OFF, () -> Config.dropOff, v -> setDropOff(Math.round(v))));
-        addRow(
-                panel,
-                "Cutoff",
-                doubleField(
-                        () -> Config.cloudType.cutoff,
-                        typeChanged(v -> Config.cloudType.cutoff = v),
-                        CloudType.MIN_CUTOFF,
-                        CloudType.MAX_CUTOFF),
-                slider(
-                        CloudType.MIN_CUTOFF,
-                        CloudType.MAX_CUTOFF,
-                        () -> Config.cloudType.cutoff,
-                        typeChanged(v -> Config.cloudType.cutoff = round2(v))));
-
-        addLayerBar(panel, layers.size());
-        NoiseLayer layer = layers.get(selectedLayer);
-        addScaleRow(panel, "Scale X", () -> layer.scaleX, v -> layer.scaleX = v);
-        addScaleRow(panel, "Scale Y", () -> layer.scaleY, v -> layer.scaleY = v);
-        addScaleRow(panel, "Scale Z", () -> layer.scaleZ, v -> layer.scaleZ = v);
-        addRow(
-                panel,
-                "Multiplier",
-                doubleField(
-                        () -> layer.multiplier,
-                        typeChanged(v -> layer.multiplier = v),
-                        NoiseLayer.MIN_MULTIPLIER,
-                        NoiseLayer.MAX_MULTIPLIER),
-                slider(
-                        SLIDER_MIN_MULTIPLIER,
-                        SLIDER_MAX_MULTIPLIER,
-                        () -> layer.multiplier,
-                        typeChanged(v -> layer.multiplier = round2(v))));
-        addRow(
-                panel,
-                "Offset",
-                doubleField(
-                        () -> layer.offset,
-                        typeChanged(v -> layer.offset = v),
-                        NoiseLayer.MIN_OFFSET,
-                        NoiseLayer.MAX_OFFSET),
-                slider(
-                        SLIDER_MIN_OFFSET,
-                        SLIDER_MAX_OFFSET,
-                        () -> layer.offset,
-                        typeChanged(v -> layer.offset = round2(v))));
-        addRow(
-                panel,
-                "Bottom",
-                doubleField(
-                        () -> layer.bottom,
-                        typeChanged(v -> layer.bottom = v),
-                        NoiseLayer.MIN_BOTTOM,
-                        NoiseLayer.MAX_BOTTOM),
-                slider(0.0D, SLIDER_MAX_BAND, () -> layer.bottom, typeChanged(v -> layer.bottom = round2(v))));
-        addRow(
-                panel,
-                "Height",
-                doubleField(
-                        () -> layer.height,
-                        typeChanged(v -> layer.height = v),
-                        NoiseLayer.MIN_HEIGHT,
-                        NoiseLayer.MAX_HEIGHT),
-                slider(
-                        NoiseLayer.MIN_HEIGHT,
-                        SLIDER_MAX_BAND,
-                        () -> layer.height,
-                        typeChanged(v -> layer.height = round2(v))));
-        addFadeRow(panel, "Fade bot", () -> layer.fadeBottom, v -> layer.fadeBottom = v);
-        addFadeRow(panel, "Fade top", () -> layer.fadeTop, v -> layer.fadeTop = v);
-
-        if (status != null) {
-            panel.child(IKey.str(status).asWidget().top(FIRST_ROW + rows * ROW_HEIGHT + 4).left(7));
-        }
+        addCentreRow(global);
         return panel;
     }
 
+    /** A group title in a column, on a row of its own. */
+    private static void addHeader(Column column, String title) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str(title).asWidget().top(top + 4).left(LABEL_LEFT));
+    }
+
     /** Global noise switch: one button that toggles between psrdnoise and 4D simplex noise for all layers. */
-    private void addNoiseRow(ModularPanel panel) {
-        int top = FIRST_ROW + rows++ * ROW_HEIGHT;
-        panel.child(IKey.str("Noise").asWidget().top(top + 4).left(7));
+    private void addNoiseRow(Column column) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str("Noise").asWidget().top(top + 4).left(LABEL_LEFT));
         String label = Config.psrdNoise ? "psrdnoise" : "4D simplex";
-        panel.child(button(label, NOISE_BUTTON_WIDTH, () -> {
+        column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
             Config.psrdNoise = !Config.psrdNoise;
             CloudRenderer.fieldChanged();
             dirty = true;
-        }).top(top).left(52));
+        }).top(top).left(FIELD_LEFT));
     }
 
     /**
      * Row of layer buttons: one per layer (selects it), "+" adds a layer, "-" removes the selected one. The screen is
      * reopened after each button press, since its rows show the selected layer.
      */
-    private void addLayerBar(ModularPanel panel, int layerCount) {
-        int top = FIRST_ROW + rows++ * ROW_HEIGHT;
-        panel.child(IKey.str("Layer").asWidget().top(top + 4).left(7));
-        int left = 52;
+    private void addLayerBar(Column column, int layerCount) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str("Layer").asWidget().top(top + 4).left(LABEL_LEFT));
+        int left = FIELD_LEFT;
         for (int i = 0; i < layerCount; i++) {
             int index = i;
             String label = index == selectedLayer ? "[" + (index + 1) + "]" : String.valueOf(index + 1);
-            panel.child(button(label, () -> selectedLayer = index).top(top).left(left));
+            column.widget.child(button(label, () -> selectedLayer = index).top(top).left(left));
             left += LAYER_BUTTON_SIZE + 2;
         }
         if (layerCount < CloudType.MAX_NOISE_LAYERS) {
-            panel.child(button("+", this::addLayer).top(top).left(left));
+            column.widget.child(button("+", this::addLayer).top(top).left(left));
             left += LAYER_BUTTON_SIZE + 2;
         }
         if (layerCount > 1) {
-            panel.child(button("-", this::removeLayer).top(top).left(left));
+            column.widget.child(button("-", this::removeLayer).top(top).left(left));
         }
     }
 
@@ -372,17 +406,17 @@ public final class CloudConfigScreen extends CustomModularScreen {
         });
     }
 
-    private void addFadeRow(ModularPanel panel, String label, DoubleSupplier getter, DoubleConsumer setter) {
+    private void addFadeRow(Column column, String label, DoubleSupplier getter, DoubleConsumer setter) {
         addRow(
-                panel,
+                column,
                 label,
                 doubleField(getter, typeChanged(setter), NoiseLayer.MIN_FADE, NoiseLayer.MAX_FADE),
                 slider(NoiseLayer.MIN_FADE, SLIDER_MAX_FADE, getter, typeChanged(v -> setter.accept(round2(v)))));
     }
 
-    private void addScaleRow(ModularPanel panel, String label, DoubleSupplier getter, DoubleConsumer setter) {
+    private void addScaleRow(Column column, String label, DoubleSupplier getter, DoubleConsumer setter) {
         addRow(
-                panel,
+                column,
                 label,
                 doubleField(getter, typeChanged(setter), NoiseLayer.MIN_SCALE, NoiseLayer.MAX_SCALE),
                 slider(SLIDER_MIN_SCALE, SLIDER_MAX_SCALE, getter, typeChanged(v -> setter.accept(round2(v)))));
@@ -503,11 +537,56 @@ public final class CloudConfigScreen extends CustomModularScreen {
     }
 
     /** One setting row: label, text field for exact values, slider for quick testing. Both edit the same value. */
-    private void addRow(ModularPanel panel, String label, TextFieldWidget field, SliderWidget slider) {
-        int top = FIRST_ROW + rows++ * ROW_HEIGHT;
-        panel.child(IKey.str(label).asWidget().top(top + 4).left(7));
-        panel.child(field.top(top).left(52).size(44, 14));
-        panel.child(slider.top(top).left(100).size(113, 14));
+    private void addRow(Column column, String label, TextFieldWidget field, SliderWidget slider) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str(label).asWidget().top(top + 4).left(LABEL_LEFT));
+        column.widget.child(field.top(top).left(FIELD_LEFT).size(FIELD_WIDTH, CONTROL_HEIGHT));
+        // Behind the slider, so its handle sits on a visible track.
+        column.widget.child(new SliderTrack().top(top).left(SLIDER_LEFT).size(SLIDER_WIDTH, CONTROL_HEIGHT));
+        column.widget.child(slider.top(top).left(SLIDER_LEFT).size(SLIDER_WIDTH, CONTROL_HEIGHT));
+    }
+
+    /**
+     * Debug switch: keeps the LOD levels centred on the world origin instead of following the camera
+     * ({@link Config#lodCentreOrigin}), so their borders stand still.
+     */
+    private void addCentreRow(Column column) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str("Centre").asWidget().top(top + 4).left(LABEL_LEFT));
+        String label = Config.lodCentreOrigin ? "world origin" : "camera";
+        column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
+            Config.lodCentreOrigin = !Config.lodCentreOrigin;
+            dirty = true;
+        }).top(top).left(FIELD_LEFT));
+    }
+
+    /** The track of a slider: a thin horizontal line through the middle of its area, drawn behind the slider. */
+    private static final class SliderTrack extends Widget<SliderTrack> {
+
+        @Override
+        public void draw(ModularGuiContext context, WidgetThemeEntry<?> widgetTheme) {
+            // The GUI's transform puts the widget's top left at the origin (see CloudPreviewWidget).
+            int middle = getArea().height / 2;
+            Gui.drawRect(0, middle - 1, getArea().width, middle + 1, SLIDER_TRACK_COLOUR);
+        }
+    }
+
+    /** A column of setting rows: the widget the rows go into, and how many rows it has so far. */
+    private static final class Column {
+
+        final ParentWidget<?> widget;
+        int rows;
+
+        Column(ParentWidget<?> widget) {
+            this.widget = widget;
+        }
+
+        /** The top of the next row in the column; counts the row. */
+        int nextRow() {
+            int top = FIRST_ROW + rows * ROW_HEIGHT;
+            rows++;
+            return top;
+        }
     }
 
     /** Rounds slider values to two decimals so the linked text field stays short. */

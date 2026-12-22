@@ -85,24 +85,36 @@ a whole. Limits for each setting are constants in `CloudType` and `NoiseLayer`.
   `multiplier`, `offset`, `bottom`/`height` for its height band above the global cloud height, and
   `fadeBottom`/`fadeTop` for fall-off distances inside that band.
 
-`client/CloudConfigScreen` uses ModularUI2. It fills the screen with settings on the left and a preview on the right.
-Each setting has a text field and slider that edit the same value. Changes apply immediately and are saved at most
-once a second and when the screen closes. Softness and cloud-type changes regenerate the field through
+`client/CloudConfigScreen` uses ModularUI2 and fills the screen with three parts:
+
+- the cloud settings on the left, under the title "Cloud Settings";
+- the preview in the middle;
+- the global settings on the right, under the title "Global Settings".
+
+Each column is a `ParentWidget` with its own row counter. Each setting has a text field and a slider that edit the
+same value. A thin line behind each slider marks its track. Changes apply immediately. They are saved at most once a
+second and when the screen closes. Softness and cloud-type changes regenerate the field through
 `CloudRenderer.fieldChanged()`; height only moves it.
 
-- The main rows are softness, height ("Cloud Y"), the noise button, interpolation ticks ("Interp."), LOD size, LOD
-  blend, render distance ("Distance"), distance fade ("Dist. fade"), region size ("Size X", "Size Z", and a temporary
-  "Radius" control), drop-off, and cutoff.
-- LOD size and distance recreate all levels. They apply at most twice a second, even while a slider is held, and
-  again when the screen closes. Distance fade and LOD blend only remesh through `CloudRenderer.meshChanged()`.
-- Region size applies immediately. The temporary "Radius" control sets both dimensions to twice its value.
-  Drop-off regenerates the field.
-- Below the main rows, a layer bar selects layers. "+" adds an octave with half the last layer's scale and
-  multiplier; "-" removes the selected layer. The screen reopens after either change. Rows for the selected layer
-  appear below the bar.
-- "Import" and "Export" in the title row use `client/CloudTypeFiles` and native LWJGL3 TinyFileDialogs. They read or
-  write the same JSON, starting beside `default.json` in `.minecraft/cloudtypes`. The result appears in the bottom
-  row.
+The cloud settings column:
+
+- Cutoff, then a layer bar that selects layers. "+" adds an octave with half the last layer's scale and multiplier;
+  "-" removes the selected layer. The screen reopens after either change.
+- Rows for the selected layer appear below the bar.
+- "Import" and "Export" at the bottom use `client/CloudTypeFiles` and native LWJGL3 TinyFileDialogs. They read or
+  write the same JSON, starting beside `default.json` in `.minecraft/cloudtypes`. The result appears just above them.
+
+The global settings column has three groups, each under a title:
+
+- Base: height ("Cloud Y"), softness, and render distance ("Distance").
+- Expert: the noise button, interpolation ticks ("Interp."), LOD size, LOD blend, distance fade ("Dist. fade"), and
+  drop-off.
+- Debug: region size ("Size X", "Size Z", and a temporary "Radius" control that sets both to twice its value), and
+  "Centre", a switch for `Config.lodCentreOrigin`.
+
+LOD size and distance recreate all levels. They apply at most twice a second, even while a slider is held, and again
+when the screen closes. Distance fade and LOD blend only remesh through `CloudRenderer.meshChanged()`. Region size
+applies immediately. Drop-off regenerates the field.
 
 `client/CloudPreviewWidget` draws through `CloudRenderer.renderPreview` into its rectangle, with viewport and scissor
 from the GUI transform. It shows a noon plains sky (0x78A7FF), white clouds, and a camera orbiting, in field
