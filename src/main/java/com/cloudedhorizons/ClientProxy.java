@@ -23,4 +23,9 @@ public class ClientProxy extends CommonProxy {
     public void receiveMorphTime(double morphTime, double speed) {
         CloudRenderer.receiveMorphTime(morphTime, speed);
     }
+
+    @Override
+    public void receiveCloudState(CloudState state) {
+        CloudRenderer.receiveCloudState(state);
+    }
 }

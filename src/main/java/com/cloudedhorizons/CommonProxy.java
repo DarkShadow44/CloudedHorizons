@@ -25,4 +25,7 @@ public class CommonProxy {
 
     /** The server's morph time arrived; only the client uses it. */
     public void receiveMorphTime(double morphTime, double speed) {}
+
+    /** The server's cloud state arrived; only the client uses it. */
+    public void receiveCloudState(CloudState state) {}
 }

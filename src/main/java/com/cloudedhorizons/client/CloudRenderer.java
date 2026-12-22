@@ -18,6 +18,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
 import com.cloudedhorizons.CloudRegion;
+import com.cloudedhorizons.CloudState;
 import com.cloudedhorizons.CloudTime;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
@@ -65,8 +66,13 @@ public final class CloudRenderer {
      */
     static int[] meshPrograms;
     static int[] orderPrograms;
-    /** What shapes the clouds, read once per frame; null before the first. */
+    /** What shapes the clouds, once per frame: {@link #serverState} or the local config's. Null before the first. */
     static CloudState state;
+    /**
+     * The last cloud state from a remote server; null without one (a server without the mod), and in singleplayer and
+     * on the LAN host, which use their own config directly (see {@link #receiveCloudState}).
+     */
+    private static CloudState serverState;
     /** The cloud types for generate.comp: those of {@link #state}, in its order. */
     static CloudTypeBuffers types;
     /** The cloud regions for resolve.comp and generate.comp ({@link #regions}). */
@@ -254,7 +260,7 @@ public final class CloudRenderer {
                 return false;
             }
         }
-        state = CloudState.fromConfig();
+        state = serverState != null ? serverState : CloudState.fromConfig();
         if (typesChanged || !state.regions.equals(regions)) {
             // The regions refer to the types by their index in the uploaded list.
             typesChanged = false;
@@ -557,9 +563,28 @@ public final class CloudRenderer {
     }
 
     /** Called while there is no world: the next server sends its own morph time, or none (then the client counts). */
+    /**
+     * A cloud state from the server arrived: from now on the clouds take it instead of the local config. Ignored when
+     * the integrated server runs (singleplayer, or hosting a LAN game): it builds its state from the same Config this
+     * side reads, and it stops ticking while a screen pauses the game, so the config screen's edits would only arrive
+     * after closing it.
+     */
+    public static void receiveCloudState(CloudState state) {
+        if (Minecraft.getMinecraft().isSingleplayer() || state.equals(serverState)) {
+            return;
+        }
+        serverState = state;
+        fieldChanged();
+    }
+
     static void disconnected() {
         synced = false;
         correction = 0.0D;
+        if (serverState != null) {
+            // Back to the local config, which may differ in anything.
+            serverState = null;
+            fieldChanged();
+        }
     }
 
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */

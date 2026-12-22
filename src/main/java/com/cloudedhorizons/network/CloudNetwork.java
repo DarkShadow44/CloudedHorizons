@@ -17,5 +17,6 @@ public final class CloudNetwork {
     /** Registers the messages; on both sides, in the same order, so their ids match. */
     public static void register() {
         CHANNEL.registerMessage(MorphTimeMessage.Handler.class, MorphTimeMessage.class, 0, Side.CLIENT);
+        CHANNEL.registerMessage(CloudStateMessage.Handler.class, CloudStateMessage.class, 1, Side.CLIENT);
     }
 }

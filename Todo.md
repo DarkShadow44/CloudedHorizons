@@ -124,14 +124,13 @@ Commands: `/clouds` moves to the server.
 
 Steps:
 
-- [ ] Sync from the server: one message with the regions, their types and the settings in `CloudState`, at login
-  and on every change. The server stores the regions per dimension and the seed per world; its one region comes from
-  its config for now. Without the mod on the server, the client keeps `CloudState.fromConfig`.
 - [ ] Region clock: a region time with its own speed, saved and synced like the morph time; the snapshot grid in
   ticks; the regions' motion and lifetime (positions and noise offsets per snapshot time, uploaded with the regions);
   expired regions dropped.
-- [ ] The server `/clouds` (spawn, info, remove, remove all, morph, seed) and the client forwarding. From here several
-  moving regions can be tested.
+- [ ] The server `/clouds` (spawn, info, remove, remove all, morph, seed) and the client forwarding. The server stores
+  the regions per dimension and the seed per world, next to the morph time; `CloudState` is then built from them
+  instead of the config, per dimension. Singleplayer and the LAN host then take the integrated server's regions and
+  seed directly (same JVM) instead of `CloudState.fromConfig`. From here several moving regions can be tested.
 - [ ] Grow time.
 - [ ] Strips: blending into the region below.
 - [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per

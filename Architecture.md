@@ -6,9 +6,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
 
 ## Environment
 
-- Minecraft 1.7.10 (Forge). The server owns cloud state and sends it to clients, which render the clouds. For now,
-  that state is the morph time. Either side may lack the mod (`acceptableRemoteVersions = "*"`). Without the mod on
-  the server, each client advances its own morph time.
+- Minecraft 1.7.10 (Forge). The server owns cloud state and sends it to clients, which render the clouds: the morph
+  time and what shapes the clouds (`CloudState`). Either side may lack the mod (`acceptableRemoteVersions = "*"`).
+  Without the mod on the server, each client advances its own morph time and uses its own config.
 - Angelica, LWJGL3ify, and OpenGL 4.3. The renderer needs compute shaders, storage buffers, and indirect draws. If
   OpenGL 4.3 is unavailable, it logs an error and stays off.
 - Angelica routes the mod's GL calls through its `GLStateManager`. GL getters use Angelica's cache, and Angelica
@@ -26,6 +26,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   integrated server stops ticking while the game is paused. The ticker sends time and speed through
   `network/MorphTimeMessage` on `network/CloudNetwork` when clients log in, every 100 ticks, and immediately after a
   speed change.
+- The ticker also builds a `CloudState` from the server's config every tick (`CloudState.fromConfig`) and sends it
+  through `network/CloudStateMessage` when clients log in and whenever it changes. The types go as their JSON, since
+  a client may not have their files.
 - `mixin/MixinRenderGlobal` replaces `RenderGlobal.renderClouds` in surface worlds when `Config.enabled` is on. It
   calls `CloudRenderer.render`.
 - `mixin/MixinEntityRenderer` extends the world projection's far plane to `CloudRenderer.getRequiredFarPlane()`, the
@@ -186,11 +189,17 @@ incorrectly.
 
 - `client/CloudRenderer` is called by the mixin. It owns the morph time, GPU timers, and programs compiled by
   `client/Shaders`.
-- `client/CloudState` holds what shapes the clouds, which every player must share: the regions, the cloud types they
-  use, the seed, the noise choice, softness, drop-off and interpolation ticks. The renderer reads these only from it,
-  once per frame (`CloudRenderer.state`), so they can come from the server. For now `CloudState.fromConfig` fills it
-  from the local config, with `Config.cloudType` itself, so edits show live. Rendering settings (LOD size, distance,
-  fades, cloud height) stay in `Config`; the morph time has its own sync.
+- `CloudState` holds what shapes the clouds, which every player must share: the regions, the cloud types they use,
+  the seed, the noise choice, softness, drop-off and interpolation ticks. The renderer reads these only from it,
+  once per frame (`CloudRenderer.state`). Rendering settings (LOD size, distance, fades, cloud height) stay in
+  `Config`; the morph time has its own sync.
+  - On a remote server with the mod, the state is the server's last `CloudStateMessage`. A changed state regenerates
+    the field; leaving the server goes back to the local config.
+  - Otherwise `CloudState.fromConfig` builds it from the local config, with `Config.cloudType` itself, so edits show
+    live. This includes singleplayer and the LAN host: the integrated server reads the same `Config`, and it stops
+    ticking while a screen pauses the game, so its messages would bring the screen's edits only after closing it.
+    The client ignores its messages.
+  - On a remote server, the config screen changes only the local config, so its edits do not show in the world.
 - Each `client/CloudLodLevel` is a chunked grid of same-sized voxels. Its chunks share noise-snapshot and voxel
   textures, so faces can be culled across chunk borders.
 - `client/CloudMesh` combines all levels into one face buffer, one array of draw commands, and one translucent order.

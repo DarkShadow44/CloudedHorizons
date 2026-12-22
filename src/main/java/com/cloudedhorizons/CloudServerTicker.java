@@ -5,6 +5,7 @@ import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.DimensionManager;
 
 import com.cloudedhorizons.network.CloudNetwork;
+import com.cloudedhorizons.network.CloudStateMessage;
 import com.cloudedhorizons.network.MorphTimeMessage;
 
 import cpw.mods.fml.common.FMLCommonHandler;
@@ -15,7 +16,8 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 /**
  * The server side of the clouds: advances the morph time ({@link CloudTime}) every server tick by
  * {@link Config#morphSpeed} and sends it to the clients, when they join, every {@link #SYNC_INTERVAL} ticks and when
- * the speed changes. The clouds are server authoritative; a client only fills in the ticks between two messages.
+ * the speed changes. The clouds are server authoritative; a client only fills in the ticks between two messages. Also
+ * sends what shapes the clouds ({@link CloudState}, from this side's config) when they join and when it changes.
  * Also runs in singleplayer (the integrated server), which stops ticking while the game is paused.
  */
 public final class CloudServerTicker {
@@ -26,6 +28,8 @@ public final class CloudServerTicker {
     private int ticksSinceSync;
     /** The speed of the last message, so a change is sent right away. */
     private double sentSpeed = Double.NaN;
+    /** The cloud state of the last message to all players, so a change is sent right away; null before the first. */
+    private CloudState sentState;
 
     private CloudServerTicker() {}
 
@@ -50,6 +54,13 @@ public final class CloudServerTicker {
             sentSpeed = Config.morphSpeed;
             CloudNetwork.CHANNEL.sendToAll(new MorphTimeMessage(time.morphTime, Config.morphSpeed));
         }
+        // Built anew every tick: the config can change at any time (in singleplayer and on a LAN, the config screen
+        // edits the same Config).
+        CloudState state = CloudState.fromConfig();
+        if (!state.equals(sentState)) {
+            sentState = state;
+            CloudNetwork.CHANNEL.sendToAll(new CloudStateMessage(state));
+        }
     }
 
     @SubscribeEvent
@@ -59,6 +70,7 @@ public final class CloudServerTicker {
             CloudTime time = CloudTime.get(overworld);
             CloudNetwork.CHANNEL
                     .sendTo(new MorphTimeMessage(time.morphTime, Config.morphSpeed), (EntityPlayerMP) event.player);
+            CloudNetwork.CHANNEL.sendTo(new CloudStateMessage(CloudState.fromConfig()), (EntityPlayerMP) event.player);
         }
     }
 }
