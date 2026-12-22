@@ -1,0 +1,53 @@
+#version 430 core
+// Writes the region map: per column of the level, the cloud region it belongs to, for generate.comp. The regions are
+// X/Z rectangles in priority order (CloudRegionBuffer): the last one containing the column's centre is its primary
+// region. The weight falls linearly from 1 to 0 over uDropOff towards that region's edge, where its clouds thin out
+// (generate.comp mixes the noise down to the type's minimum); a drop-off of 0 is a hard cut. Deciding the region once
+// per column keeps the region list out of the per-voxel work. Runs over the same columns as generate.comp, right
+// before it, from uOffset on.
+//
+// Entry (r32ui): primary region (bits 0-7), secondary region (bits 8-15) and weight (bits 16-31, 0..65535 for 0..1).
+// NO_REGION as primary: no cloud. The secondary region, which the primary will blend into in the strips between two
+// regions, is NO_REGION for now: the primary blends into its own type's minimum. Must match generate.comp.
+
+layout(local_size_x = 8, local_size_y = 8) in; // (x, z), one invocation per column
+layout(binding = 0, r32ui) uniform writeonly uimage2D uRegionMap; // layout (x, z)
+
+struct Region {
+    vec4 rect;  // min x, min z, max x, max z, in voxels
+    ivec4 type; // index of the cloud type (x)
+};
+layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
+
+uniform ivec2 uOffset;     // first column (x, z) of this dispatch, in the level's voxels
+uniform ivec2 uWrap;       // texel of the level's voxel 0 (see generate.comp)
+uniform int uSize;         // the level's size in voxels along X and Z
+uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in level-0 voxels
+uniform float uVoxelUnits; // the level's voxel size in level-0 voxels
+uniform float uDropOff;    // fall-off in voxels inside a region's edge
+
+const uint NO_REGION = 255u;
+
+void main() {
+    ivec2 column = ivec2(gl_GlobalInvocationID.xy) + uOffset; // (x, z) in the level
+    ivec2 texel = (column + uWrap) % uSize;
+    // Column centre in level-0 voxels; the level's origin is a whole number of its voxels.
+    vec2 centre = uOriginUnits + (vec2(column) + 0.5) * uVoxelUnits;
+    uint primary = NO_REGION;
+    float weight = 0.0;
+    for (int i = regions.length() - 1; i >= 0; i--) {
+        vec4 rect = regions[i].rect;
+        // A column belongs to a region when its centre is inside: on the minimum edge, but not on the maximum one
+        // (like CloudLodLevel's region rectangle).
+        if (all(greaterThanEqual(centre, rect.xy)) && all(lessThan(centre, rect.zw))) {
+            vec2 low = centre - rect.xy;
+            vec2 high = rect.zw - centre;
+            float edgeDistance = min(min(low.x, low.y), min(high.x, high.y));
+            primary = uint(i);
+            weight = clamp(edgeDistance / max(uDropOff, 1e-6), 0.0, 1.0);
+            break;
+        }
+    }
+    uint entry = primary | (NO_REGION << 8) | (uint(round(weight * 65535.0)) << 16);
+    imageStore(uRegionMap, texel, uvec4(entry));
+}

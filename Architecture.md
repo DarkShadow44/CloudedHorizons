@@ -48,9 +48,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     maximum per run (a section can run once per level, or only while the clouds morph), then the totals: drawing per
     frame, field and meshing per tick, and all of it per second.
   - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
-    recreated, and replies with the total. Per level: the voxel and light textures and the noise snapshots; for the
-    mesh: the face buffer, the row offsets, and the commands and order. Computed from the sizes, not queried from the
-    driver.
+    recreated, and replies with the total. Per level: the voxel and light textures, the noise snapshots and the region
+    map; for the mesh: the face buffer, the row offsets, and the commands and order. Computed from the sizes, not
+    queried from the driver.
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
   per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
 
@@ -205,15 +205,22 @@ Cloud settings and positions are in voxels, the size of a level-0 voxel. They do
 
 ### Cloud region
 
-`CloudRegion` is the X/Z rectangle that can contain clouds. For now there is one, centred at the world origin.
-`CloudRenderer` builds it each frame from the configured size with `CloudRegion.centred`. A voxel belongs to it when
-its centre is inside. Clouds fade towards its edge over `Config.dropOff` voxels (see Generation); nothing is drawn
-past the edge. The far plane only extends as far as the region.
+A `CloudRegion` is an X/Z rectangle in voxels with a cloud type (by id). Outside all regions there are no clouds.
 
-Each level keeps the rectangle of its voxels inside the region. `CloudLodLevel.update` receives the region, and a
-change regenerates that level. Generation and interpolation cover this rectangle rounded out to whole 8 x 8
+- The regions come as a list whose order is their priority: where several overlap, the last one wins.
+- For now there is one, centred at the world origin. `CloudRenderer` builds it each frame from the config's type and
+  size (`CloudRegion.centred`).
+- A voxel belongs to a region when its centre is inside. Clouds fade towards its edge over `Config.dropOff` voxels
+  (see Generation).
+- `client/CloudRegionBuffer` uploads the regions to a storage buffer: each one's rectangle and the index of its type
+  among the uploaded types (`CloudTypeBuffers`). At most 255 regions (8-bit index). Uploaded when the regions or the
+  types change.
+- The far plane only extends as far as the regions' bounds (`CloudRegion.bounds`).
+
+Each level keeps the rectangle of its voxels inside the regions' bounds. `CloudLodLevel.update` receives the regions,
+and a change regenerates that level. Generation and interpolation cover this rectangle rounded out to whole 8 x 8
 workgroups (`uOffset`). Meshing runs only on rows crossing the rectangle and treats everything outside it as empty
-(`uRegion`). The rest of the textures is never written.
+(`uRegion`). The rest of the textures is never written. Without regions the rectangle is empty.
 
 ### LOD levels
 
@@ -295,8 +302,13 @@ Generation has two steps:
 
 1. `generate.comp` and `noise.glsl` write noise snapshots. One invocation per voxel writes summed noise at a morph
    time into an R16F 3D texture laid out as (x, z, y). The work is dispatched over ranges of Z rows within the
-   region's columns.
+   regions' columns.
    The snapshot holds the noise minus the cloud type's cutoff, so each type can have its own cutoff in one grid.
+   - Right before each generation, `resolve.comp` writes the region map (R32UI, 2D, per level) for the same columns.
+     One invocation per column goes through the regions from the last one and takes the first that contains the
+     column's centre. The entry holds that region's index (8 bits), a second region for the strips between regions
+     (8 bits, none for now) and the region's weight towards its edge (16 bits, see below). Deciding the region once
+     per column keeps the region list out of the per-voxel work.
    - The cloud types come from two storage buffers (`client/CloudTypeBuffers`): the noise layers of all types one
      after the other, and the types, each with its cutoff, its extent and its range of layers. They are uploaded only
      when a type changes (`CloudRenderer.fieldChanged()`). `uType` picks the type; for now there is one,
@@ -318,8 +330,9 @@ centre (positions and scales in voxels). Layers have separate height bands above
   (the type's extent); a gap between two bands is inside it, so it sums to 0 there.
 - Portions of a band outside the field are cut off.
 
-Near the cloud region's edge, summed noise fades linearly to the sum of the layers' minimums (`offset - |multiplier|`,
-faded like the layers). `uDropOff` sets the width inside the edge, and `uRegionUnits` gives the region in voxels. A
+Each column takes the cloud type of its region from the region map; outside all regions it stores `EMPTY`. Near the
+region's edge, summed noise fades linearly to the sum of the layers' minimums (`offset - |multiplier|`, faded like
+the layers): the region map's weight falls from 1 to 0 over `uDropOff` inside the edge (`resolve.comp`). A
 zero drop-off makes a hard cut. The fade thins clouds instead of slicing them. A cloud type whose minimum remains
 above the cutoff stays solid up to the edge.
 
@@ -453,8 +466,8 @@ game time (0.0025 per tick). The client follows the server's `CloudTime`:
 
 `generate.comp` receives morph time as `uTime`: psrdnoise's gradient rotation in radians, or the 4D noise's fourth axis.
 To preserve float precision, time is folded into 0..1000 as a continuous triangle wave: it rises, then falls. Every 1000
-units (about 5.6 hours of play at the default speed), clouds morph backward for a while. With psrdnoise, rotation repeats
-every 2 pi, so the same shape returns about every 2 minutes at default speed.
+units (about 5.6 hours of play at the default speed), clouds morph backward for a while. With psrdnoise, rotation
+repeats every 2 pi, so the same shape returns about every 2 minutes at default speed.
 
 Snapshots are `Config.interpolationTicks` ticks apart (default 40) on a global grid of snapshot-step multiples.
 Clients with the same settings therefore interpolate between the same snapshots. A jump of more than one step

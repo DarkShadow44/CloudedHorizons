@@ -46,8 +46,9 @@ see one continuous grid per level and there are no seams between them.
 
 A region:
 
-- Type (by id), centre and size (X/Z, in world coordinates), priority, start time, lifetime, grow time, direction
-  (an angle in degrees, like yaw) and speed.
+- Type (by id), centre and size (X/Z, in world coordinates), start time, lifetime, grow time, direction (an angle in
+  degrees, like yaw) and speed. The list order is the priority (done, see `Architecture.md`): a later spawned region
+  lies on top.
 - Its position and size at any time follow from these, so it is sent once (when spawned, and at login), not per tick.
 - It moves along its direction at its speed. The noise moves with it: the region samples its type's noise in its
   own coordinates (the voxel position minus how far it has moved), so a cloud keeps its shape while it travels
@@ -122,9 +123,8 @@ Commands: `/clouds` moves to the server.
 
 Steps:
 
-- [ ] Region list (type, motion, lifetime) and resolve pass with the region map per snapshot, one type per column;
-  positions per snapshot time. Still only the config region, standing still.
-- [ ] Server state and sync: regions per dimension, types from the server, seed per world, the region clock; the
+- [ ] Server state and sync: regions per dimension, types from the server, seed per world, the region clock with
+  the regions' motion and lifetime (positions and noise offsets per snapshot time, uploaded with the regions); the
   renderer reads one state object.
 - [ ] The server `/clouds` (spawn, info, remove, remove all, morph, seed) and the client forwarding. From here several
   moving regions can be tested.

@@ -4,6 +4,7 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GLAllocation;
@@ -24,9 +25,9 @@ import com.cloudedhorizons.Config;
 /**
  * GPU cloud renderer (needs OpenGL 4.3), the entry from the mixins. Owns what all LOD levels share: the programs, the
  * morph time and the GPU timers, and the levels ({@link CloudLodLevel}) with their mesh ({@link CloudMesh}), created on
- * the first frame: as many levels as are needed to cover the cloud region ({@link CloudRegion}) from its centre. The
- * levels follow the camera ({@link CloudLodLevel#follow}). The config screen's preview draws the same mesh with its own
- * camera ({@link #renderPreview}).
+ * the first frame: as many levels as are needed to reach the render distance from the camera. The levels follow the
+ * camera ({@link CloudLodLevel#follow}). The config screen's preview draws the same mesh with its own camera
+ * ({@link #renderPreview}).
  */
 public final class CloudRenderer {
 
@@ -53,6 +54,7 @@ public final class CloudRenderer {
     /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
     private static final double MAX_NOISE_TIME = 1000.0D;
 
+    static int resolveProgram;
     static int generateProgram;
     static int interpolateProgram;
     static int meshScanProgram;
@@ -65,7 +67,9 @@ public final class CloudRenderer {
     static int[] orderPrograms;
     /** The cloud types for generate.comp; for now only {@link Config#cloudType}, as type 0. */
     static CloudTypeBuffers types;
-    /** Set by {@link #fieldChanged()}: the types are uploaded again before the levels generate. */
+    /** The cloud regions for resolve.comp and generate.comp ({@link #regions}). */
+    static CloudRegionBuffer regionBuffer;
+    /** Set by {@link #fieldChanged()}: the types and regions are uploaded again before the levels generate. */
     private static boolean typesChanged = true;
     /** A blend distance in blocks beyond any level: the coarsest level never fades out, the finest never in.
      * */
@@ -82,8 +86,8 @@ public final class CloudRenderer {
      */
     private static int levelSize;
     private static int levelDistance;
-    /** The cloud region of the current frame, from the config; null until the first frame. */
-    private static CloudRegion region;
+    /** The cloud regions of the current frame, in priority order: one from the config for now. Null before then. */
+    private static List<CloudRegion> regions;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
     /**
@@ -119,21 +123,22 @@ public final class CloudRenderer {
 
     /**
      * The far plane the world projection needs so that no cloud is clipped: the distance from the camera to the
-     * farthest corner of the part of the region the coarsest level covers, plus a margin for the camera's movement
-     * within the frame (the projection is set up from the entity's tick position, not the interpolated one). 0 when the
-     * clouds are off.
+     * farthest corner of the part of the regions' bounds the coarsest level covers, plus a margin for the camera's
+     * movement within the frame (the projection is set up from the entity's tick position, not the interpolated one). 0
+     * when the clouds are off or there are no regions.
      */
     public static float getRequiredFarPlane() {
         EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
         CloudLodLevel level = levels == null ? null : levels[levels.length - 1];
-        if (!Config.enabled || failed || camera == null || level == null) {
+        int[] bounds = regions == null ? null : CloudRegion.bounds(regions);
+        if (!Config.enabled || failed || camera == null || level == null || bounds == null) {
             return 0.0F;
         }
         int width = level.size * level.voxelSize;
-        int minX = Math.max(level.originX, region.minX * CloudLodLevel.VOXEL_SIZE);
-        int minZ = Math.max(level.originZ, region.minZ * CloudLodLevel.VOXEL_SIZE);
-        int maxX = Math.min(level.originX + width, region.maxX() * CloudLodLevel.VOXEL_SIZE);
-        int maxZ = Math.min(level.originZ + width, region.maxZ() * CloudLodLevel.VOXEL_SIZE);
+        int minX = Math.max(level.originX, bounds[0] * CloudLodLevel.VOXEL_SIZE);
+        int minZ = Math.max(level.originZ, bounds[1] * CloudLodLevel.VOXEL_SIZE);
+        int maxX = Math.min(level.originX + width, bounds[2] * CloudLodLevel.VOXEL_SIZE);
+        int maxZ = Math.min(level.originZ + width, bounds[3] * CloudLodLevel.VOXEL_SIZE);
         double fieldY = camera.posY - Config.cloudHeight;
         int height = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
         double dx = Math.max(Math.abs(camera.posX - minX), Math.abs(camera.posX - maxX));
@@ -165,8 +170,10 @@ public final class CloudRenderer {
                             + " voxels): voxels and light "
                             + megabytes(level.voxelBytes())
                             + ", noise snapshots "
-                            + megabytes(level.noiseBytes()));
-            total += level.voxelBytes() + level.noiseBytes();
+                            + megabytes(level.noiseBytes())
+                            + ", region map "
+                            + megabytes(level.regionMapBytes()));
+            total += level.voxelBytes() + level.noiseBytes() + level.regionMapBytes();
         }
         CloudedHorizons.LOG.info(
                 "Cloud GPU memory, mesh: faces " + megabytes(mesh.faceBytes)
@@ -245,11 +252,15 @@ public final class CloudRenderer {
                 return false;
             }
         }
-        if (typesChanged) {
+        List<CloudRegion> newRegions = Collections
+                .singletonList(CloudRegion.centred(Config.cloudTypeId, Config.regionSizeX, Config.regionSizeZ));
+        if (typesChanged || !newRegions.equals(regions)) {
+            // The regions refer to the types by their index in the uploaded list.
             typesChanged = false;
+            regions = newRegions;
             types.upload(Collections.singletonList(Config.cloudType));
+            regionBuffer.upload(regions, Collections.singletonList(Config.cloudTypeId));
         }
-        region = CloudRegion.centred(Config.regionSizeX, Config.regionSizeZ);
         if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance) {
             try {
                 createLevels();
@@ -270,7 +281,7 @@ public final class CloudRenderer {
         setBlendBands();
         for (CloudLodLevel level : levels) {
             level.follow(followX, followZ);
-            voxelsChanged |= level.update(morphTime, morphed, region, followX, followZ);
+            voxelsChanged |= level.update(morphTime, morphed, regions, followX, followZ);
         }
         boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
                 || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE;
@@ -314,16 +325,21 @@ public final class CloudRenderer {
             if (!prepare()) {
                 return;
             }
+            // Without regions there are no clouds to orbit: only the sky.
+            int[] bounds = CloudRegion.bounds(regions);
+            if (bounds == null) {
+                return;
+            }
             // The fixed-function alpha test of the GUI would drop faint translucent faces.
             GL11.glDisable(GL11.GL_ALPHA_TEST);
 
-            // The part of the region the coarsest level covers, in blocks; the camera orbits its centre.
+            // The part of the regions' bounds the coarsest level covers, in blocks; the camera orbits its centre.
             CloudLodLevel level = levels[levels.length - 1];
             int levelWidth = level.size * level.voxelSize;
-            int minX = Math.max(level.originX, region.minX * CloudLodLevel.VOXEL_SIZE);
-            int minZ = Math.max(level.originZ, region.minZ * CloudLodLevel.VOXEL_SIZE);
-            int maxX = Math.min(level.originX + levelWidth, region.maxX() * CloudLodLevel.VOXEL_SIZE);
-            int maxZ = Math.min(level.originZ + levelWidth, region.maxZ() * CloudLodLevel.VOXEL_SIZE);
+            int minX = Math.max(level.originX, bounds[0] * CloudLodLevel.VOXEL_SIZE);
+            int minZ = Math.max(level.originZ, bounds[1] * CloudLodLevel.VOXEL_SIZE);
+            int maxX = Math.min(level.originX + levelWidth, bounds[2] * CloudLodLevel.VOXEL_SIZE);
+            int maxZ = Math.min(level.originZ + levelWidth, bounds[3] * CloudLodLevel.VOXEL_SIZE);
             double centreX = (minX + maxX) / 2.0D;
             double centreY = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE / 2.0D;
             double centreZ = (minZ + maxZ) / 2.0D;
@@ -382,11 +398,13 @@ public final class CloudRenderer {
         if (!GL.getCapabilities().OpenGL43) {
             throw new IllegalStateException("OpenGL 4.3 is required (compute shaders, storage buffers, indirect draws)");
         }
+        resolveProgram = Shaders.createComputeProgram("resolve.comp");
         generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
         interpolateProgram = Shaders.createComputeProgram("interpolate.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
         types = new CloudTypeBuffers();
+        regionBuffer = new CloudRegionBuffer();
     }
 
     /**
