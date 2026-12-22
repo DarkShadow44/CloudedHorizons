@@ -38,6 +38,10 @@ public final class Config {
     public static int renderDistance = 512;
     public static final int MIN_RENDER_DISTANCE = 32;
     public static final int MAX_RENDER_DISTANCE = 3840;
+    /** Distance in units inside the render distance over which the clouds fade out; 0 = cut off hard. */
+    public static double distanceFade = 64.0D;
+    public static final double MIN_DISTANCE_FADE = 0.0D;
+    public static final double MAX_DISTANCE_FADE = 1024.0D;
     /**
      * Size of the cloud region ({@link CloudRegion}) along X and Z in units (8 blocks), centred on the world origin;
      * the clouds are cut off at its edge. At most what the coarsest LOD level can cover: 32 chunks of level 3.
@@ -86,6 +90,7 @@ public final class Config {
             interpolationTicks = interpolationTicksProperty().getInt();
             lodSize = lodSizeProperty().getInt();
             renderDistance = renderDistanceProperty().getInt();
+            distanceFade = distanceFadeProperty().getDouble();
             regionSizeX = regionSizeXProperty().getInt();
             regionSizeZ = regionSizeZProperty().getInt();
             dropOff = dropOffProperty().getDouble();
@@ -140,6 +145,7 @@ public final class Config {
         interpolationTicksProperty().set(interpolationTicks);
         lodSizeProperty().set(lodSize);
         renderDistanceProperty().set(renderDistance);
+        distanceFadeProperty().set(distanceFade);
         regionSizeXProperty().set(regionSizeX);
         regionSizeZProperty().set(regionSizeZ);
         dropOffProperty().set(dropOff);
@@ -211,6 +217,17 @@ public final class Config {
                         + "level of detail size.",
                 MIN_RENDER_DISTANCE,
                 MAX_RENDER_DISTANCE);
+    }
+
+    private static Property distanceFadeProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "distanceFade",
+                64.0D,
+                "Distance in units of 8 blocks inside the render distance over which the clouds fade out. "
+                        + "0 cuts them off hard.",
+                MIN_DISTANCE_FADE,
+                MAX_DISTANCE_FADE);
     }
 
     private static Property regionSizeXProperty() {

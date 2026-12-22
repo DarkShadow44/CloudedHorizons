@@ -78,6 +78,13 @@ public final class CloudRenderer {
     private static CloudRegion region;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
+    /**
+     * The camera position (world blocks) the mesh's distance fade was built for; the mesh is rebuilt when the camera
+     * moves a level-0 voxel away from it, or when {@link #meshChanged()} was called.
+     */
+    private static double meshCameraX;
+    private static double meshCameraZ;
+    private static boolean meshDirty = true;
 
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
@@ -124,6 +131,11 @@ public final class CloudRenderer {
         double dz = Math.max(Math.abs(camera.posZ - minZ), Math.abs(camera.posZ - maxZ));
         double dy = Math.max(Math.abs(fieldY), Math.abs(fieldY - height));
         return (float) Math.sqrt(dx * dx + dy * dy + dz * dz) + 2.0F * level.voxelSize;
+    }
+
+    /** Call after changing a setting that only affects meshing (the distance fade): the mesh is rebuilt. */
+    public static void meshChanged() {
+        meshDirty = true;
     }
 
     /** Call after changing a setting that affects the voxel field. */
@@ -203,8 +215,13 @@ public final class CloudRenderer {
             level.follow(followX, followZ);
             voxelsChanged |= level.update(morphTime, morphed, region);
         }
-        if (voxelsChanged) {
-            mesh.build();
+        boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
+                || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE;
+        if (voxelsChanged || cameraMoved || meshDirty) {
+            meshCameraX = followX;
+            meshCameraZ = followZ;
+            meshDirty = false;
+            mesh.build(followX, followZ);
         }
         morphed = false;
         return true;

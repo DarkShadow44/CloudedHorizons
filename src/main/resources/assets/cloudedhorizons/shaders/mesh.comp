@@ -3,7 +3,8 @@
 // 1 = opaque, between = translucent). Every non-empty voxel gets a face on each side whose neighbour is not opaque:
 // an opaque voxel shows through translucent neighbours, and translucent voxels are full cubes, so the opacity adds up
 // through translucent regions. Outside the level and outside the cloud region counts as empty; only the rows that
-// cross the region are dispatched.
+// cross the region are dispatched. Towards the render distance around the camera the opacity fades to 0, so the
+// clouds end at the same distance whatever the level layout (the level edges and their snapping are beyond it).
 //
 // Opaque faces go into one list per chunk of CHUNK_SIZE x CHUNK_SIZE voxel columns, in any order. Translucent faces
 // go into one list per row (layer and Z), in X order, so they can be drawn back to front (see Todo.md): the row's
@@ -33,6 +34,9 @@ uniform int uRowCommandBase; // index of the command of the level's first row
 uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
 uniform ivec4 uHole;         // the finer level's area in this level's voxels (x0, z0, x1, z1), counts as empty
 uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, z1); the rest counts as empty
+uniform vec2 uFadeCentre;    // the camera (x, z) in this level's voxels
+uniform float uFadeEnd;      // the render distance in this level's voxels: nothing is drawn beyond it
+uniform float uFadeWidth;    // the distance inside it over which the opacity fades out, in this level's voxels
 
 layout(std430, binding = 0) writeonly buffer Faces { uvec2 faces[]; };
 // DrawArraysIndirectCommand; only the vertex count is written here.
@@ -67,7 +71,11 @@ float opacity(ivec3 voxel) {
     if (any(lessThan(voxel.xz, uRegion.xy)) || any(greaterThanEqual(voxel.xz, uRegion.zw))) return 0.0;
     if (all(greaterThanEqual(voxel.xz, uHole.xy)) && all(lessThan(voxel.xz, uHole.zw))) return 0.0;
 
-    return texelFetch(uVoxels, voxel.xzy, 0).r;
+    // Horizontal distance from the camera to the voxel's centre; a fade width of 0 is a hard cut.
+    float distanceFade = clamp((uFadeEnd - distance(vec2(voxel.xz) + 0.5, uFadeCentre)) / uFadeWidth, 0.0, 1.0);
+    float alpha = texelFetch(uVoxels, voxel.xzy, 0).r * distanceFade;
+    // Below half an opacity step the voxel would be stored as 0: empty.
+    return alpha < 0.5 / 255.0 ? 0.0 : alpha;
 }
 
 void writeFaces(uint index, ivec3 voxel, int chunk, uint mask, float alpha) {

@@ -19,6 +19,8 @@ import org.lwjgl.opengl.GL40;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
+import com.cloudedhorizons.Config;
+
 /**
  * The cloud mesh, shared by all LOD levels: one face buffer, one array of draw commands and one translucent order, so
  * all levels are drawn with two draws (opaque, translucent). Each level is meshed and ordered by its own dispatches,
@@ -169,8 +171,11 @@ final class CloudMesh {
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
     }
 
-    /** Builds the face buffer and the draw commands from the levels' voxel textures (see mesh.comp). */
-    void build() {
+    /**
+     * Builds the face buffer and the draw commands from the levels' voxel textures (see mesh.comp), with the distance
+     * fade around the camera (world blocks).
+     */
+    void build(double cameraX, double cameraZ) {
         writeChunkBuffer();
         // Start both lists empty again.
         CloudRenderer.MESH_CLEAR_TIMER.begin();
@@ -186,7 +191,7 @@ final class CloudMesh {
 
         // Count the faces of each list. One workgroup per row.
         CloudRenderer.MESH_COUNT_TIMER.begin();
-        meshLevels(true);
+        meshLevels(true, cameraX, cameraZ);
         CloudRenderer.MESH_COUNT_TIMER.end();
 
         // Place the lists after each other and reset the cursors.
@@ -198,7 +203,7 @@ final class CloudMesh {
 
         // Write the faces into their lists.
         CloudRenderer.MESH_WRITE_TIMER.begin();
-        meshLevels(false);
+        meshLevels(false, cameraX, cameraZ);
         // The faces are read by the vertex shader, the draw commands by the indirect draws.
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_COMMAND_BARRIER_BIT);
         CloudRenderer.MESH_WRITE_TIMER.end();
@@ -210,7 +215,7 @@ final class CloudMesh {
     }
 
     /** One mesh.comp pass (count or write) over every level, each into its ranges of the shared buffers. */
-    private void meshLevels(boolean count) {
+    private void meshLevels(boolean count, double cameraX, double cameraZ) {
         for (int i = 0; i < levels.length; i++) {
             CloudLodLevel level = levels[i];
             // Compiled for the level's size.
@@ -223,6 +228,17 @@ final class CloudMesh {
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowOffsetBase"), rowOffsetBases[i]);
             setHole(meshProgram, i);
+            GL20.glUniform2f(
+                    GL20.glGetUniformLocation(meshProgram, "uFadeCentre"),
+                    (float) ((cameraX - level.originX) / level.voxelSize),
+                    (float) ((cameraZ - level.originZ) / level.voxelSize));
+            float blocksPerVoxel = (float) level.voxelSize / CloudLodLevel.VOXEL_SIZE;
+            GL20.glUniform1f(
+                    GL20.glGetUniformLocation(meshProgram, "uFadeEnd"),
+                    Config.renderDistance / blocksPerVoxel);
+            GL20.glUniform1f(
+                    GL20.glGetUniformLocation(meshProgram, "uFadeWidth"),
+                    Math.max(1e-6F, (float) Config.distanceFade / blocksPerVoxel));
             GL20.glUniform4i(
                     GL20.glGetUniformLocation(meshProgram, "uRegion"),
                     level.regionX0(),

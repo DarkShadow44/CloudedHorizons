@@ -56,12 +56,12 @@ same change. Details that only matter inside one file belong in that file's comm
   two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.lodSize`
   (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.renderDistance` (how far the clouds
   reach from the camera in units, 32..3840, default 512 = 4096 blocks, whatever the LOD size; see Rendering),
-  `clouds.regionSizeX`/`regionSizeZ` (size of the
-  cloud region in units, 32..8192, default 1024 = 8192 blocks; see Rendering), `clouds.lodCentreOrigin` (debug: keep the
-  LOD levels on the world origin instead of following the camera, default false), `clouds.dropOff` (fade width inside
-  the region's edge in units, 0..1024, default 32, 0 = hard cut; see Rendering), `clouds.psrdNoise` (the noise of all
-  layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()` writes
-  them back, together with the cloud type.
+  `clouds.distanceFade` (fade width inside the render distance in units, 0..1024, default 64 = 512 blocks, 0 = hard
+  cut), `clouds.regionSizeX`/`regionSizeZ` (size of the cloud region in units, 32..8192, default 1024 = 8192 blocks; see
+  Rendering), `clouds.lodCentreOrigin` (debug: keep the LOD levels on the world origin instead of following the camera,
+  default false), `clouds.dropOff` (fade width inside the region's edge in units, 0..1024, default 32, 0 = hard cut; see
+  Rendering), `clouds.psrdNoise` (the noise of all layers, see Rendering; default true) and `clouds.seed` (default 0;
+  set with `/clouds seed`). `Config.save()` writes them back, together with the cloud type.
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
   now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
   missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
@@ -76,12 +76,13 @@ same change. Details that only matter inside one file belong in that file's comm
   at most once per second and when the screen closes. Rows: softness, height ("Cloud Y"), the noise button, the
   interpolation ticks ("Interp."), the LOD size and the render distance ("Distance"; both global, they recreate all
   levels, so they are applied at most twice a second, also while a slider is held, and when the screen closes), the
-  region size ("Size X", "Size Z", applied right away; "Radius", temporary for testing, sets both to twice its value),
-  the drop-off ("Drop-off", regenerates the field), cutoff (cloud type). Below them, a layer bar (a button per layer
-  selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-" removes the selected one;
-  the screen is reopened after each) and the selected layer's rows. "Import" and "Export" in the title row
-  (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs starting
-  in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom row.
+  distance fade ("Dist. fade", only remeshes through `CloudRenderer.meshChanged()`), the region size ("Size X", "Size
+  Z", applied right away; "Radius", temporary for testing, sets both to twice its value), the drop-off ("Drop-off",
+  regenerates the field), cutoff (cloud type). Below them, a layer bar (a button per layer selects it, "+" adds one
+  octave finer: half the scale and multiplier of the last layer, "-" removes the selected one; the screen is reopened
+  after each) and the selected layer's rows. "Import" and "Export" in the title row (`client/CloudTypeFiles`) read or
+  write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next
+  to `default.json`; the result shows in the bottom row.
 - `client/CloudPreviewWidget`: the preview, a view of the clouds drawn by `CloudRenderer.renderPreview` into the
   widget's rectangle (viewport and scissor from the GUI transform): Minecraft's plains sky at noon (0x78A7FF), white
   clouds, a camera orbiting the centre of the cloud region (the part the coarsest level covers) in field coordinates.
@@ -122,22 +123,23 @@ A LOD level L (`new CloudLodLevel(L, size)`) has voxels of 2^L units (`VOXEL_SIZ
 columns, `Config.lodSize` chunks per side (`clouds.lodSize`, 4..32, default 8: 256 x 256 columns), and `HEIGHT_UNITS /
 2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a multiple of 4, so levels 0 to 3. Each
 level is twice as wide as the one before. The clouds reach the same distance whatever the LOD size
-(`Config.renderDistance`, `CloudRenderer.levelChunks`): there are as many levels as are needed for the coarsest to
-reach it (at most 4), and the last level is then sized to the distance instead of the LOD size, stretched where the
-levels fall short and shrunk where they overshoot: one chunk more than the distance on each side, since its centre can
-be a chunk off the camera; at least enough to contain the finer level, at most 32 chunks (another level is added if it
-needs more; beyond level 3 the distance is cut short). With the defaults: levels 0 to 2, 2048 / 4096 / 10240 blocks
-wide. The last level can therefore have another size than the others: `CloudMesh` keeps per-level bases for chunks,
-rows and row offsets, and `mesh.comp`/`order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`,
-one pair shared by the levels of the LOD size). The region does not change the levels: where it is larger than the
-coarsest level, the clouds end at the level's edge. When `Config.lodSize` or `Config.renderDistance` changes, it frees
-the levels and the mesh and creates them again on the next frame. The levels follow the player
-(`CloudLodLevel.follow`, every frame before the update): each level's centre snaps to the nearest multiple of two of its
-own chunks (level 0: 512 blocks at the default size), so the player is always inside level 0, and the finer level, which
-snaps to single chunks of the coarser one, is always inside it and made of whole coarser voxels. A level that moves is
-generated again from scratch (for now; next: only the chunks that enter it), and `CloudMesh.build` rewrites the chunk
-records every build. Without a world, or with the debug setting `clouds.lodCentreOrigin`, the levels stay centred on the
-world origin. Their bottom is at `Config.cloudHeight`. The size reaches `mesh.comp` and `order.comp` as `#define SIZE`
+(`Config.renderDistance`, `CloudRenderer.levelChunks`): there are as many levels as are needed for the coarsest to reach
+it (at most 4), and the last level is then sized to the distance instead of the LOD size, stretched where the levels
+fall short and shrunk where they overshoot: one chunk more than the distance on each side, since its centre can be a
+chunk off the camera; at least enough to contain the finer level, at most 32 chunks (another level is added if it needs
+more; beyond level 3 the distance is cut short). With the defaults: levels 0 to 2, 2048 / 4096 / 10240 blocks wide. The
+last level can therefore have another size than the others: `CloudMesh` keeps per-level bases for chunks, rows and row
+offsets, and `mesh.comp`/`order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`, one pair
+shared by the levels of the LOD size). The region does not change the levels. The clouds end at the render distance, not
+at the last level's edge: the mesher fades their opacity out towards it (see Meshing), so the edge and its snapping,
+beyond the distance, never show. When `Config.lodSize` or `Config.renderDistance` changes, it frees the levels and the
+mesh and creates them again on the next frame. The levels follow the player (`CloudLodLevel.follow`, every frame before
+the update): each level's centre snaps to the nearest multiple of two of its own chunks (level 0: 512 blocks at the
+default size), so the player is always inside level 0, and the finer level, which snaps to single chunks of the coarser
+one, is always inside it and made of whole coarser voxels. A level that moves is generated again from scratch (for now;
+next: only the chunks that enter it), and `CloudMesh.build` rewrites the chunk records every build. Without a world, or
+with the debug setting `clouds.lodCentreOrigin`, the levels stay centred on the world origin. Their bottom is at
+`Config.cloudHeight`. The size reaches `mesh.comp` and `order.comp` as `#define SIZE`
 (`Shaders.createComputeProgramWithDefines`, recompiled with the levels), since the mesher's workgroup is one row (so at
 most 1024 columns, 32 chunks); the layers, origin and voxel size are uniforms (`uLayers`, `uOriginUnits`,
 `uVoxelUnits`). A level's hole is the area of the next finer level: its voxels count as empty for meshing (`uHole` in
@@ -165,10 +167,15 @@ most 1024 columns, 32 chunks); the layers, origin and voxel size are uniforms (`
    `java.util.Random(Config.seed)`, whose sequence the Java specification fixes. So the same seed, morph time and
    position always give the same clouds (up to float differences between GPUs).
 2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour (outside
-   the level and the region counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels
-   are full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
-   inside the chunk, direction and the opacity byte. Faces are stored, not rebuilt per frame: drawing then costs per
-   visible face instead of per voxel, and meshing only runs when the field changes.
+   the level and the region counts as empty). Towards the render distance the opacity fades out: each voxel's opacity is
+   scaled by `clamp((renderDistance - d) / distanceFade, 0, 1)`, with `d` the horizontal distance from the camera to the
+   voxel's centre (`uFadeCentre`, `uFadeEnd`, `uFadeWidth`, in the level's voxels), so near the edge opaque voxels
+   become translucent and beyond it empty. It is an opacity fade at meshing, not a noise fade at generation, so moving
+   the camera only remeshes: `CloudRenderer` rebuilds the mesh when the camera is a level-0 voxel (8 blocks) away from
+   where it was built, besides when the voxels change. Opaque voxels show through translucent neighbours, and
+   translucent voxels are full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk
+   index, voxel position inside the chunk, direction and the opacity byte. Faces are stored, not rebuilt per frame:
+   drawing then costs per visible face instead of per voxel, and meshing only runs when the field changes.
    - The field is split into chunks of 32 x 32 voxel columns (`CHUNK_SIZE`). Opaque faces go into one list per
      chunk, in any order. Translucent faces go into one list per row of voxels along X (one per layer and Z, 16384),
      in X order, so they can be drawn back to front (step 3). Each list has its own

@@ -49,6 +49,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double SLIDER_MAX_FADE = 16.0D;
     /** Today's field is 32 units high. */
     private static final double SLIDER_MAX_BAND = 32.0D;
+    /** The text field accepts up to {@link Config#MAX_DISTANCE_FADE}. */
+    private static final double SLIDER_MAX_DISTANCE_FADE = 256.0D;
     /** The text field accepts up to {@link Config#MAX_DROP_OFF}. */
     private static final double SLIDER_MAX_DROP_OFF = 256.0D;
 
@@ -153,6 +155,19 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         Config.MAX_RENDER_DISTANCE,
                         () -> pendingRenderDistance,
                         this::setRenderDistance));
+        addRow(
+                panel,
+                "Dist. fade",
+                doubleField(
+                        () -> Config.distanceFade,
+                        this::setDistanceFade,
+                        Config.MIN_DISTANCE_FADE,
+                        Config.MAX_DISTANCE_FADE),
+                slider(
+                        Config.MIN_DISTANCE_FADE,
+                        SLIDER_MAX_DISTANCE_FADE,
+                        () -> Config.distanceFade,
+                        v -> setDistanceFade(Math.round(v))));
         addRow(
                 panel,
                 "Size X",
@@ -384,6 +399,13 @@ public final class CloudConfigScreen extends CustomModularScreen {
      */
     private void setRenderDistance(double units) {
         pendingRenderDistance = (int) Math.round(units);
+    }
+
+    /** Fade width in units inside the render distance; only remeshes. */
+    private void setDistanceFade(double units) {
+        Config.distanceFade = units;
+        CloudRenderer.meshChanged();
+        dirty = true;
     }
 
     /** Chunks per side of each LOD level; applied at most twice a second (see {@link #pendingLodSize}). */
