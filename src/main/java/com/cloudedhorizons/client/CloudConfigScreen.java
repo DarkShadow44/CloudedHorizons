@@ -52,10 +52,10 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
     /**
-     * Softness, height, noise, interpolation ticks, LOD size, the region size along X and Z, cutoff, the layer bar,
-     * the selected layer's nine rows and the status row.
+     * Softness, height, noise, interpolation ticks, LOD size, the region size along X and Z, the region radius, cutoff,
+     * the layer bar, the selected layer's nine rows and the status row.
      */
-    private static final int ROWS = 19;
+    private static final int ROWS = 20;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
     private static final int NOISE_BUTTON_WIDTH = 161;
@@ -156,6 +156,20 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         Config.MAX_REGION_SIZE,
                         () -> Config.regionSizeZ,
                         v -> setRegionSize(Config.regionSizeX, v)));
+        // Temporary, for testing: sets both sizes to twice the radius (a square region).
+        addRow(
+                panel,
+                "Radius",
+                doubleField(
+                        () -> Config.regionSizeX / 2,
+                        v -> setRegionSize(2 * v, 2 * v),
+                        Config.MIN_REGION_SIZE / 2,
+                        Config.MAX_REGION_SIZE / 2),
+                slider(
+                        Config.MIN_REGION_SIZE / 2,
+                        Config.MAX_REGION_SIZE / 2,
+                        () -> Config.regionSizeX / 2,
+                        v -> setRegionSize(2 * Math.round(v), 2 * Math.round(v))));
         addRow(
                 panel,
                 "Cutoff",
