@@ -60,6 +60,8 @@ final class CloudLodLevel {
 
     /** Set when a setting of the field changes; the snapshots are generated again before the field is drawn next. */
     private boolean dirty = true;
+    /** Set when the level moved; the next {@link #update} interpolates and reports changed voxels. */
+    private boolean moved;
     /** The region of the last {@link #update}; null before the first. */
     private CloudRegion region;
     /**
@@ -159,7 +161,13 @@ final class CloudLodLevel {
     /**
      * Moves the level so its centre is the multiple of two of its chunks nearest to the camera (world blocks). The
      * finer level snaps to single chunks of this one, so its area (this level's hole) is always made of whole voxels of
-     * this level and inside it. A level that moves is generated again from scratch on the next {@link #update}.
+     * this level and inside it.
+     * <p>
+     * The textures are addressed by world voxel modulo the level size (see {@link #wrapX}), so the voxels that stay
+     * inside the level keep their texels, and the ones that enter take the texels of the ones that left. So a move only
+     * generates the entering area (at most a strip along X and one along Z), in all three snapshots; the third one
+     * completely, which is cheap for a strip. Its row-by-row progress moves with the level. A move by a whole level or
+     * more, or one before the level has been generated, starts from scratch on the next {@link #update}.
      */
     void follow(double cameraX, double cameraZ) {
         int snap = 2 * CHUNK_SIZE * voxelSize;
@@ -169,11 +177,53 @@ final class CloudLodLevel {
         if (x == originX && z == originZ) {
             return;
         }
+        int shiftX = (x - originX) / voxelSize;
+        int shiftZ = (z - originZ) / voxelSize;
+        // The generated area before the move, in the level's voxels after it.
+        int oldX0 = activeX0 - shiftX;
+        int oldZ0 = activeZ0 - shiftZ;
+        int oldX1 = activeX1 - shiftX;
+        int oldZ1 = activeZ1 - shiftZ;
         originX = x;
         originZ = z;
         chunks = createChunks();
-        // The region covers other voxels now; update() sets them again and generates from scratch.
-        region = null;
+        if (region == null || dirty || Math.abs(shiftX) >= size || Math.abs(shiftZ) >= size) {
+            // update() sets the region again and generates from scratch.
+            region = null;
+            return;
+        }
+        // Shifts are whole pairs of chunks, so the generated area stays aligned to the generator's workgroups.
+        setRegionRects(region);
+        nextRows = Math.max(activeZ0, Math.min(activeZ1, nextRows - shiftZ));
+        CloudRenderer.GENERATE_TIMER.begin();
+        generateEntering(oldX0, oldZ0, oldX1, oldZ1);
+        CloudRenderer.GENERATE_TIMER.end();
+        moved = true;
+    }
+
+    /**
+     * Generates the part of the generated area outside the old one (in the level's voxels), in all three snapshots:
+     * above and below the overlap the full width, beside it the overlap's rows.
+     */
+    private void generateEntering(int oldX0, int oldZ0, int oldX1, int oldZ1) {
+        int x0 = Math.max(activeX0, oldX0);
+        int z0 = Math.max(activeZ0, oldZ0);
+        int x1 = Math.min(activeX1, oldX1);
+        int z1 = Math.min(activeZ1, oldZ1);
+        if (x1 <= x0 || z1 <= z0) {
+            generateInAllSnapshots(activeX0, activeZ0, activeX1, activeZ1);
+            return;
+        }
+        generateInAllSnapshots(activeX0, activeZ0, activeX1, z0);
+        generateInAllSnapshots(activeX0, z1, activeX1, activeZ1);
+        generateInAllSnapshots(activeX0, z0, x0, z1);
+        generateInAllSnapshots(x1, z0, activeX1, z1);
+    }
+
+    private void generateInAllSnapshots(int x0, int z0, int x1, int z1) {
+        generate(noiseFromTexture, fromMorphTime, x0, z0, x1, z1);
+        generate(noiseToTexture, toMorphTime, x0, z0, x1, z1);
+        generate(noiseNextTexture, nextMorphTime, x0, z0, x1, z1);
     }
 
     /**
@@ -186,7 +236,8 @@ final class CloudLodLevel {
         if (!newRegion.equals(region)) {
             setRegion(newRegion);
         }
-        boolean voxelsChanged = dirty || morphed;
+        boolean voxelsChanged = dirty || morphed || moved;
+        moved = false;
         if (dirty) {
             startSnapshots();
         } else if (morphed) {
@@ -204,6 +255,12 @@ final class CloudLodLevel {
     /** Sets the voxels inside the region and the generated area (see {@link #regionX0}); generates from scratch. */
     private void setRegion(CloudRegion newRegion) {
         region = newRegion;
+        setRegionRects(newRegion);
+        dirty = true;
+    }
+
+    /** Sets the voxels inside the region and the generated area for the level's current origin. */
+    private void setRegionRects(CloudRegion newRegion) {
         regionX0 = regionStart(newRegion.minX, originX);
         regionZ0 = regionStart(newRegion.minZ, originZ);
         regionX1 = Math.max(regionX0, regionStart(newRegion.maxX(), originX));
@@ -212,7 +269,6 @@ final class CloudLodLevel {
         activeZ0 = regionZ0 / 8 * 8;
         activeX1 = (regionX1 + 7) / 8 * 8;
         activeZ1 = (regionZ1 + 7) / 8 * 8;
-        dirty = true;
     }
 
     /**
@@ -239,6 +295,18 @@ final class CloudLodLevel {
 
     int regionZ1() {
         return regionZ1;
+    }
+
+    /**
+     * The texel of the level's voxel 0 along X and Z: the textures are addressed by world voxel modulo the level size,
+     * so voxel i is at texel (i + wrap) mod size (see {@link #follow}).
+     */
+    int wrapX() {
+        return Math.floorMod(originX / voxelSize, size);
+    }
+
+    int wrapZ() {
+        return Math.floorMod(originZ / voxelSize, size);
     }
 
     /** The voxel texture, R8, layout (x, z, y), read by the mesher. */
@@ -275,8 +343,8 @@ final class CloudLodLevel {
         toMorphTime = fromMorphTime + step;
         nextMorphTime = toMorphTime + step;
         CloudRenderer.GENERATE_TIMER.begin();
-        generate(noiseFromTexture, fromMorphTime, activeZ0, activeZ1);
-        generate(noiseToTexture, toMorphTime, activeZ0, activeZ1);
+        generateRows(noiseFromTexture, fromMorphTime, activeZ0, activeZ1);
+        generateRows(noiseToTexture, toMorphTime, activeZ0, activeZ1);
         CloudRenderer.GENERATE_TIMER.end();
         nextRows = activeZ0;
     }
@@ -297,7 +365,7 @@ final class CloudLodLevel {
         CloudRenderer.GENERATE_TIMER.begin();
         while (factor >= 1.0D) {
             // Finish the third snapshot and move on by one; the old first one is free for the new third.
-            generate(noiseNextTexture, nextMorphTime, nextRows, activeZ1);
+            generateRows(noiseNextTexture, nextMorphTime, nextRows, activeZ1);
             int texture = noiseFromTexture;
             noiseFromTexture = noiseToTexture;
             noiseToTexture = noiseNextTexture;
@@ -310,7 +378,7 @@ final class CloudLodLevel {
         }
         // Whole workgroups of rows (8, see generate.comp).
         int rows = Math.min(activeZ1, activeZ0 + (int) Math.ceil(factor * (activeZ1 - activeZ0) / 8.0D) * 8);
-        generate(noiseNextTexture, nextMorphTime, nextRows, rows);
+        generateRows(noiseNextTexture, nextMorphTime, nextRows, rows);
         nextRows = Math.max(nextRows, rows);
         CloudRenderer.GENERATE_TIMER.end();
     }
@@ -319,8 +387,16 @@ final class CloudLodLevel {
      * Writes the noise snapshot for a morph time into a noise texture, for the Z rows from {@code firstRow} up to (not
      * including) {@code endRow}, both multiples of 8 (see generate.comp), and the generated X range.
      */
-    private void generate(int texture, double snapshotMorphTime, int firstRow, int endRow) {
-        if (endRow <= firstRow || activeX1 <= activeX0) {
+    private void generateRows(int texture, double snapshotMorphTime, int firstRow, int endRow) {
+        generate(texture, snapshotMorphTime, activeX0, firstRow, activeX1, endRow);
+    }
+
+    /**
+     * Writes the noise snapshot for a morph time into a noise texture, for the level's voxels (x0, z0) up to (not
+     * including) (x1, z1), all multiples of 8 (see generate.comp).
+     */
+    private void generate(int texture, double snapshotMorphTime, int x0, int z0, int x1, int z1) {
+        if (x1 <= x0 || z1 <= z0) {
             return;
         }
         int program = CloudRenderer.generateProgram;
@@ -329,7 +405,9 @@ final class CloudLodLevel {
         GL20.glUseProgram(program);
         float noiseTime = (float) CloudRenderer.noiseTime(snapshotMorphTime);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uTime"), noiseTime);
-        GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), activeX0, firstRow);
+        GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), x0, z0);
+        GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
+        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         GL20.glUniform2f(
                 GL20.glGetUniformLocation(program, "uOriginUnits"),
                 (float) originX / VOXEL_SIZE,
@@ -372,7 +450,7 @@ final class CloudLodLevel {
                     (float) layer.fadeBottom,
                     (float) layer.fadeTop);
         }
-        GL43.glDispatchCompute((activeX1 - activeX0) / 8, (endRow - firstRow) / 8, layers / 4);
+        GL43.glDispatchCompute((x1 - x0) / 8, (z1 - z0) / 8, layers / 4);
         // The noise is read by interpolate.comp through imageLoad.
         GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
@@ -392,6 +470,8 @@ final class CloudLodLevel {
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) Config.cloudType.cutoff);
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), activeX0, activeZ0);
+        GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
+        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         GL43.glDispatchCompute((activeX1 - activeX0) / 8, (activeZ1 - activeZ0) / 8, layers / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);

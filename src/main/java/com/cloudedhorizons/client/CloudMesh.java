@@ -228,6 +228,7 @@ final class CloudMesh {
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowOffsetBase"), rowOffsetBases[i]);
             setHole(meshProgram, i);
+            GL20.glUniform2i(GL20.glGetUniformLocation(meshProgram, "uWrap"), level.wrapX(), level.wrapZ());
             GL20.glUniform2f(
                     GL20.glGetUniformLocation(meshProgram, "uFadeCentre"),
                     (float) ((cameraX - level.originX) / level.voxelSize),

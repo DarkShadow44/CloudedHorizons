@@ -136,14 +136,20 @@ beyond the distance, never show. When `Config.lodSize` or `Config.renderDistance
 mesh and creates them again on the next frame. The levels follow the player (`CloudLodLevel.follow`, every frame before
 the update): each level's centre snaps to the nearest multiple of two of its own chunks (level 0: 512 blocks at the
 default size), so the player is always inside level 0, and the finer level, which snaps to single chunks of the coarser
-one, is always inside it and made of whole coarser voxels. A level that moves is generated again from scratch (for now;
-next: only the chunks that enter it), and `CloudMesh.build` rewrites the chunk records every build. Without a world, or
-with the debug setting `clouds.lodCentreOrigin`, the levels stay centred on the world origin. Their bottom is at
-`Config.cloudHeight`. The size reaches `mesh.comp` and `order.comp` as `#define SIZE`
-(`Shaders.createComputeProgramWithDefines`, recompiled with the levels), since the mesher's workgroup is one row (so at
-most 1024 columns, 32 chunks); the layers, origin and voxel size are uniforms (`uLayers`, `uOriginUnits`,
-`uVoxelUnits`). A level's hole is the area of the next finer level: its voxels count as empty for meshing (`uHole` in
-`mesh.comp`), so every place is drawn by exactly one level, and the finer level draws it.
+one, is always inside it and made of whole coarser voxels. The level's textures are addressed by world voxel modulo the
+level size (`CloudLodLevel.wrapX`/`wrapZ`, `uWrap` in `generate.comp`, `interpolate.comp` and `mesh.comp`), so when a
+level moves, the voxels that stay inside keep their texels and the entering ones take the texels of the ones that left:
+only the entering area (at most a strip along X and one along Z, 2 chunks wide) is generated, in all three snapshots,
+the third one completely (its row-by-row progress moves with the level). A move by a whole level or more, or before the
+level was first generated, starts from scratch. Everything else works in the level's own voxel positions (0..size-1);
+only the texture addresses wrap, so the mesher's "outside the level is empty" test and the faces' positions are
+unaffected. `CloudMesh.build` rewrites the chunk records every build. Without a world, or with the debug setting
+`clouds.lodCentreOrigin`, the levels stay centred on the world origin. Their bottom is at `Config.cloudHeight`. The size
+reaches `mesh.comp` and `order.comp` as `#define SIZE` (`Shaders.createComputeProgramWithDefines`, recompiled with the
+levels), since the mesher's workgroup is one row (so at most 1024 columns, 32 chunks); the layers, origin and voxel size
+are uniforms (`uLayers`, `uOriginUnits`, `uVoxelUnits`). A level's hole is the area of the next finer level: its voxels
+count as empty for meshing (`uHole` in `mesh.comp`), so every place is drawn by exactly one level, and the finer level
+draws it.
 
 1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
    summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows of the region's

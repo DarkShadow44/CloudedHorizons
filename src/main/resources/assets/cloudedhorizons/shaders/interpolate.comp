@@ -13,10 +13,13 @@ layout(binding = 2, r8) uniform writeonly image3D uVoxels;
 uniform float uFactor;   // 0 = uNoiseFrom, 1 = uNoiseTo
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
 uniform float uCutoff;   // voxel is opaque where the summed noise is above this
-uniform ivec2 uOffset;   // first column (x, z) of this dispatch
+uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's voxels
+uniform ivec2 uWrap;     // texel of the level's voxel 0 (see generate.comp)
+uniform int uSize;       // the level's size in voxels along X and Z
 
 void main() {
-    ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y)
+    ivec3 voxel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y) in the level
+    ivec3 texel = ivec3((voxel.xy + uWrap) % uSize, voxel.z);
     float noise = mix(imageLoad(uNoiseFrom, texel).r, imageLoad(uNoiseTo, texel).r, uFactor);
     float opacity = 0.0;
     if (noise > uCutoff) {

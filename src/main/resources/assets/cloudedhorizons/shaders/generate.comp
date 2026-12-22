@@ -17,7 +17,9 @@ float snoise3(vec3 v, float alpha); // noise.glsl
 uniform float uTime;     // advanced to morph the clouds: the 4D noise's fourth axis, or psrdnoise's rotation in radians
 uniform bool uPsrdNoise; // psrdnoise instead of 4D simplex noise, for all layers
 uniform vec3 uSeedOffset; // from the seed: where in the noise the clouds come from, the same for all layers
-uniform ivec2 uOffset;   // first column (x, z) of this dispatch
+uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's voxels
+uniform ivec2 uWrap;     // texel of the level's voxel 0: textures are addressed by world voxel modulo the level size
+uniform int uSize;       // the level's size in voxels along X and Z
 
 const int MAX_NOISE_LAYERS = 8; // must match CloudType.MAX_NOISE_LAYERS
 uniform int uNoiseLayers;
@@ -32,9 +34,10 @@ uniform vec4 uRegionUnits; // the cloud region in units (min x, min z, max x, ma
 uniform float uDropOff;    // fall-off in units inside the region's edge
 
 void main() {
-    ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y)
+    ivec3 voxel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y) in the level
+    ivec3 texel = ivec3((voxel.xy + uWrap) % uSize, voxel.z);
     // Voxel centre in world units (x, y, z); the level's origin is a whole number of its voxels.
-    vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(texel.xzy) + 0.5) * uVoxelUnits;
+    vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(voxel.xzy) + 0.5) * uVoxelUnits;
     float noise = 0.0;
     float minimum = 0.0;
     for (int i = 0; i < uNoiseLayers; i++) {
