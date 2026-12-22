@@ -9,14 +9,15 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 
+import com.cloudedhorizons.CloudRegion;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
 
 /**
  * GPU cloud renderer (needs OpenGL 4.3), the entry from the mixins. Owns what all LOD levels share: the programs, the
  * morph time and the GPU timers, and the levels ({@link CloudLodLevel}) with their mesh ({@link CloudMesh}), created on
- * the first frame: as many levels as are needed to reach {@link #REACH} blocks from the world origin, where the levels
- * are centred for now.
+ * the first frame: as many levels as are needed to cover the cloud region ({@link CloudRegion}) from the world origin,
+ * where the levels are centred for now.
  */
 public final class CloudRenderer {
 
@@ -37,14 +38,14 @@ public final class CloudRenderer {
     static int meshScanProgram;
     static int orderProgram;
     static int drawProgram;
-    /** How far the clouds reach from the centre, in blocks: 256 Minecraft chunks. */
-    private static final int REACH = 4096;
     /** At most 4 levels: level 3 has 4 layers, the fewest the generator's workgroups allow. */
     private static final int MAX_LEVELS = 4;
     /** The LOD levels, finest first (index = level); null until the first frame. */
     private static CloudLodLevel[] levels;
     /** The {@link Config#lodSize} the levels were created for; they are recreated when it changes. */
     private static int levelSize;
+    /** The cloud region of the current frame, from the config; null until the first frame. */
+    private static CloudRegion region;
     /** The mesh of all levels; null until the first frame. */
     private static CloudMesh mesh;
 
@@ -62,8 +63,9 @@ public final class CloudRenderer {
 
     /**
      * The far plane the world projection needs so that no cloud is clipped: the distance from the camera to the
-     * coarsest level's farthest corner, plus a margin for the camera's movement within the frame (the projection is set
-     * up from the entity's tick position, not the interpolated one). 0 when the clouds are off.
+     * farthest corner of the part of the region the coarsest level covers, plus a margin for the camera's movement
+     * within the frame (the projection is set up from the entity's tick position, not the interpolated one). 0 when the
+     * clouds are off.
      */
     public static float getRequiredFarPlane() {
         EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
@@ -71,13 +73,15 @@ public final class CloudRenderer {
         if (!Config.enabled || failed || camera == null || level == null) {
             return 0.0F;
         }
-        double fieldX = camera.posX - level.originX;
-        double fieldZ = camera.posZ - level.originZ;
+        int width = level.size * level.voxelSize;
+        int minX = Math.max(level.originX, region.minX * CloudLodLevel.VOXEL_SIZE);
+        int minZ = Math.max(level.originZ, region.minZ * CloudLodLevel.VOXEL_SIZE);
+        int maxX = Math.min(level.originX + width, region.maxX() * CloudLodLevel.VOXEL_SIZE);
+        int maxZ = Math.min(level.originZ + width, region.maxZ() * CloudLodLevel.VOXEL_SIZE);
         double fieldY = camera.posY - Config.cloudHeight;
         int height = CloudLodLevel.HEIGHT_UNITS * CloudLodLevel.VOXEL_SIZE;
-        double width = (double) level.size * level.voxelSize;
-        double dx = Math.max(Math.abs(fieldX), Math.abs(fieldX - width));
-        double dz = Math.max(Math.abs(fieldZ), Math.abs(fieldZ - width));
+        double dx = Math.max(Math.abs(camera.posX - minX), Math.abs(camera.posX - maxX));
+        double dz = Math.max(Math.abs(camera.posZ - minZ), Math.abs(camera.posZ - maxZ));
         double dy = Math.max(Math.abs(fieldY), Math.abs(fieldY - height));
         return (float) Math.sqrt(dx * dx + dy * dy + dz * dz) + 2.0F * level.voxelSize;
     }
@@ -112,7 +116,8 @@ public final class CloudRenderer {
                     return;
                 }
             }
-            if (levels == null || levelSize != Config.lodSize) {
+            region = CloudRegion.centred(Config.regionSizeX, Config.regionSizeZ);
+            if (levels == null || levelSize != Config.lodSize || levels.length != levelCount(region)) {
                 try {
                     createLevels();
                 } catch (RuntimeException e) {
@@ -123,7 +128,7 @@ public final class CloudRenderer {
             }
             boolean voxelsChanged = false;
             for (CloudLodLevel level : levels) {
-                voxelsChanged |= level.update(morphTime, morphed);
+                voxelsChanged |= level.update(morphTime, morphed, region);
             }
             if (voxelsChanged) {
                 mesh.build();
@@ -157,10 +162,8 @@ public final class CloudRenderer {
     }
 
     /**
-     * (Re)creates the levels and the mesh for {@link Config#lodSize} chunks per level, with the programs that are
-     * compiled for the level size (mesh.comp, order.comp). Each level is twice as wide as the one before; there are as
-     * many as are needed for the coarsest to reach {@link #REACH} from its centre, at most up to level 3 (the coarsest
-     * level with whole workgroups of layers).
+     * (Re)creates the levels and the mesh for {@link Config#lodSize} chunks per level and the {@link #region}, with
+     * the programs that are compiled for the level size (mesh.comp, order.comp).
      */
     private static void createLevels() {
         if (levels != null) {
@@ -176,15 +179,31 @@ public final class CloudRenderer {
         String defines = "#define SIZE " + size + "\n";
         meshProgram = Shaders.createComputeProgramWithDefines(defines, "mesh.comp");
         orderProgram = Shaders.createComputeProgramWithDefines(defines, "order.comp");
-        int count = 1;
-        while (count < MAX_LEVELS && size * (CloudLodLevel.VOXEL_SIZE << (count - 1)) / 2 < REACH) {
-            count++;
-        }
+        int count = levelCount(region);
         levels = new CloudLodLevel[count];
         for (int i = 0; i < count; i++) {
             levels[i] = new CloudLodLevel(i, size);
         }
         mesh = new CloudMesh(levels);
+    }
+
+    /**
+     * The levels needed for the region with {@link Config#lodSize} chunks per level: each level is twice as wide as the
+     * one before, and there are as many as are needed for the coarsest to cover the region from its centre (the world
+     * origin), at most up to level 3 (the coarsest level with whole workgroups of layers). A region larger than that is
+     * cut off at the coarsest level's edge.
+     */
+    private static int levelCount(CloudRegion region) {
+        int size = Config.lodSize * CloudLodLevel.CHUNK_SIZE;
+        int reachUnits = Math.max(
+                Math.max(Math.abs(region.minX), Math.abs(region.maxX())),
+                Math.max(Math.abs(region.minZ), Math.abs(region.maxZ())));
+        int reach = reachUnits * CloudLodLevel.VOXEL_SIZE;
+        int count = 1;
+        while (count < MAX_LEVELS && size * (CloudLodLevel.VOXEL_SIZE << (count - 1)) / 2 < reach) {
+            count++;
+        }
+        return count;
     }
 
     /**

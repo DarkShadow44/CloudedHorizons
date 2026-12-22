@@ -11,6 +11,7 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL42;
 import org.lwjgl.opengl.GL43;
 
+import com.cloudedhorizons.CloudRegion;
 import com.cloudedhorizons.CloudType;
 import com.cloudedhorizons.Config;
 import com.cloudedhorizons.NoiseLayer;
@@ -56,6 +57,24 @@ final class CloudLodLevel {
 
     /** Set when a setting of the field changes; the snapshots are generated again before the field is drawn next. */
     private boolean dirty = true;
+    /** The region of the last {@link #update}; null before the first. */
+    private CloudRegion region;
+    /**
+     * The voxels of the level inside the region, in voxels (x0, z0) to (x1, z1) exclusive: those whose centre is inside
+     * it. Only these are meshed; the others count as empty (see mesh.comp).
+     */
+    private int regionX0;
+    private int regionZ0;
+    private int regionX1;
+    private int regionZ1;
+    /**
+     * The same area rounded out to whole generator workgroups (8 x 8 columns): only these voxels are generated and
+     * interpolated; the rest of the textures is never written.
+     */
+    private int activeX0;
+    private int activeZ0;
+    private int activeX1;
+    private int activeZ1;
     /** The morph time of the last {@link #update}. */
     private double morphTime;
     /** Voxel field, R8, layout (x, z, y). */
@@ -135,12 +154,15 @@ final class CloudLodLevel {
     }
 
     /**
-     * Brings the level up to the morph time before it is drawn: after a setting changed, generates the snapshots from
-     * scratch; after the morph time advanced ({@code morphed}), continues the snapshots. Either way, the voxels are
-     * interpolated. Returns whether they changed, so the mesh must be rebuilt.
+     * Brings the level up to the morph time before it is drawn: after a setting or the region changed, generates the
+     * snapshots from scratch; after the morph time advanced ({@code morphed}), continues the snapshots. Either way, the
+     * voxels are interpolated. Returns whether they changed, so the mesh must be rebuilt.
      */
-    boolean update(double time, boolean morphed) {
+    boolean update(double time, boolean morphed, CloudRegion newRegion) {
         morphTime = time;
+        if (!newRegion.equals(region)) {
+            setRegion(newRegion);
+        }
         boolean voxelsChanged = dirty || morphed;
         if (dirty) {
             startSnapshots();
@@ -154,6 +176,46 @@ final class CloudLodLevel {
             CloudRenderer.INTERPOLATE_TIMER.end();
         }
         return voxelsChanged;
+    }
+
+    /** Sets the voxels inside the region and the generated area (see {@link #regionX0}); generates from scratch. */
+    private void setRegion(CloudRegion newRegion) {
+        region = newRegion;
+        regionX0 = regionStart(newRegion.minX, originX);
+        regionZ0 = regionStart(newRegion.minZ, originZ);
+        regionX1 = Math.max(regionX0, regionStart(newRegion.maxX(), originX));
+        regionZ1 = Math.max(regionZ0, regionStart(newRegion.maxZ(), originZ));
+        activeX0 = regionX0 / 8 * 8;
+        activeZ0 = regionZ0 / 8 * 8;
+        activeX1 = (regionX1 + 7) / 8 * 8;
+        activeZ1 = (regionZ1 + 7) / 8 * 8;
+        dirty = true;
+    }
+
+    /**
+     * The first voxel along an axis whose centre is at or past {@code edgeUnits}, clamped to the level; the level's
+     * origin is in blocks. Voxel i's centre is at origin + (i + 0.5) * voxel size.
+     */
+    private int regionStart(int edgeUnits, int originBlocks) {
+        double voxels = (double) (edgeUnits * VOXEL_SIZE - originBlocks) / voxelSize - 0.5D;
+        return Math.max(0, Math.min(size, (int) Math.ceil(voxels)));
+    }
+
+    /** The voxels inside the region in voxels (x0, z0, x1, z1), x1 and z1 exclusive; see mesh.comp. */
+    int regionX0() {
+        return regionX0;
+    }
+
+    int regionZ0() {
+        return regionZ0;
+    }
+
+    int regionX1() {
+        return regionX1;
+    }
+
+    int regionZ1() {
+        return regionZ1;
     }
 
     /** The voxel texture, R8, layout (x, z, y), read by the mesher. */
@@ -188,10 +250,10 @@ final class CloudLodLevel {
         toMorphTime = morphTime + CloudRenderer.snapshotStep();
         nextMorphTime = toMorphTime + CloudRenderer.snapshotStep();
         CloudRenderer.GENERATE_TIMER.begin();
-        generate(noiseFromTexture, fromMorphTime, 0, size);
-        generate(noiseToTexture, toMorphTime, 0, size);
+        generate(noiseFromTexture, fromMorphTime, activeZ0, activeZ1);
+        generate(noiseToTexture, toMorphTime, activeZ0, activeZ1);
         CloudRenderer.GENERATE_TIMER.end();
-        nextRows = 0;
+        nextRows = activeZ0;
     }
 
     /**
@@ -209,7 +271,7 @@ final class CloudLodLevel {
         CloudRenderer.GENERATE_TIMER.begin();
         while (factor >= 1.0D) {
             // Finish the third snapshot and move on by one; the old first one is free for the new third.
-            generate(noiseNextTexture, nextMorphTime, nextRows, size);
+            generate(noiseNextTexture, nextMorphTime, nextRows, activeZ1);
             int texture = noiseFromTexture;
             noiseFromTexture = noiseToTexture;
             noiseToTexture = noiseNextTexture;
@@ -217,11 +279,11 @@ final class CloudLodLevel {
             fromMorphTime = toMorphTime;
             toMorphTime = nextMorphTime;
             nextMorphTime = toMorphTime + CloudRenderer.snapshotStep();
-            nextRows = 0;
+            nextRows = activeZ0;
             factor = interpolationFactor();
         }
         // Whole workgroups of rows (8, see generate.comp).
-        int rows = Math.min(size, (int) Math.ceil(factor * size / 8.0D) * 8);
+        int rows = Math.min(activeZ1, activeZ0 + (int) Math.ceil(factor * (activeZ1 - activeZ0) / 8.0D) * 8);
         generate(noiseNextTexture, nextMorphTime, nextRows, rows);
         nextRows = Math.max(nextRows, rows);
         CloudRenderer.GENERATE_TIMER.end();
@@ -229,10 +291,10 @@ final class CloudLodLevel {
 
     /**
      * Writes the noise snapshot for a morph time into a noise texture, for the Z rows from {@code firstRow} up to (not
-     * including) {@code endRow}, both multiples of 8 (see generate.comp).
+     * including) {@code endRow}, both multiples of 8 (see generate.comp), and the generated X range.
      */
     private void generate(int texture, double snapshotMorphTime, int firstRow, int endRow) {
-        if (endRow <= firstRow) {
+        if (endRow <= firstRow || activeX1 <= activeX0) {
             return;
         }
         int program = CloudRenderer.generateProgram;
@@ -241,7 +303,7 @@ final class CloudLodLevel {
         GL20.glUseProgram(program);
         float noiseTime = (float) CloudRenderer.noiseTime(snapshotMorphTime);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uTime"), noiseTime);
-        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uRowOffset"), firstRow);
+        GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), activeX0, firstRow);
         GL20.glUniform2f(
                 GL20.glGetUniformLocation(program, "uOriginUnits"),
                 (float) originX / VOXEL_SIZE,
@@ -277,13 +339,16 @@ final class CloudLodLevel {
                     (float) layer.fadeBottom,
                     (float) layer.fadeTop);
         }
-        GL43.glDispatchCompute(size / 8, (endRow - firstRow) / 8, layers / 4);
+        GL43.glDispatchCompute((activeX1 - activeX0) / 8, (endRow - firstRow) / 8, layers / 4);
         // The noise is read by interpolate.comp through imageLoad.
         GL42.glMemoryBarrier(GL42.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R16F);
     }
 
     private void interpolate() {
+        if (activeX1 <= activeX0 || activeZ1 <= activeZ0) {
+            return;
+        }
         int program = CloudRenderer.interpolateProgram;
         GL42.glBindImageTexture(0, noiseFromTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(1, noiseToTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
@@ -293,7 +358,8 @@ final class CloudLodLevel {
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uFactor"), factor);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) Config.softness);
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uCutoff"), (float) Config.cloudType.cutoff);
-        GL43.glDispatchCompute(size / 8, size / 8, layers / 4);
+        GL20.glUniform2i(GL20.glGetUniformLocation(program, "uOffset"), activeX0, activeZ0);
+        GL43.glDispatchCompute((activeX1 - activeX0) / 8, (activeZ1 - activeZ0) / 8, layers / 4);
         // The voxels are read by the mesher through texelFetch.
         GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);

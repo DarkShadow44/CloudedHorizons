@@ -2,7 +2,8 @@
 // Voxel mesher: one invocation per voxel, one workgroup per row of voxels along X. Voxels hold an opacity (0 = empty,
 // 1 = opaque, between = translucent). Every non-empty voxel gets a face on each side whose neighbour is not opaque:
 // an opaque voxel shows through translucent neighbours, and translucent voxels are full cubes, so the opacity adds up
-// through translucent regions. Outside the field counts as empty.
+// through translucent regions. Outside the level and outside the cloud region counts as empty; only the rows that
+// cross the region are dispatched.
 //
 // Opaque faces go into one list per chunk of CHUNK_SIZE x CHUNK_SIZE voxel columns, in any order. Translucent faces
 // go into one list per row (layer and Z), in X order, so they can be drawn back to front (see Todo.md): the row's
@@ -17,7 +18,7 @@
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8. Must
 // match mesh.vsh.
 
-layout(local_size_x = SIZE) in; // one row along X. Workgroups: (1, z, y)
+layout(local_size_x = SIZE) in; // one row along X. Workgroups: (1, z - uRegion.y, y)
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
 
@@ -31,6 +32,7 @@ uniform int uChunkBase;      // index of the level's first chunk (and its opaque
 uniform int uRowCommandBase; // index of the command of the level's first row
 uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
 uniform ivec4 uHole;         // the finer level's area in this level's voxels (x0, z0, x1, z1), counts as empty
+uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, z1); the rest counts as empty
 
 layout(std430, binding = 0) writeonly buffer Faces { uvec2 faces[]; };
 // DrawArraysIndirectCommand; only the vertex count is written here.
@@ -59,8 +61,10 @@ const ivec3 DIRS[6] = ivec3[6](
 const float OPAQUE = 254.5 / 255.0;
 
 float opacity(ivec3 voxel) {
-    // Outside of the level counts as empty, and so does the hole, which the finer level draws.
-    if (any(lessThan(voxel, ivec3(0))) || any(greaterThanEqual(voxel, ivec3(SIZE, uLayers, SIZE)))) return 0.0;
+    // Outside of the level and of the region counts as empty (the textures are only written inside the region), and
+    // so does the hole, which the finer level draws.
+    if (voxel.y < 0 || voxel.y >= uLayers) return 0.0;
+    if (any(lessThan(voxel.xz, uRegion.xy)) || any(greaterThanEqual(voxel.xz, uRegion.zw))) return 0.0;
     if (all(greaterThanEqual(voxel.xz, uHole.xy)) && all(lessThan(voxel.xz, uHole.zw))) return 0.0;
 
     return texelFetch(uVoxels, voxel.xzy, 0).r;
@@ -79,7 +83,7 @@ void writeFaces(uint index, ivec3 voxel, int chunk, uint mask, float alpha) {
 }
 
 void main() {
-    ivec3 voxel = ivec3(gl_LocalInvocationID.x, gl_WorkGroupID.z, gl_WorkGroupID.y); // (x, y, z)
+    ivec3 voxel = ivec3(gl_LocalInvocationID.x, gl_WorkGroupID.z, gl_WorkGroupID.y + uRegion.y); // (x, y, z)
 
     float alpha = opacity(voxel);
     uint mask = 0u;

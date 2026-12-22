@@ -1,6 +1,7 @@
 #version 430 core
-// Writes a noise snapshot: per voxel the summed noise at the morph time uTime, one invocation per voxel, for the rows
-// from uRowOffset on (Z; the dispatch decides how many), so a snapshot can be spread over several ticks.
+// Writes a noise snapshot: per voxel the summed noise at the morph time uTime, one invocation per voxel, for the
+// columns from uOffset on (the dispatch decides how many), so only the voxels inside the cloud region are generated and
+// a snapshot can be spread over several ticks.
 // interpolate.comp turns two snapshots into opacity. The noise is the sum of up to MAX_NOISE_LAYERS layers of simplex
 // noise, each with its own scale, multiplier and offset. Positions and scales are in units (8 blocks); a voxel of LOD
 // level L is 2^L units (uVoxelUnits), so every level samples the same noise at its voxel centres. Linked together with
@@ -15,7 +16,7 @@ float snoise3(vec3 v, float alpha); // noise.glsl
 uniform float uTime;     // advanced to morph the clouds: the 4D noise's fourth axis, or psrdnoise's rotation in radians
 uniform bool uPsrdNoise; // psrdnoise instead of 4D simplex noise, for all layers
 uniform vec3 uSeedOffset; // from the seed: where in the noise the clouds come from, the same for all layers
-uniform int uRowOffset;  // first Z row of this dispatch
+uniform ivec2 uOffset;   // first column (x, z) of this dispatch
 
 const int MAX_NOISE_LAYERS = 8; // must match CloudType.MAX_NOISE_LAYERS
 uniform int uNoiseLayers;
@@ -28,7 +29,7 @@ uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in units
 uniform float uVoxelUnits; // the level's voxel size in units
 
 void main() {
-    ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(0, uRowOffset, 0); // (x, z, y)
+    ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y)
     // Voxel centre in world units (x, y, z); the level's origin is a whole number of its voxels.
     vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(texel.xzy) + 0.5) * uVoxelUnits;
     float noise = 0.0;

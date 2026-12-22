@@ -46,9 +46,10 @@ same change. Details that only matter inside one file belong in that file's comm
   field's bottom), `clouds.softness` (width of the translucent shell), `clouds.morphSpeed` (1 = 0.005 noise time units
   per second of game time, default 1, 0 = still; set with `/clouds morph`), `clouds.interpolationTicks` (ticks between
   two noise snapshots, 1..1200, default 40; see Rendering; restarts the snapshots when changed), `clouds.lodSize`
-  (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.psrdNoise` (the noise of all layers, see
-  Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()` writes them back,
-  together with the cloud type.
+  (chunks per side of each LOD level, 4..32, default 8; see Rendering), `clouds.regionSizeX`/`regionSizeZ` (size of the
+  cloud region in units, 32..8192, default 1024 = 8192 blocks; see Rendering), `clouds.psrdNoise` (the noise of all
+  layers, see Rendering; default true) and `clouds.seed` (default 0; set with `/clouds seed`). `Config.save()` writes
+  them back, together with the cloud type.
 - `CloudType` (`Config.cloudType`): the settings of one type of cloud, what its clouds look like; there is one type for
   now. Stored with Gson as `cloudtypes/default.json` in the game directory (`.minecraft`), written with the defaults if
   missing; a file that does not parse is logged and the defaults are used. Holds `cutoff` (threshold for the summed
@@ -61,12 +62,12 @@ same change. Details that only matter inside one file belong in that file's comm
   Changes apply right away (softness and the cloud type's settings regenerate the field through
   `CloudRenderer.fieldChanged()`, height only moves it) and are saved at most once per second and when the screen
   closes. Rows: softness, height ("Cloud Y"), the noise button, the interpolation ticks ("Interp.") and the LOD size
-  (global; it recreates all levels, so it is applied at most twice a second, also while the slider is held, and when
-  the screen closes), cutoff (cloud type). Below them, a layer bar (a button per layer selects it, "+" adds one
-  octave finer: half the scale and multiplier of the last layer, "-" removes the selected one; the screen is reopened
-  after each) and the selected layer's rows. "Import" and "Export" in the title row (`client/CloudTypeFiles`) read or
-  write the cloud type as the same JSON through native LWJGL3 TinyFileDialogs starting in `.minecraft/cloudtypes`, next
-  to `default.json`; the result shows in the bottom row.
+  (global; it recreates all levels, so it is applied at most twice a second, also while the slider is held, and when the
+  screen closes), the region size ("Size X", "Size Z", applied right away), cutoff (cloud type). Below them, a layer bar
+  (a button per layer selects it, "+" adds one octave finer: half the scale and multiplier of the last layer, "-"
+  removes the selected one; the screen is reopened after each) and the selected layer's rows. "Import" and "Export" in
+  the title row (`client/CloudTypeFiles`) read or write the cloud type as the same JSON through native LWJGL3
+  TinyFileDialogs starting in `.minecraft/cloudtypes`, next to `default.json`; the result shows in the bottom row.
 
 ## Rendering
 
@@ -86,40 +87,49 @@ like vanilla.
 
 Cloud settings and positions are in units of 8 blocks, so they do not depend on the field's size or resolution.
 
+`CloudRegion` is the area that has clouds: a rectangle in X and Z in units. There is one for now, centred on the world
+origin with the size from the config (`CloudRegion.centred`, built by `CloudRenderer` every frame). The clouds are cut
+off hard at its edge: a voxel is inside when its centre is. Each level keeps the voxels the region covers
+(`CloudLodLevel` region rectangle, given on `update`; a changed region regenerates the level), and only those are
+generated, interpolated and meshed: generation and interpolation run over that rectangle rounded out to whole 8 x 8
+workgroups (`uOffset`), the mesher only over the rows that cross it, and it counts everything outside as empty
+(`uRegion`). The rest of the textures is never written. The far plane only reaches the region.
+
 A LOD level L (`new CloudLodLevel(L, size)`) has voxels of 2^L units (`VOXEL_SIZE * 2^L` blocks): size x size voxel
 columns, `Config.lodSize` chunks per side (`clouds.lodSize`, 4..32, default 8: 256 x 256 columns), and `HEIGHT_UNITS /
 2^L` layers, so every level is 32 units (256 blocks) thick; the layers must be a multiple of 4, so levels 0 to 3. Each
-level is twice as wide as the one before; `CloudRenderer` creates as many as are needed for the coarsest to reach
-`REACH` (4096 blocks, 256 Minecraft chunks) from its centre, at most 4: with the default size levels 0 to 2, 2048 / 4096
-/ 8192 blocks wide. When `Config.lodSize` changes, it frees the levels and the mesh and creates them again on the next
-frame. For now all levels are centred on the world origin, their bottom at `Config.cloudHeight`. The size reaches
-`mesh.comp` and `order.comp` as `#define SIZE` (`Shaders.createComputeProgramWithDefines`, recompiled with the levels),
-since the mesher's workgroup is one row (so at most 1024 columns, 32 chunks); the layers, origin and voxel size are
-uniforms (`uLayers`, `uOriginUnits`, `uVoxelUnits`). A level's hole is the area of the next finer level: its voxels
+level is twice as wide as the one before; `CloudRenderer` creates as many as are needed for the coarsest to cover the
+region from its centre, at most 4 (a larger region is cut off at the coarsest level's edge): with the default sizes
+levels 0 to 2, 2048 / 4096 / 8192 blocks wide. When `Config.lodSize` changes, or the region needs a different number of
+levels, it frees the levels and the mesh and creates them again on the next frame. For now all levels are centred on
+the world origin, their bottom at `Config.cloudHeight`. The size reaches `mesh.comp` and `order.comp` as `#define SIZE`
+(`Shaders.createComputeProgramWithDefines`, recompiled with the levels), since the mesher's workgroup is one row (so at
+most 1024 columns, 32 chunks); the layers, origin and voxel size are uniforms (`uLayers`, `uOriginUnits`,
+`uVoxelUnits`). A level's hole is the area of the next finer level: its voxels
 count as empty for meshing (`uHole` in `mesh.comp`), so every place is drawn by exactly one level, and the finer level
 draws it.
 
 1. Generation, in two steps. Noise snapshots (`generate.comp` + `noise.glsl`): one invocation per voxel writes the
-   summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows. There are two
-   snapshots in use, and `interpolate.comp` interpolates the noise linearly between them to the current morph time (see
-   Updates), then writes the voxel's opacity into an R8 3D texture: 1 where the noise is above the cutoff (opaque), a
-   linear fade to 0 over `uSoftness` below it (translucent shell), 0 elsewhere. The noise, not the opacity, is
-   interpolated, so the clouds reshape instead of cross-fading. The noise is the sum of the noise layers, each
-   `snoise(position / scale + seedOffset, time) * multiplier + offset` with the voxel centre in units; each layer has
-   its own height band (`uLayerBand`, in units above the field's bottom, which is the global `Config.cloudHeight`, so
-   that height moves all layers together); within the layer's fade distances inside the band's bottom and top its value
-   falls linearly to its minimum `offset - |multiplier|`, reached at the edge and kept outside the band. Parts of a band
-   outside the field are cut off. `snoise` is one of two noises in `noise.glsl`, the same for all layers
-   (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex noise whose
-   gradients rotate by the time (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D simplex noise
-   from webgl-noise (MIT, header kept) with the time as its fourth axis, its spatial frequency and output contrast
-   calibrated to 3D noise so scales and cutoffs give similar feature sizes and coverage. `seedOffset` (`uSeedOffset`) is
-   the same for all layers: three values in 0..289 (the noises' period) from `java.util.Random(Config.seed)`, whose
-   sequence the Java specification fixes. So the same seed, morph time and position always give the same clouds (up to
-   float differences between GPUs).
-2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour
-   (outside the field counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels are
-   full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
+   summed noise at a morph time into an R16F 3D texture laid out (x, z, y), for a range of Z rows of the region's
+   columns. There are two snapshots in use, and `interpolate.comp` interpolates the noise linearly between them to the
+   current morph time (see Updates), then writes the voxel's opacity into an R8 3D texture: 1 where the noise is above
+   the cutoff (opaque), a linear fade to 0 over `uSoftness` below it (translucent shell), 0 elsewhere. The noise, not
+   the opacity, is interpolated, so the clouds reshape instead of cross-fading. The noise is the sum of the noise
+   layers, each `snoise(position / scale + seedOffset, time) * multiplier + offset` with the voxel centre in units; each
+   layer has its own height band (`uLayerBand`, in units above the field's bottom, which is the global
+   `Config.cloudHeight`, so that height moves all layers together); within the layer's fade distances inside the band's
+   bottom and top its value falls linearly to its minimum `offset - |multiplier|`, reached at the edge and kept outside
+   the band. Parts of a band outside the field are cut off. `snoise` is one of two noises in `noise.glsl`, the same for
+   all layers (`Config.psrdNoise`, a uniform branch): psrdnoise (Gustavson and McEwan, MIT, kept unchanged), 3D simplex
+   noise whose gradients rotate by the time (`uTime`, see Updates) in radians, which swirls the clouds in place; or 4D
+   simplex noise from webgl-noise (MIT, header kept) with the time as its fourth axis, its spatial frequency and output
+   contrast calibrated to 3D noise so scales and cutoffs give similar feature sizes and coverage. `seedOffset`
+   (`uSeedOffset`) is the same for all layers: three values in 0..289 (the noises' period) from
+   `java.util.Random(Config.seed)`, whose sequence the Java specification fixes. So the same seed, morph time and
+   position always give the same clouds (up to float differences between GPUs).
+2. Meshing (`mesh.comp`, `mesh_scan.comp`): one face per voxel side that is not covered by an opaque neighbour (outside
+   the level and the region counts as empty). Opaque voxels show through translucent neighbours, and translucent voxels
+   are full cubes, so the opacity adds up through the shell. Faces are 8 bytes (`uvec2`): chunk index, voxel position
    inside the chunk, direction and the opacity byte. Faces are stored, not rebuilt per frame: drawing then costs per
    visible face instead of per voxel, and meshing only runs when the field changes.
    - The field is split into chunks of 32 x 32 voxel columns (`CHUNK_SIZE`). Opaque faces go into one list per
@@ -154,7 +164,8 @@ draws it.
      falling, the camera's own index last) and drawing by layer rank, then Z rank, then X rank is back to front, so
      plain alpha blending is exact with any light per face. One invocation per row writes two commands at the
      row's rank into the ordered command buffer: the faces before the camera's X forward, then the rest reversed
-     (the split comes from the row offsets; the reversed command gets its mirror value). 32768 commands, many
+     (the split comes from the row offsets, clamped to the row's count, since rows outside the region are not
+     meshed and their offsets never written; the reversed command gets its mirror value). 32768 commands, many
      empty; command i has `baseInstance` i + 1, past the reserved mirror entry.
 4. Updates: `CloudRenderer.fieldChanged()` regenerates both snapshots completely (from the current morph time and one
    step later) and remeshes the whole field on the next frame; also when the morph speed changes. Morphing:

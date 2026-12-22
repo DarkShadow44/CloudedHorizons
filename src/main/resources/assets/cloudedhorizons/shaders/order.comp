@@ -71,7 +71,8 @@ void main() {
     } else if (uCameraVoxel.x >= SIZE) {
         split = count;
     } else {
-        split = rowOffsets[uRowOffsetBase + row * SIZE + uCameraVoxel.x];
+        // Rows outside the cloud region are not meshed, so their offsets are never written: their count is 0.
+        split = min(rowOffsets[uRowOffsetBase + row * SIZE + uCameraVoxel.x], count);
     }
 
     ordered[slot] = Command(split * 6u, 1u, first * 6u, uint(slot + 1));

@@ -37,7 +37,10 @@ Steps:
 - [x] Level size (chunks per level, K) as a setting with a slider (`clouds.lodSize`, 4..32); the shaders get the size
   as a define.
 - [ ] Snapped origins (follow the camera, see below).
-- [ ] Render distance: fade out at the render distance (default 4096 blocks).
+- [x] Cloud region (`CloudRegion`, X/Z rectangle in units, size in the config): hard cut at its edge, only the voxels
+  inside are generated, interpolated and meshed, the level count follows from it.
+- [ ] Fade out towards the region's edge (fade width as a setting), instead of the hard cut.
+- [ ] Skip the hole in generation and interpolation too (today only the mesher skips it).
 - [ ] Update budget: not every chunk every tick. Per tick, regenerate and remesh at most N chunks: chunks entering a
   window first, then the ones with the oldest morph time near the camera; far levels less often. While morphing,
   each chunk then advances in larger, rarer steps; neighbours briefly at different morph times can show a small
@@ -56,25 +59,46 @@ only ever see one continuous grid per level and there are no seams between cloud
 - The chunk grid is world-global: chunk (cx, cz) of a level always covers the same world area, so a chunk's voxels
   are a pure function of seed, morph time, world position and the clouds there. Only the window of chunks that exist
   follows the camera (see Chunks and LOD).
-- A cloud: a square area in X/Z (in units), a `CloudType` and a priority.
-- Each voxel uses the highest-priority cloud covering it. Within a global drop-off distance of its square's edge
-  (config, in units, default 32), a cloud blends linearly into what is below it. The summed noise (before the
-  cutoff) is blended, so shapes reshape into each other instead of cross-fading. Going through the clouds covering a
-  position from lowest to highest priority:
-  `w = clamp(distance to the square's edge / dropOff, 0, 1)`, `v = mix(below, value, w)`, where `below` is the result
-  of the clouds beneath, or the cloud's own minimum (sum of `offset - |multiplier|` over its layers) if there is none,
-  so a cloud alone fades out to empty sky at its edge. Corners where several squares overlap follow from the same
-  fold.
-- Cost: evaluate from the highest priority down and stop once a weight reaches 1. Inside a cloud that is exactly one
-  cloud's noise; only the drop-off strips evaluate two or more.
-- Everything is per voxel in units in `generate.comp`, so every LOD level evaluates the same function.
+- A cloud: a `CloudRegion` (X/Z rectangle in units) with a `CloudType` and a priority.
+- The type is decided per column first, then generated (not a loop over all regions per voxel). Regions are X/Z
+  rectangles, so the type only depends on the column:
+  1. Resolve pass (2D, per level, only when regions change): one invocation per column goes through the regions by
+     priority and writes a type map (e.g. `RGBA8UI`, 256 KB per level at the default size): primary type, secondary
+     type and the blend weight; a "no cloud" value outside all regions. The region list and the priority logic live
+     only here.
+  2. `generate.comp` reads its column's entry. Inside a region the weight is 1: exactly one type's noise, as today.
+     Only in the drop-off strip between two regions it evaluates both types and mixes their summed noise, so shapes
+     reshape into each other instead of cross-fading. Where three regions meet, the resolve pass keeps the two
+     strongest.
+- Drop-off: a global distance (config, in units, default 32) inside a region's edge, over which it blends linearly
+  into what is below it: `w = clamp(distance to the edge / dropOff, 0, 1)`, `v = mix(below, value, w)`. Below is the
+  next region, or, if there is none, the type's own minimum (sum of `offset - |multiplier|` over its layers), so a
+  region alone fades out to empty sky at its edge: mixing with a constant, no second type. This replaces today's hard
+  cut at the region's edge. The mesher's `uRegion` test stays: the textures are only written inside the generated
+  area, so it bounds the valid data (later the per-chunk active mask), no longer the cloud's edge. Until the resolve
+  pass exists, the fade gets the region's rectangle in units as a uniform in `generate.comp`.
+- Cutoff in the noise: each type has its own cutoff, so `generate.comp` stores `noise - cutoff` and interpolate.comp
+  compares against 0. Softness stays global.
+- Cloud types go to the shader as storage buffers (std430, only `vec4`/`ivec4` fields): one shared array of noise
+  layers and one array of types, each type pointing at its range of layers (so no fixed `MAX_NOISE_LAYERS`). Written
+  only when a type changes; morphing only changes `uTime`. The regions themselves only go to the resolve pass.
+- Cost (estimated): only generation pays, a strip voxel costs the layers of both types; interpolation, meshing and
+  drawing see only the noise. Columns in strips: one region 0 %, two 1024 x 1024 regions side by side ~1.6 %, a grid
+  of 256 x 256 regions ~25 %, 128 x 128 ~50 %, regions as small as the drop-off ~100 % (at most 2x generation, i.e.
+  ~0.3 ms per tick while morphing; a full regeneration after a change twice as slow). Workgroups straddling a strip's
+  edge widen it by up to 8 voxels in effect.
+- Everything is per voxel in units, so every LOD level evaluates the same function.
 - Later, from the `rain` branch Todo: wind and rain strength per cloud, weakening towards the cloud's edge.
 
 Steps:
 
-- [ ] Cloud list (area, type, priority) and the global drop-off setting; one default cloud covering everything.
-- [ ] `generate.comp`: the cloud types of the clouds that can reach the field (uniforms or a storage buffer), the
-  priority fold with the drop-off blend.
+- [ ] Fade at the edge of the one region (drop-off setting) instead of the hard cut.
+- [ ] Cutoff into the noise (`noise - cutoff`, interpolate.comp against 0).
+- [ ] Cloud types in storage buffers (layers array + types array) instead of the uniforms in `CloudLodLevel.generate`.
+- [ ] Region list (rectangle, type, priority); one default region.
+- [ ] Resolve pass and type map per level; `generate.comp` reads it, one type inside regions, two in the strips.
+- [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per
+  level, which wastes work for regions far apart).
 - [ ] Editing clouds (where they come from: config, world data, commands) is still open.
 
 ## Transparency: back-to-front grid order

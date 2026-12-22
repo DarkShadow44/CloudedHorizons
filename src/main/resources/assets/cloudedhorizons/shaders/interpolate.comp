@@ -3,7 +3,7 @@
 // is interpolated linearly between two snapshots (generate.comp), so the noise only has to be generated every few
 // ticks. A voxel is opaque where the noise is above uCutoff, and a translucent shell whose opacity falls to 0 over
 // uSoftness below the cutoff rounds off the cloud surfaces. The noise is interpolated, not the opacity, so the clouds
-// reshape instead of cross-fading.
+// reshape instead of cross-fading. Only runs over the columns inside the cloud region, from uOffset on.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
 layout(binding = 0, r16f) uniform readonly image3D uNoiseFrom; // layout (x, z, y)
@@ -13,9 +13,10 @@ layout(binding = 2, r8) uniform writeonly image3D uVoxels;
 uniform float uFactor;   // 0 = uNoiseFrom, 1 = uNoiseTo
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
 uniform float uCutoff;   // voxel is opaque where the summed noise is above this
+uniform ivec2 uOffset;   // first column (x, z) of this dispatch
 
 void main() {
-    ivec3 texel = ivec3(gl_GlobalInvocationID); // (x, z, y)
+    ivec3 texel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y)
     float noise = mix(imageLoad(uNoiseFrom, texel).r, imageLoad(uNoiseTo, texel).r, uFactor);
     float opacity = 0.0;
     if (noise > uCutoff) {

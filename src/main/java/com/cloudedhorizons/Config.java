@@ -32,6 +32,14 @@ public final class Config {
     public static final int MIN_LOD_SIZE = 4;
     public static final int MAX_LOD_SIZE = 32;
     /**
+     * Size of the cloud region ({@link CloudRegion}) along X and Z in units (8 blocks), centred on the world origin;
+     * the clouds are cut off at its edge. At most what the coarsest LOD level can cover: 32 chunks of level 3.
+     */
+    public static int regionSizeX = 1024;
+    public static int regionSizeZ = 1024;
+    public static final int MIN_REGION_SIZE = 32;
+    public static final int MAX_REGION_SIZE = 8192;
+    /**
      * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
      * of 4D simplex noise (morphs along its fourth axis).
      */
@@ -62,6 +70,8 @@ public final class Config {
             morphSpeed = morphSpeedProperty().getDouble();
             interpolationTicks = interpolationTicksProperty().getInt();
             lodSize = lodSizeProperty().getInt();
+            regionSizeX = regionSizeXProperty().getInt();
+            regionSizeZ = regionSizeZProperty().getInt();
             psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
@@ -111,6 +121,8 @@ public final class Config {
         morphSpeedProperty().set(morphSpeed);
         interpolationTicksProperty().set(interpolationTicks);
         lodSizeProperty().set(lodSize);
+        regionSizeXProperty().set(regionSizeX);
+        regionSizeZProperty().set(regionSizeZ);
         psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
         configuration.save();
@@ -167,6 +179,25 @@ public final class Config {
                         + "coarser voxels closer to the camera, which is faster.",
                 MIN_LOD_SIZE,
                 MAX_LOD_SIZE);
+    }
+
+    private static Property regionSizeXProperty() {
+        return regionSizeProperty("regionSizeX", "X");
+    }
+
+    private static Property regionSizeZProperty() {
+        return regionSizeProperty("regionSizeZ", "Z");
+    }
+
+    private static Property regionSizeProperty(String key, String axis) {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                key,
+                1024,
+                "Size of the cloud area along " + axis
+                        + " in units of 8 blocks, centred on the world origin. The clouds are cut off at its edge.",
+                MIN_REGION_SIZE,
+                MAX_REGION_SIZE);
     }
 
     private static Property seedProperty() {

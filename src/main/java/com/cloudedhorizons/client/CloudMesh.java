@@ -23,7 +23,8 @@ import org.lwjgl.opengl.GL43;
  * The cloud mesh, shared by all LOD levels: one face buffer, one array of draw commands and one translucent order, so
  * all levels are drawn with two draws (opaque, translucent). Each level is meshed and ordered by its own dispatches,
  * which write into the level's ranges: its chunks (opaque commands), its rows (translucent commands and row offsets)
- * and its ordered commands, the coarsest level first. A level's hole, the finer level's area, counts as empty.
+ * and its ordered commands, the coarsest level first. A level's hole, the finer level's area, counts as empty, and so
+ * does everything outside the cloud region.
  * <ol>
  * <li>Meshing ({@link #build}): a compute shader turns the voxels into faces, one quad per cloud voxel side that is not
  * covered by an opaque neighbour, in an opaque list per chunk and a translucent list per row of voxels (in X order),
@@ -214,7 +215,17 @@ final class CloudMesh {
                     GL20.glGetUniformLocation(meshProgram, "uRowOffsetBase"),
                     rowBases[i] * size);
             setHole(meshProgram, i);
-            GL43.glDispatchCompute(1, size, level.layers);
+            GL20.glUniform4i(
+                    GL20.glGetUniformLocation(meshProgram, "uRegion"),
+                    level.regionX0(),
+                    level.regionZ0(),
+                    level.regionX1(),
+                    level.regionZ1());
+            // Only the rows that cross the region; the others have no faces.
+            int regionRows = level.regionZ1() - level.regionZ0();
+            if (regionRows > 0) {
+                GL43.glDispatchCompute(1, regionRows, level.layers);
+            }
         }
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
     }

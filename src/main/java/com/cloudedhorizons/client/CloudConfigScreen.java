@@ -52,10 +52,10 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final int ROW_HEIGHT = 18;
     private static final int FIRST_ROW = 22;
     /**
-     * Softness, height, noise, interpolation ticks, LOD size, cutoff, the layer bar, the selected layer's nine rows
-     * and the status row.
+     * Softness, height, noise, interpolation ticks, LOD size, the region size along X and Z, cutoff, the layer bar,
+     * the selected layer's nine rows and the status row.
      */
-    private static final int ROWS = 17;
+    private static final int ROWS = 19;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
     private static final int NOISE_BUTTON_WIDTH = 161;
@@ -130,6 +130,32 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 "LOD size",
                 doubleField(() -> pendingLodSize, this::setLodSize, Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE),
                 slider(Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE, () -> pendingLodSize, this::setLodSize));
+        addRow(
+                panel,
+                "Size X",
+                doubleField(
+                        () -> Config.regionSizeX,
+                        v -> setRegionSize(v, Config.regionSizeZ),
+                        Config.MIN_REGION_SIZE,
+                        Config.MAX_REGION_SIZE),
+                slider(
+                        Config.MIN_REGION_SIZE,
+                        Config.MAX_REGION_SIZE,
+                        () -> Config.regionSizeX,
+                        v -> setRegionSize(v, Config.regionSizeZ)));
+        addRow(
+                panel,
+                "Size Z",
+                doubleField(
+                        () -> Config.regionSizeZ,
+                        v -> setRegionSize(Config.regionSizeX, v),
+                        Config.MIN_REGION_SIZE,
+                        Config.MAX_REGION_SIZE),
+                slider(
+                        Config.MIN_REGION_SIZE,
+                        Config.MAX_REGION_SIZE,
+                        () -> Config.regionSizeZ,
+                        v -> setRegionSize(Config.regionSizeX, v)));
         addRow(
                 panel,
                 "Cutoff",
@@ -313,6 +339,16 @@ public final class CloudConfigScreen extends CustomModularScreen {
     /** Chunks per side of each LOD level; applied at most twice a second (see {@link #pendingLodSize}). */
     private void setLodSize(double chunks) {
         pendingLodSize = (int) Math.round(chunks);
+    }
+
+    /**
+     * Size of the cloud region in units; the levels pick it up on the next frame (more or fewer levels are created when
+     * the coarsest no longer fits).
+     */
+    private void setRegionSize(double sizeX, double sizeZ) {
+        Config.regionSizeX = (int) Math.round(sizeX);
+        Config.regionSizeZ = (int) Math.round(sizeZ);
+        dirty = true;
     }
 
     private void setSoftness(double softness) {
