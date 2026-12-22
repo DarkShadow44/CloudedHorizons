@@ -1,35 +1,52 @@
 package com.cloudedhorizons.client;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Predicate;
 
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
 
+import org.lwjgl.input.Keyboard;
+
+import com.cleanroommc.modularui.api.IPanelHandler;
+import com.cleanroommc.modularui.api.drawable.IDrawable;
 import com.cleanroommc.modularui.api.drawable.IKey;
+import com.cleanroommc.modularui.api.widget.Interactable;
+import com.cleanroommc.modularui.drawable.DynamicDrawable;
+import com.cleanroommc.modularui.drawable.GuiTextures;
 import com.cleanroommc.modularui.factory.ClientGUI;
 import com.cleanroommc.modularui.screen.CustomModularScreen;
 import com.cleanroommc.modularui.screen.ModularPanel;
 import com.cleanroommc.modularui.screen.viewport.ModularGuiContext;
+import com.cleanroommc.modularui.utils.Alignment;
 import com.cleanroommc.modularui.theme.WidgetThemeEntry;
 import com.cleanroommc.modularui.value.DoubleValue;
+import com.cleanroommc.modularui.value.StringValue;
 import com.cleanroommc.modularui.widget.ParentWidget;
 import com.cleanroommc.modularui.widget.Widget;
 import com.cleanroommc.modularui.widgets.ButtonWidget;
+import com.cleanroommc.modularui.widgets.Dialog;
+import com.cleanroommc.modularui.widgets.DropDownMenu;
 import com.cleanroommc.modularui.widgets.SliderWidget;
 import com.cleanroommc.modularui.widgets.textfield.TextFieldWidget;
 
 import com.cloudedhorizons.CloudType;
+import com.cloudedhorizons.CloudTypes;
 import com.cloudedhorizons.CloudedHorizons;
 import com.cloudedhorizons.Config;
 import com.cloudedhorizons.NoiseLayer;
 
 /**
- * Clouded Horizons settings (ModularUI2), opened from the options screen, fullscreen: the cloud type on the left (its
- * noise layers, import and export), the global settings on the right (grouped into base, expert and debug), and a
- * preview of the clouds in between ({@link CloudPreviewWidget}). Every change applies to the clouds right away
- * and is written to the config file at most once per second, and when the screen closes.
+ * Clouded Horizons settings (ModularUI2), opened from the options screen, fullscreen: the cloud type on the left (which
+ * type the clouds use, its noise layers, import and export), the global settings on the right (grouped into base,
+ * expert and debug), and a preview of the clouds in between ({@link CloudPreviewWidget}). Every change applies to the
+ * clouds right away. Global settings are written to the config file at most once per second, and when the screen
+ * closes. Cloud type changes, including its name, are a draft until "Save"; "Reset" throws them away, and closing the
+ * screen with unsaved changes asks first. While there are unsaved changes, the type cannot be switched, added or
+ * deleted. Built-in types cannot be changed, only copied with "New".
  */
 public final class CloudConfigScreen extends CustomModularScreen {
 
@@ -75,13 +92,22 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final int CONTROL_HEIGHT = 14;
     /** Colour of the line behind each slider (ARGB). */
     private static final int SLIDER_TRACK_COLOUR = 0xFF555555;
+    /** Text colour of a button that cannot be used right now (ARGB). */
+    private static final int DISABLED_TEXT_COLOUR = 0xFF808080;
     private static final int PREVIEW_MARGIN = 4;
     /** Distance of the import and export buttons from the bottom of the screen. */
     private static final int BOTTOM_MARGIN = 6;
     private static final int LAYER_BUTTON_SIZE = 16;
     private static final int FILE_BUTTON_WIDTH = 40;
+    private static final int PROMPT_WIDTH = 200;
+    private static final int PROMPT_BUTTON_WIDTH = 46;
     /** Width of a button in place of a text field and slider (the noise and centre switches). */
     private static final int NOISE_BUTTON_WIDTH = SETTINGS_WIDTH - FIELD_LEFT - 7;
+    /** The type dropdown and the name field reach the column's right edge; below them a row of four buttons. */
+    private static final int TYPE_MENU_WIDTH = SETTINGS_WIDTH - 2 * LABEL_LEFT;
+    private static final int TYPE_BUTTON_WIDTH = (TYPE_MENU_WIDTH - 3 * 2) / 4;
+    /** Space between the type and name rows and the type's settings below them. */
+    private static final int TYPE_SETTINGS_GAP = 8;
 
     /** Minimum time between config writes, so a dragged slider does not rewrite the file every frame. */
     private static final long SAVE_INTERVAL_MS = 1000L;
@@ -92,6 +118,14 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static int selectedLayer;
     /** Result of the last import or export, shown in the bottom row; cleared by the next button press. */
     private static String status;
+    /**
+     * Whether {@link Config#cloudType}, the draft, has changes that are not saved in {@link CloudTypes}. Static, so the
+     * draft outlives the screen (it is reopened after each button press, and may close without the prompt, e.g. on a
+     * disconnect).
+     */
+    private static boolean typeEdited;
+    /** The name (id) in the name field: renames the type on "Save". Part of the draft, so static as well. */
+    private static String draftName;
 
     private boolean dirty;
     /**
@@ -103,6 +137,19 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private int pendingRenderDistance = Config.renderDistance;
     private long lastSaveMs;
     private long lastLevelsMs;
+    /** Asks to save or discard unsaved cloud type changes before the screen closes. */
+    private IPanelHandler closePrompt;
+    private IPanelHandler newPrompt;
+    private IPanelHandler deletePrompt;
+    /**
+     * Reopen the screen on the next update. Choices in the type dropdown and the prompts' buttons are handled while
+     * their widget still processes the click; reopening the screen right there could lose the GUI, or the new screen.
+     */
+    private boolean reopen;
+    /** The type dropdown, closed by {@link #onUpdate} when the draft gets changes while it is open. */
+    private TypeMenu typeMenu;
+    /** What is wrong with the id typed into the new type prompt; empty if nothing. */
+    private String newTypeError = "";
 
     private CloudConfigScreen() {
         super(CloudedHorizons.MOD_ID);
@@ -127,8 +174,20 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         .left(SETTINGS_WIDTH)
                         .right(SETTINGS_WIDTH)
                         .bottom(PREVIEW_MARGIN));
+        closePrompt = IPanelHandler.simple(panel, (parent, player) -> buildClosePrompt(), true);
+        newPrompt = IPanelHandler.simple(panel, (parent, player) -> buildNewPrompt(), true);
+        deletePrompt = IPanelHandler.simple(panel, (parent, player) -> buildDeletePrompt(), true);
 
         type.widget.child(IKey.str("Cloud Settings").asWidget().top(7).alignX(0.5F));
+        if (!typeEdited) {
+            draftName = Config.cloudTypeId;
+        }
+        // The dropdown is added last, so its open list is drawn over the rows below it.
+        int typeRow = type.nextRow();
+        addNameRow(type);
+        addTypeButtonRow(type);
+        type.gap(TYPE_SETTINGS_GAP);
+        addTitle(type, "Cloud Type Settings");
         addRow(
                 type,
                 "Cutoff",
@@ -199,17 +258,22 @@ public final class CloudConfigScreen extends CustomModularScreen {
         addFadeRow(type, "Fade top", () -> layer.fadeTop, v -> layer.fadeTop = v);
         // Import and export at the bottom, the result of the last one just above them.
         type.widget.child(
-                button("Import", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.importFromFile())
+                guardedButton("Import", FILE_BUTTON_WIDTH, CloudConfigScreen::editable, this::importType, true)
                         .bottom(BOTTOM_MARGIN)
                         .left(LABEL_LEFT));
         type.widget.child(
                 button("Export", FILE_BUTTON_WIDTH, () -> status = CloudTypeFiles.exportToFile())
                         .bottom(BOTTOM_MARGIN)
                         .left(LABEL_LEFT + FILE_BUTTON_WIDTH + 2));
-        if (status != null) {
-            type.widget.child(
-                    IKey.str(status).asWidget().bottom(BOTTOM_MARGIN + CONTROL_HEIGHT + 4).left(LABEL_LEFT));
+        String message = status;
+        if (message == null && !editable()) {
+            message = "Built-in type: copy it with New to edit";
         }
+        if (message != null) {
+            type.widget.child(
+                    IKey.str(message).asWidget().bottom(BOTTOM_MARGIN + CONTROL_HEIGHT + 4).left(LABEL_LEFT));
+        }
+        type.widget.child(typeMenu().top(typeRow).left(LABEL_LEFT).size(TYPE_MENU_WIDTH, CONTROL_HEIGHT));
 
         global.widget.child(IKey.str("Global Settings").asWidget().top(7).alignX(0.5F));
         addHeader(global, "Base");
@@ -334,6 +398,12 @@ public final class CloudConfigScreen extends CustomModularScreen {
         column.widget.child(IKey.str(title).asWidget().top(top + 4).left(LABEL_LEFT));
     }
 
+    /** A title in the middle of a column, on a row of its own. */
+    private static void addTitle(Column column, String title) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str(title).asWidget().top(top + 4).alignX(0.5F));
+    }
+
     /** Global noise switch: one button that toggles between psrdnoise and 4D simplex noise for all layers. */
     private void addNoiseRow(Column column) {
         int top = column.nextRow();
@@ -361,11 +431,15 @@ public final class CloudConfigScreen extends CustomModularScreen {
             left += LAYER_BUTTON_SIZE + 2;
         }
         if (layerCount < CloudType.MAX_NOISE_LAYERS) {
-            column.widget.child(button("+", this::addLayer).top(top).left(left));
+            column.widget.child(
+                    guardedButton("+", LAYER_BUTTON_SIZE, CloudConfigScreen::editable, this::addLayer, true).top(top)
+                            .left(left));
             left += LAYER_BUTTON_SIZE + 2;
         }
         if (layerCount > 1) {
-            column.widget.child(button("-", this::removeLayer).top(top).left(left));
+            column.widget.child(
+                    guardedButton("-", LAYER_BUTTON_SIZE, CloudConfigScreen::editable, this::removeLayer, true).top(top)
+                            .left(left));
         }
     }
 
@@ -381,17 +455,315 @@ public final class CloudConfigScreen extends CustomModularScreen {
         layers.add(layer);
         selectedLayer = layers.size() - 1;
         CloudRenderer.fieldChanged();
-        dirty = true;
+        typeEdited = true;
     }
 
     private void removeLayer() {
         Config.cloudType.noiseLayers.remove(selectedLayer);
         CloudRenderer.fieldChanged();
+        typeEdited = true;
+    }
+
+    /** Replaces the draft with a cloud type from a file; it stays unsaved until "Save". */
+    private void importType() {
+        CloudType before = Config.cloudType;
+        status = CloudTypeFiles.importFromFile();
+        if (Config.cloudType != before) {
+            typeEdited = true;
+        }
+    }
+
+    /**
+     * Writes the draft to the type's file. A changed name renames the type: the draft is saved under the new name,
+     * the old file deleted.
+     *
+     * @return whether it was written
+     */
+    private boolean saveType() {
+        String id = Config.cloudTypeId;
+        String name = draftName.trim();
+        if (name.equals(id)) {
+            if (!Config.saveCloudType()) {
+                status = "Save failed, see the log";
+                return false;
+            }
+        } else {
+            if (!CloudTypes.isValidId(name)) {
+                status = "Name: only a-z, 0-9, _ and -, up to 32";
+                return false;
+            }
+            if (CloudTypes.exists(name)) {
+                status = name + " exists already";
+                return false;
+            }
+            if (!CloudTypes.save(name, Config.cloudType)) {
+                status = "Save failed, see the log";
+                return false;
+            }
+            if (!CloudTypes.delete(id)) {
+                CloudedHorizons.LOG.warn("Renamed cloud type " + id + " to " + name + ", but the old file is left");
+            }
+            Config.selectCloudType(name);
+            dirty = true;
+        }
+        typeEdited = false;
+        status = "Saved " + name;
+        return true;
+    }
+
+    /** Throws the draft away, including a changed name: back to the saved cloud type. */
+    private void resetType() {
+        Config.selectCloudType(Config.cloudTypeId);
+        CloudRenderer.fieldChanged();
+        typeEdited = false;
+    }
+
+    /**
+     * The name row: the type's name (its id) in a text field up to the right edge. A new name applies on "Save".
+     * Built-in types cannot be renamed.
+     */
+    private void addNameRow(Column column) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str("Name").asWidget().top(top + 4).left(LABEL_LEFT));
+        LiveField name = new LiveField(text -> {
+            if (!editable()) {
+                return false;
+            }
+            if (!text.equals(draftName)) {
+                draftName = text;
+                typeEdited = true;
+            }
+            return true;
+        });
+        name.value(new StringValue.Dynamic(() -> draftName, text -> {
+            if (editable() && !text.equals(draftName)) {
+                draftName = text;
+                typeEdited = true;
+            }
+        }));
+        column.widget.child(name.top(top).left(FIELD_LEFT).size(NOISE_BUTTON_WIDTH, CONTROL_HEIGHT));
+    }
+
+    /** Makes the clouds use another saved type, and edits it. */
+    private void selectType(String id) {
+        Config.selectCloudType(id);
+        CloudRenderer.fieldChanged();
+        selectedLayer = 0;
         dirty = true;
+    }
+
+    /** Whether the selected type can be changed: built-in types can only be copied. */
+    private static boolean editable() {
+        return !CloudTypes.isBuiltIn(Config.cloudTypeId);
+    }
+
+    /**
+     * The row below the type and its name: "New" (a copy of the type under a new id), "Delete" (not for built-in
+     * types), "Save" and "Reset" (throws the unsaved changes away). Each is grey while it cannot be used: "New" and
+     * "Delete" while there are unsaved changes, "Save" and "Reset" while there are none.
+     */
+    private void addTypeButtonRow(Column column) {
+        int top = column.nextRow();
+        int left = LABEL_LEFT;
+        column.widget.child(guardedButton("New", TYPE_BUTTON_WIDTH, () -> !typeEdited, () -> {
+            newTypeError = "";
+            newPrompt.openPanel();
+        }, false).top(top).left(left));
+        left += TYPE_BUTTON_WIDTH + 2;
+        column.widget.child(
+                guardedButton(
+                        "Delete",
+                        TYPE_BUTTON_WIDTH,
+                        () -> !typeEdited && editable(),
+                        deletePrompt::openPanel,
+                        false).top(top).left(left));
+        left += TYPE_BUTTON_WIDTH + 2;
+        column.widget.child(
+                guardedButton("Save", TYPE_BUTTON_WIDTH, () -> typeEdited, this::saveType, true).top(top).left(left));
+        left += TYPE_BUTTON_WIDTH + 2;
+        column.widget.child(
+                guardedButton("Reset", TYPE_BUTTON_WIDTH, () -> typeEdited, this::resetType, true).top(top).left(left));
+    }
+
+    /** Dropdown of all types; picks the type the clouds use. Locked and grey while the draft has unsaved changes. */
+    private TypeMenu typeMenu() {
+        TypeMenu menu = new TypeMenu();
+        typeMenu = menu;
+        // Before the choices: set afterwards, each choice would get the background too, which looks broken (the
+        // choices are shifted right inside the list). This way only the box and the list have it, as in LittleTiles.
+        menu.background(GuiTextures.BUTTON_CLEAN);
+        List<String> ids = CloudTypes.ids();
+        for (String id : ids) {
+            IDrawable usable = IKey.str(id).alignment(Alignment.CenterLeft);
+            IDrawable unusable = IKey.str(id).alignment(Alignment.CenterLeft).color(DISABLED_TEXT_COLOUR);
+            menu.addChoice(m -> {
+                menu.open = false;
+                if (!id.equals(Config.cloudTypeId)) {
+                    status = null;
+                    selectType(id);
+                    reopen = true;
+                }
+            }, new DynamicDrawable(() -> typeEdited ? unusable : usable));
+        }
+        menu.setSelectedIndex(ids.indexOf(Config.cloudTypeId));
+        // MUI2's dropdown list cannot scroll: entries past the maximum are cut off, so all are shown.
+        menu.setMaxItemsToDisplay(ids.size());
+        return menu;
+    }
+
+    /** Asks for the id of a new type, a copy of the selected one, which is saved right away and selected. */
+    private Dialog<Void> buildNewPrompt() {
+        TextFieldWidget name = new TextFieldWidget();
+        Dialog<Void> dialog = new Dialog<Void>("cloud_new_prompt") {
+
+            @Override
+            public boolean onKeyPressed(char typedChar, int keyCode) {
+                if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER) {
+                    createType(this, name.getText().trim());
+                    return true;
+                }
+                return super.onKeyPressed(typedChar, keyCode);
+            }
+        };
+        dialog.size(PROMPT_WIDTH, 72);
+        String title = "New cloud type, a copy of " + Config.cloudTypeId;
+        dialog.child(IKey.str(title).asWidget().top(LABEL_LEFT).left(LABEL_LEFT));
+        dialog.child(name.top(LABEL_LEFT + 13).left(LABEL_LEFT).right(LABEL_LEFT).height(CONTROL_HEIGHT));
+        dialog.child(IKey.dynamic(() -> newTypeError).asWidget().top(LABEL_LEFT + 31).left(LABEL_LEFT));
+        dialog.child(promptButton("Create", () -> createType(dialog, name.getText().trim())).left(LABEL_LEFT));
+        dialog.child(promptButton("Back", dialog::closeIfOpen).left(LABEL_LEFT + PROMPT_BUTTON_WIDTH + 2));
+        return dialog;
+    }
+
+    private void createType(Dialog<Void> dialog, String id) {
+        if (!CloudTypes.isValidId(id)) {
+            newTypeError = "Only a-z, 0-9, _ and -, up to 32";
+            return;
+        }
+        if (CloudTypes.exists(id)) {
+            newTypeError = id + " exists already";
+            return;
+        }
+        if (!CloudTypes.save(id, CloudTypes.get(Config.cloudTypeId))) {
+            newTypeError = "Could not write the file";
+            return;
+        }
+        status = "Created " + id;
+        selectType(id);
+        dialog.closeIfOpen();
+        reopen = true;
+    }
+
+    /** Asks before deleting the selected type and its file; the clouds then switch to the default type. */
+    private Dialog<Void> buildDeletePrompt() {
+        String id = Config.cloudTypeId;
+        Dialog<Void> dialog = new Dialog<>("cloud_delete_prompt");
+        dialog.size(PROMPT_WIDTH, 48);
+        dialog.child(IKey.str("Delete the cloud type " + id + "?").asWidget().top(LABEL_LEFT).left(LABEL_LEFT));
+        dialog.child(promptButton("Delete", () -> {
+            if (CloudTypes.delete(id)) {
+                status = "Deleted " + id;
+                selectType(CloudTypes.DEFAULT_ID);
+            } else {
+                status = "Could not delete " + id + ", see the log";
+            }
+            dialog.closeIfOpen();
+            reopen = true;
+        }).left(LABEL_LEFT));
+        dialog.child(promptButton("Back", dialog::closeIfOpen).left(LABEL_LEFT + PROMPT_BUTTON_WIDTH + 2));
+        return dialog;
+    }
+
+    /** Save, discard or go back to editing; save and discard then close the screen. */
+    private Dialog<Void> buildClosePrompt() {
+        Dialog<Void> dialog = new Dialog<>("cloud_close_prompt");
+        dialog.size(PROMPT_WIDTH, 48);
+        dialog.child(IKey.str("Unsaved cloud settings").asWidget().top(LABEL_LEFT).alignX(0.5F));
+        dialog.child(promptButton("Save", () -> {
+            // A failed save keeps the screen open, with the message.
+            if (saveType()) {
+                close();
+            } else {
+                dialog.closeIfOpen();
+                reopen = true;
+            }
+        }).left(LABEL_LEFT));
+        dialog.child(promptButton("Discard", () -> {
+            resetType();
+            close();
+        }).left(LABEL_LEFT + PROMPT_BUTTON_WIDTH + 2));
+        dialog.child(promptButton("Back", dialog::closeIfOpen).left(LABEL_LEFT + 2 * (PROMPT_BUTTON_WIDTH + 2)));
+        return dialog;
+    }
+
+    /** A button of a prompt; unlike {@link #button}, it does not reopen the screen. */
+    private static ButtonWidget<?> promptButton(String label, Runnable action) {
+        return new ButtonWidget<>().size(PROMPT_BUTTON_WIDTH, CONTROL_HEIGHT)
+                .bottom(LABEL_LEFT)
+                .overlay(IKey.str(label))
+                .onMousePressed(mouseButton -> {
+                    action.run();
+                    return true;
+                });
+    }
+
+    /**
+     * Escape and the inventory key would close the screen. While a prompt is open, they close only the prompt. With
+     * unsaved cloud type changes, they open the close prompt instead. Keys a widget takes (e.g. Escape in a text field)
+     * are left to it.
+     */
+    @Override
+    public boolean onKeyPressed(char typedChar, int keyCode) {
+        if (super.onKeyPressed(typedChar, keyCode)) {
+            return true;
+        }
+        boolean closeKey = keyCode == Keyboard.KEY_ESCAPE
+                || keyCode == Minecraft.getMinecraft().gameSettings.keyBindInventory.getKeyCode();
+        if (!closeKey) {
+            return false;
+        }
+        ModularPanel top = getPanelManager().getTopMostPanel();
+        if (!top.isMainPanel()) {
+            top.closeIfOpen();
+            return true;
+        }
+        if (!typeEdited) {
+            return false;
+        }
+        closePrompt.openPanel();
+        return true;
     }
 
     private ButtonWidget<?> button(String label, Runnable action) {
         return button(label, LAYER_BUTTON_SIZE, action);
+    }
+
+    /**
+     * A button that is always shown, but grey and without effect while {@code usable} is false. Otherwise like
+     * {@link #button}; {@code reopen} false leaves the screen as it is (for buttons that open a prompt).
+     */
+    private ButtonWidget<?> guardedButton(
+            String label, int width, BooleanSupplier usable, Runnable action, boolean reopen) {
+        IKey usableText = IKey.str(label);
+        IDrawable unusableText = IKey.str(label).color(DISABLED_TEXT_COLOUR);
+        return new ButtonWidget<>().size(width, CONTROL_HEIGHT)
+                .overlay(new DynamicDrawable(() -> usable.getAsBoolean() ? usableText : unusableText))
+                .onMousePressed(mouseButton -> {
+                    if (!usable.getAsBoolean()) {
+                        return true;
+                    }
+                    if (!reopen) {
+                        action.run();
+                        return true;
+                    }
+                    status = null;
+                    action.run();
+                    if (dirty) {
+                        save();
+                    }
+                    open();
+                    return true;
+                });
     }
 
     private ButtonWidget<?> button(String label, int width, Runnable action) {
@@ -422,12 +794,18 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 slider(SLIDER_MIN_SCALE, SLIDER_MAX_SCALE, getter, typeChanged(v -> setter.accept(round2(v)))));
     }
 
-    /** Wraps a cloud type setter so the field is regenerated and the config saved after the change. */
+    /**
+     * Wraps a cloud type setter so the field is regenerated and the draft marked as changed. Does nothing for a
+     * built-in type, so its fields and sliders stay at the saved values.
+     */
     private DoubleConsumer typeChanged(DoubleConsumer setter) {
         return v -> {
+            if (!editable()) {
+                return;
+            }
             setter.accept(v);
             CloudRenderer.fieldChanged();
-            dirty = true;
+            typeEdited = true;
         };
     }
 
@@ -497,6 +875,15 @@ public final class CloudConfigScreen extends CustomModularScreen {
     @Override
     public void onUpdate() {
         super.onUpdate();
+        if (reopen) {
+            reopen = false;
+            open();
+            return;
+        }
+        // A change while the type dropdown is open closes it first; then it is locked.
+        if (typeEdited && typeMenu != null) {
+            typeMenu.close();
+        }
         long now = System.currentTimeMillis();
         if (now - lastLevelsMs >= LEVELS_INTERVAL_MS && applyLevelSettings()) {
             lastLevelsMs = now;
@@ -560,6 +947,32 @@ public final class CloudConfigScreen extends CustomModularScreen {
         }).top(top).left(FIELD_LEFT));
     }
 
+    /**
+     * The type dropdown. It does not open while the draft has unsaved changes, but can always be closed. MUI2's
+     * dropdown does not tell whether it is open, so this keeps track: a press on the box toggles it, a choice closes
+     * it.
+     */
+    private static final class TypeMenu extends DropDownMenu {
+
+        boolean open;
+
+        @Override
+        public Interactable.Result onMousePressed(int mouseButton) {
+            if (typeEdited && !open) {
+                return Interactable.Result.SUCCESS;
+            }
+            open = !open;
+            return super.onMousePressed(mouseButton);
+        }
+
+        /** Closes the list if it is open. */
+        void close() {
+            if (open) {
+                onMousePressed(0);
+            }
+        }
+    }
+
     /** The track of a slider: a thin horizontal line through the middle of its area, drawn behind the slider. */
     private static final class SliderTrack extends Widget<SliderTrack> {
 
@@ -576,6 +989,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
         final ParentWidget<?> widget;
         int rows;
+        /** Extra space added between rows, in pixels. */
+        int gaps;
 
         Column(ParentWidget<?> widget) {
             this.widget = widget;
@@ -583,9 +998,14 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
         /** The top of the next row in the column; counts the row. */
         int nextRow() {
-            int top = FIRST_ROW + rows * ROW_HEIGHT;
+            int top = FIRST_ROW + rows * ROW_HEIGHT + gaps;
             rows++;
             return top;
+        }
+
+        /** Leaves some space before the next row. */
+        void gap(int pixels) {
+            gaps += pixels;
         }
     }
 

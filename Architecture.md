@@ -75,13 +75,29 @@ Global settings:
 - `clouds.psrdNoise`: noise choice for all layers (default true). See Rendering.
 - `clouds.seed`: noise seed (default 0), also set by `/clouds seed`.
 
-`CloudType` (`Config.cloudType`) describes what the clouds look like. There is one type for now. Gson stores it at
-`.minecraft/cloudtypes/default.json`, creating defaults if the file is absent. A file that cannot be parsed is logged,
-and the defaults are used. Missing JSON keys retain their defaults; `CloudType.fromJson` rejects an invalid type as
-a whole. Limits for each setting are constants in `CloudType` and `NoiseLayer`.
+Cloud types (`CloudType`) describe what the clouds look like. A type only decides the noise; everything after it
+(softness, morph speed, seed) is global.
 
-- `cutoff` is the summed-noise threshold (-1..1, default 0).
-- There are 1..8 `NoiseLayer` entries (`MAX_NOISE_LAYERS`). Each has `scaleX/Y/Z` for feature size in voxels,
+- `CloudTypes` holds the saved types by id, sorted. A type's id is its file name without `.json`: `a-z`, `0-9`, `_`
+  and `-`, up to 32 characters.
+- Built-in types cannot be changed or deleted, only copied:
+  - `<empty>` (`CloudTypes.DEFAULT_ID`): the defaults of `CloudType`, without a file. It is always first in the
+    dropdown. The brackets keep it apart from every file's id.
+  - Types shipped in the jar under `assets/cloudedhorizons/cloudtypes/`, listed in `CloudTypes.BUILT_IN_IDS`. There
+    are none yet.
+- The JSON files in `.minecraft/cloudtypes/` are the player's own types. They are read at start. A file that cannot
+  be read, has an invalid name, or has a built-in type's id is logged and skipped.
+- `clouds.type` in the config names the type the clouds use (default `<empty>`). If it does not exist, `<empty>` is
+  used.
+- `Config.cloudType` is a copy of that type, the one the clouds use, and the draft the screen edits.
+  `Config.saveCloudType()` writes it back to its file.
+- Gson reads and writes the files. Missing JSON keys keep their defaults; `CloudType.fromJson` rejects an invalid type
+  as a whole. Limits for each setting are constants in `CloudType` and `NoiseLayer`.
+
+A type has:
+
+- `cutoff`: the summed-noise threshold (-1..1, default 0).
+- 1..8 `NoiseLayer` entries (`MAX_NOISE_LAYERS`). Each has `scaleX/Y/Z` for feature size in voxels,
   `multiplier`, `offset`, `bottom`/`height` for its height band above the global cloud height, and
   `fadeBottom`/`fadeTop` for fall-off distances inside that band.
 
@@ -92,17 +108,44 @@ a whole. Limits for each setting are constants in `CloudType` and `NoiseLayer`.
 - the global settings on the right, under the title "Global Settings".
 
 Each column is a `ParentWidget` with its own row counter. Each setting has a text field and a slider that edit the
-same value. A thin line behind each slider marks its track. Changes apply immediately. They are saved at most once a
-second and when the screen closes. Softness and cloud-type changes regenerate the field through
-`CloudRenderer.fieldChanged()`; height only moves it.
+same value. A thin line behind each slider marks its track. Changes apply immediately. Softness and cloud-type
+changes regenerate the field through `CloudRenderer.fieldChanged()`; height only moves it.
+
+Saving:
+
+- Global settings are saved at most once a second and when the screen closes (`Config.save()`).
+- Cloud-type changes are a draft. `Config.cloudType` is the draft, so the clouds show it live. The saved version
+  stays in `CloudTypes`.
+- "Save" and "Reset" sit in the button row below the type and its name. They are grey and do nothing while there are no
+  unsaved changes. "Save" writes the type (`Config.saveCloudType()`), "Reset" throws the changes away, back to the
+  saved version.
+- Escape or the inventory key with unsaved changes opens a prompt instead of closing: "Save", "Discard" or "Back".
+  The screen catches these keys itself, since ModularUI2 has no hook before closing. While a prompt is open, they
+  close only the prompt.
+- The draft and its unsaved flag are static. The draft survives the screen reopening after a button press, and a close
+  without the prompt (e.g. a disconnect); it is only lost when the game exits.
 
 The cloud settings column:
 
+- The type dropdown, over the whole column width without a label.
+  - It picks the type the clouds use (`clouds.type`) and edits it. It has a button background
+    (`GuiTextures.BUTTON_CLEAN`), as in LittleTiles.
+  - It is locked and grey while the draft has unsaved changes. A change while it is open closes it first.
+- The name row: the type's name (its id) in a text field. A changed name is part of the draft. On "Save" the type is
+  saved under the new name and the old file is deleted. Built-in types cannot be renamed.
+- A row of four buttons: "New", "Delete", "Save" and "Reset".
+  - "New" asks for an id and saves a copy of the selected type under it, then selects it.
+  - "Delete" asks first, then deletes the type's file and selects `<empty>`. It is grey for built-in types.
+  - "New" and "Delete" are grey while the draft has unsaved changes; "Save" and "Reset" while there are none.
+- Some space, then the title "Cloud Type Settings" over the type's own settings.
+- A built-in type is shown but cannot be changed: its fields and sliders stay at the saved values, and "+", "-" and
+  "Import" are grey. A hint above the bottom buttons says to copy it with "New".
 - Cutoff, then a layer bar that selects layers. "+" adds an octave with half the last layer's scale and multiplier;
   "-" removes the selected layer. The screen reopens after either change.
 - Rows for the selected layer appear below the bar.
-- "Import" and "Export" at the bottom use `client/CloudTypeFiles` and native LWJGL3 TinyFileDialogs. They read or
-  write the same JSON, starting beside `default.json` in `.minecraft/cloudtypes`. The result appears just above them.
+- "Import" and "Export" at the bottom left use `client/CloudTypeFiles` and native LWJGL3 TinyFileDialogs. They read
+  or write the same JSON, starting in `.minecraft/cloudtypes`. Import replaces the draft, not the
+  saved type; export writes the draft. The result appears just above them.
 
 The global settings column has three groups, each under a title:
 

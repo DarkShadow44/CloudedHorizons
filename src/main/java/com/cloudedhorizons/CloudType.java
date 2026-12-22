@@ -31,6 +31,16 @@ public final class CloudType {
         noiseLayers.add(new NoiseLayer());
     }
 
+    public CloudType copy() {
+        CloudType c = new CloudType();
+        c.cutoff = cutoff;
+        c.noiseLayers.clear();
+        for (NoiseLayer layer : noiseLayers) {
+            c.noiseLayers.add(layer.copy());
+        }
+        return c;
+    }
+
     public String toJson() {
         return GSON.toJson(this);
     }

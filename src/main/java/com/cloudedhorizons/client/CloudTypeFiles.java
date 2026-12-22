@@ -49,8 +49,8 @@ public final class CloudTypeFiles {
     }
 
     /**
-     * Asks for a file and replaces the current cloud type with it. Nothing changes if the file is invalid. Returns a
-     * status message, or null if cancelled.
+     * Asks for a file and replaces the current cloud type with it, without saving it. Nothing changes if the file is
+     * invalid. Returns a status message, or null if cancelled.
      */
     public static String importFromFile() {
         String path;
@@ -76,7 +76,6 @@ public final class CloudTypeFiles {
             return "Import failed: " + e.getMessage();
         }
         CloudRenderer.fieldChanged();
-        Config.save();
         return "Imported " + file.getName();
     }
 

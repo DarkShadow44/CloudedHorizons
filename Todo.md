@@ -16,6 +16,28 @@ Steps:
 - [ ] Meshing over several frames, if remeshing in one frame is too slow: double-buffer the face buffer and commands,
   draw the finished set while the other is built, swap when complete.
 
+## Cloud types
+
+Types are loaded by id and edited on the screen (see `Architecture.md`). Regions will refer to types by id; in the
+GPU arrays a type is just its index in the loaded list.
+
+- [ ] Base height per type: above the global `cloudHeight`, shifting all its layer bands together, per voxel the same
+  as moving `cloudHeight` for that type only. The field is only `HEIGHT_UNITS` (32) voxels tall: base heights must fit
+  into it, or the field must grow (see "Tall clouds" under Later).
+- [ ] Built-in types shipped as files: tested in game first, then added to `assets/cloudedhorizons/cloudtypes/` and
+  `CloudTypes.BUILT_IN_IDS`.
+
+Open:
+
+- Variance: part of the cloud regions rather than the types, so one type can be slightly varied per region (e.g. its
+  height). What varies and how is still open.
+- The type dropdown shows all types, since MUI2's dropdown list cannot scroll. With many types it runs off the
+  screen; then it needs a scrolling list (or our own dropdown).
+- How players add their own types beyond "New": dropping a JSON file into `cloudtypes/` works but needs a restart
+  (a reload button?); "Import" could add the file as a new type instead of replacing the draft. On a server the types
+  come from the server later (see "Server-authoritative clouds"), so a player's own types would only be local until
+  then.
+
 ## Clouds and priorities
 
 Decided design (2026-12-21). Several clouds can be in the world; they merge at generation, so meshing and drawing only

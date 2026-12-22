@@ -1,9 +1,6 @@
 package com.cloudedhorizons;
 
 import java.io.File;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 
 import net.minecraftforge.common.config.Configuration;
 import net.minecraftforge.common.config.Property;
@@ -72,12 +69,15 @@ public final class Config {
     public static boolean psrdNoise = true;
     /** Seed of the clouds: the same seed, morph time and position always give the same clouds. */
     public static int seed = 0;
-    /** The one cloud type there is for now, stored in {@link #cloudTypeFile}. */
+    /** Id of the cloud type the clouds use ({@link CloudTypes}). */
+    public static String cloudTypeId = CloudTypes.DEFAULT_ID;
+    /**
+     * The cloud type the clouds use: a copy of the saved type {@link #cloudTypeId}, changed live while it is edited
+     * on the config screen, and saved by {@link #saveCloudType}.
+     */
     public static CloudType cloudType = new CloudType();
 
     private static Configuration configuration;
-    /** JSON file of {@link #cloudType}: {@code cloudtypes/default.json} in the game directory. */
-    private static File cloudTypeFile;
 
     private Config() {}
 
@@ -106,9 +106,13 @@ public final class Config {
             psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
-            File typesDir = new File(configFile.getParentFile().getParentFile(), "cloudtypes");
-            cloudTypeFile = new File(typesDir, "default.json");
-            loadCloudType();
+            CloudTypes.load(new File(configFile.getParentFile().getParentFile(), "cloudtypes"));
+            String id = cloudTypeProperty().getString();
+            if (!CloudTypes.exists(id)) {
+                CloudedHorizons.LOG.warn("There is no cloud type " + id + ", using " + CloudTypes.DEFAULT_ID);
+                id = CloudTypes.DEFAULT_ID;
+            }
+            selectCloudType(id);
         } finally {
             if (configuration.hasChanged()) {
                 configuration.save();
@@ -116,33 +120,26 @@ public final class Config {
         }
     }
 
+    /** Makes the clouds use the saved type with this id, which must exist; throws away unsaved edits. */
+    public static void selectCloudType(String id) {
+        cloudTypeId = id;
+        cloudType = CloudTypes.get(id);
+    }
+
     /**
-     * Reads {@link #cloudType} from its file, or writes the defaults if there is none. A file that cannot be read is
-     * left alone and the defaults are used.
+     * Saves {@link #cloudType} as the type {@link #cloudTypeId}; the config screen does this only on an explicit
+     * save.
+     *
+     * @return whether it was written
      */
-    private static void loadCloudType() {
-        if (!cloudTypeFile.exists()) {
-            saveCloudType();
-            return;
-        }
-        try {
-            String json = new String(Files.readAllBytes(cloudTypeFile.toPath()), StandardCharsets.UTF_8);
-            cloudType = CloudType.fromJson(json);
-        } catch (IOException | IllegalArgumentException e) {
-            CloudedHorizons.LOG.error("Could not read " + cloudTypeFile + ", using the default cloud type", e);
-        }
+    public static boolean saveCloudType() {
+        return CloudTypes.save(cloudTypeId, cloudType);
     }
 
-    private static void saveCloudType() {
-        try {
-            cloudTypeFile.getParentFile().mkdirs();
-            Files.write(cloudTypeFile.toPath(), cloudType.toJson().getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            CloudedHorizons.LOG.error("Could not write " + cloudTypeFile, e);
-        }
-    }
-
-    /** Writes the settings that can be changed in game back to the config file and the cloud type's file. */
+    /**
+     * Writes the settings that can be changed in game back to the config file. The cloud type is saved on its own
+     * ({@link #saveCloudType}).
+     */
     public static void save() {
         if (configuration == null) {
             return;
@@ -161,8 +158,8 @@ public final class Config {
         lodCentreOriginProperty().set(lodCentreOrigin);
         psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
+        cloudTypeProperty().set(cloudTypeId);
         configuration.save();
-        saveCloudType();
     }
 
     private static Property cloudHeightProperty() {
@@ -286,6 +283,14 @@ public final class Config {
                 false,
                 "Debug: keep the levels of detail centred on the world origin instead of following the camera, so "
                         + "their borders stand still.");
+    }
+
+    private static Property cloudTypeProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "type",
+                CloudTypes.DEFAULT_ID,
+                "Id of the cloud type the clouds use: a built-in type or a file <id>.json in the cloudtypes folder.");
     }
 
     private static Property seedProperty() {
