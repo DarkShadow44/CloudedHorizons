@@ -44,7 +44,9 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   - `morph [speed]` shows or changes and saves `Config.morphSpeed`; `seed [seed]` does the same for `Config.seed`.
   - `profile` toggles `client/GpuTimer`, off by default. It places `GL_TIME_ELAPSED` queries around noise generation,
     interpolation, mesh clear/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
-    ring of queries is read a few frames later without a stall. Average and maximum times are logged every 2 seconds.
+    ring of queries is read a few frames later without a stall. Every 2 seconds, it logs each section's average and
+    maximum per run (a section can run once per level, or only while the clouds morph), then the totals: drawing per
+    frame, field and meshing per tick, and all of it per second.
   - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
     recreated, and replies with the total. Per level: the voxel and light textures and the noise snapshots; for the
     mesh: the face buffer, the row offsets, and the commands and order. Computed from the sizes, not queried from the

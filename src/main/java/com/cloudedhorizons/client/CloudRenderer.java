@@ -99,15 +99,16 @@ public final class CloudRenderer {
     /** Vertical field of view of the preview in degrees, like Minecraft's default FOV setting. */
     private static final float PREVIEW_FOV = 70.0F;
 
-    static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate");
-    static final GpuTimer INTERPOLATE_TIMER = new GpuTimer("field interpolate");
-    static final GpuTimer MESH_CLEAR_TIMER = new GpuTimer("mesh clear");
-    static final GpuTimer MESH_COUNT_TIMER = new GpuTimer("mesh count");
-    static final GpuTimer MESH_SCAN_TIMER = new GpuTimer("mesh scan");
-    static final GpuTimer MESH_WRITE_TIMER = new GpuTimer("mesh write");
-    static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces");
-    static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order");
-    static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces");
+    /** Per tick: the field and meshing (while the clouds morph); per frame: drawing (see {@link GpuTimer}). */
+    static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate", false);
+    static final GpuTimer INTERPOLATE_TIMER = new GpuTimer("field interpolate", false);
+    static final GpuTimer MESH_CLEAR_TIMER = new GpuTimer("mesh clear", false);
+    static final GpuTimer MESH_COUNT_TIMER = new GpuTimer("mesh count", false);
+    static final GpuTimer MESH_SCAN_TIMER = new GpuTimer("mesh scan", false);
+    static final GpuTimer MESH_WRITE_TIMER = new GpuTimer("mesh write", false);
+    static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces", true);
+    static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order", true);
+    static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces", true);
 
     private CloudRenderer() {}
 
@@ -193,6 +194,7 @@ public final class CloudRenderer {
     }
 
     public static void render(Minecraft mc, World world, float partialTicks) {
+        GpuTimer.frame();
         if (failed) {
             return;
         }
@@ -495,6 +497,7 @@ public final class CloudRenderer {
      * changes per tick are far below one opacity step, so the steps do not show.
      */
     static void tick() {
+        GpuTimer.tick();
         double eased = correction * EASE;
         correction -= eased;
         double step = morphSpeed() * CloudTime.UNITS_PER_TICK + eased;
