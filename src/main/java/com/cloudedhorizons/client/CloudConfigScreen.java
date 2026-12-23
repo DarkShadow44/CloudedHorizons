@@ -319,7 +319,6 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         () -> pendingRenderDistance,
                         this::setRenderDistance));
         addHeader(global, "Expert");
-        addNoiseRow(global);
         addRow(
                 global,
                 "Interp.",
@@ -421,18 +420,6 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static void addTitle(Column column, String title) {
         int top = column.nextRow();
         column.widget.child(IKey.str(title).asWidget().top(top + 4).alignX(0.5F));
-    }
-
-    /** Global noise switch: one button that toggles between psrdnoise and 4D simplex noise for all layers. */
-    private void addNoiseRow(Column column) {
-        int top = column.nextRow();
-        column.widget.child(IKey.str("Noise").asWidget().top(top + 4).left(LABEL_LEFT));
-        String label = Config.psrdNoise ? "psrdnoise" : "4D simplex";
-        column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
-            Config.psrdNoise = !Config.psrdNoise;
-            CloudRenderer.fieldChanged();
-            dirty = true;
-        }).top(top).left(FIELD_LEFT));
     }
 
     /**

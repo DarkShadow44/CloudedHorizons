@@ -70,11 +70,6 @@ public final class Config {
     public static boolean lodCentreOrigin = false;
     /** Debug: skip the chunks and parts of rows outside the view (frustum culling); off draws everything. */
     public static boolean frustumCulling = true;
-    /**
-     * Noise of all layers: psrdnoise (3D, morphs by rotating its gradients, repeats every 2 pi of morph time) instead
-     * of 4D simplex noise (morphs along its fourth axis).
-     */
-    public static boolean psrdNoise = true;
     /** Seed of the clouds: the same seed, morph time and position always give the same clouds. */
     public static int seed = 0;
     /** Id of the cloud type the clouds use ({@link CloudTypes}). */
@@ -113,7 +108,6 @@ public final class Config {
             dropOff = dropOffProperty().getDouble();
             lodCentreOrigin = lodCentreOriginProperty().getBoolean();
             frustumCulling = frustumCullingProperty().getBoolean();
-            psrdNoise = psrdNoiseProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
             CloudTypes.load(new File(configFile.getParentFile().getParentFile(), "cloudtypes"));
@@ -168,7 +162,6 @@ public final class Config {
         dropOffProperty().set(dropOff);
         lodCentreOriginProperty().set(lodCentreOrigin);
         frustumCullingProperty().set(frustumCulling);
-        psrdNoiseProperty().set(psrdNoise);
         seedProperty().set(seed);
         cloudTypeProperty().set(cloudTypeId);
         configuration.save();
@@ -201,15 +194,6 @@ public final class Config {
                 "regionSpeed",
                 1.0D,
                 "How fast the cloud regions move and age: 1 = at their own speed and lifetime, 0 keeps them still.");
-    }
-
-    private static Property psrdNoiseProperty() {
-        return configuration.get(
-                CATEGORY_CLOUDS,
-                "psrdNoise",
-                true,
-                "Noise of all layers: true for psrdnoise (3D, rotating gradients; the clouds repeat every 2 minutes "
-                        + "at morph speed 1), false for 4D simplex noise.");
     }
 
     private static Property interpolationTicksProperty() {

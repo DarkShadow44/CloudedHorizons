@@ -119,7 +119,6 @@ Global settings:
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
 - `clouds.frustumCulling`: debug setting for frustum culling (default true). False draws everything, to compare.
 - `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
-- `clouds.psrdNoise`: noise choice for all layers (default true). See Rendering.
 - `clouds.seed`: noise seed on a server without the mod (default 0), also set by `/clouds seed` there. With the mod,
   the world's seed is used (`CloudTime`).
 
@@ -444,12 +443,10 @@ the most margin above the cutoff reach furthest. The steep term also breaks up l
 linear one left solid up to the edge. A zero drop-off makes a hard cut. Mixing towards the layers'
 minimum instead ended the clouds well inside the edge and left the big shapes blunt there.
 
-`Config.psrdNoise` selects one of two functions in `noise.glsl` for all layers:
-
-- psrdnoise (Gustavson and McEwan, MIT, kept unchanged) is 3D simplex noise. Its gradients rotate with `uTime` in
-  radians, making clouds swirl in place.
-- 4D simplex noise from webgl-noise (MIT, header kept) uses time as its fourth axis. Its spatial frequency and
-  output contrast are calibrated to the 3D noise so feature sizes and coverage respond similarly to the settings.
+All layers use psrdnoise (`noise.glsl`; Gustavson and McEwan, MIT, kept unchanged), 3D simplex noise. Its gradients
+rotate with `uTime` in radians, making clouds swirl in place. A 4D simplex noise with time as its fourth axis was
+dropped: the rotation makes the noise linear in the sine and cosine of the time, which the memory plans rely on (see
+Todo).
 
 `uSeedOffset` is shared by all layers. It contains three values in 0..289, the noises' period, from
 `java.util.Random(Config.seed)`. Java specifies that random sequence. The same seed, morph time, and world position
@@ -585,7 +582,7 @@ follows the server's `CloudTime`:
 - With no messages, as when the server lacks the mod, the client advances time using `Config.morphSpeed` and takes
   `Config.regionSpeed`.
 
-`generate.comp` receives morph time as `uTime`: psrdnoise's gradient rotation in radians, or the 4D noise's fourth axis.
+`generate.comp` receives morph time as `uTime`: psrdnoise's gradient rotation in radians.
 To preserve float precision, time is folded into 0..1000 as a continuous triangle wave: it rises, then falls. Every 1000
 units (about 5.6 hours of play at the default speed), clouds morph backward for a while. With psrdnoise, rotation
 repeats every 2 pi, so the same shape returns about every 2 minutes at default speed.

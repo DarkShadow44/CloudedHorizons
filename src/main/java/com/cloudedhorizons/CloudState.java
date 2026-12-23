@@ -24,16 +24,14 @@ public final class CloudState {
     /** The cloud types by id, at least those the regions use; their order is the order on the GPU. */
     public final Map<String, CloudType> types;
     public final int seed;
-    public final boolean psrdNoise;
     public final double softness;
     public final double dropOff;
 
-    public CloudState(List<CloudRegion> regions, Map<String, CloudType> types, int seed, boolean psrdNoise,
-            double softness, double dropOff) {
+    public CloudState(List<CloudRegion> regions, Map<String, CloudType> types, int seed, double softness,
+            double dropOff) {
         this.regions = regions;
         this.types = types;
         this.seed = seed;
-        this.psrdNoise = psrdNoise;
         this.softness = softness;
         this.dropOff = dropOff;
     }
@@ -55,7 +53,7 @@ public final class CloudState {
                 types.put(region.typeId, type);
             }
         }
-        return new CloudState(regions, types, seed, Config.psrdNoise, Config.softness, Config.dropOff);
+        return new CloudState(regions, types, seed, Config.softness, Config.dropOff);
     }
 
     /**
@@ -116,7 +114,6 @@ public final class CloudState {
             ByteBufUtils.writeUTF8String(buf, entry.getValue().toJson());
         }
         buf.writeInt(seed);
-        buf.writeBoolean(psrdNoise);
         buf.writeDouble(softness);
         buf.writeDouble(dropOff);
     }
@@ -145,10 +142,9 @@ public final class CloudState {
             types.put(id, CloudType.fromJson(ByteBufUtils.readUTF8String(buf)));
         }
         int seed = buf.readInt();
-        boolean psrdNoise = buf.readBoolean();
         double softness = buf.readDouble();
         double dropOff = buf.readDouble();
-        return new CloudState(regions, types, seed, psrdNoise, softness, dropOff);
+        return new CloudState(regions, types, seed, softness, dropOff);
     }
 
     /** The types as their ids and JSON, in order: CloudType has no equals of its own. */
@@ -169,13 +165,12 @@ public final class CloudState {
         CloudState other = (CloudState) o;
         return regions.equals(other.regions) && typesJson().equals(other.typesJson())
                 && seed == other.seed
-                && psrdNoise == other.psrdNoise
                 && softness == other.softness
                 && dropOff == other.dropOff;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(regions, typesJson(), seed, psrdNoise, softness, dropOff);
+        return Objects.hash(regions, typesJson(), seed, softness, dropOff);
     }
 }

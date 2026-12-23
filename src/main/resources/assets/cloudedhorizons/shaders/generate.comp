@@ -3,7 +3,7 @@
 // columns from uOffset on (the dispatch decides how many), so only the voxels around the cloud regions are generated
 // and a snapshot can be spread over several ticks. Each column takes the cloud type of its region from the region map
 // (resolve.comp, run over the same columns right before); outside all regions there is no cloud.
-// interpolate.comp turns two snapshots into opacity. The noise is the sum of the cloud type's layers of simplex noise,
+// interpolate.comp turns two snapshots into opacity. The noise is the sum of the cloud type's layers of psrdnoise,
 // each with its own scale, multiplier and offset. Positions and scales are in voxels; a voxel of LOD level L
 // is 2^L level-0 voxels (uVoxelUnits), so every level samples the same noise at its voxel centres. Each layer adds
 // only inside its height band, and below the lowest band and above the highest one there is no cloud. Towards the
@@ -15,11 +15,9 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), l
 layout(binding = 0, r16f) uniform writeonly image3D uNoise; // layout (x, z, y)
 layout(binding = 1, r32ui) uniform readonly uimage2D uRegionMap; // layout (x, z), from resolve.comp
 
-float snoise4(vec4 v);              // noise.glsl
 float snoise3(vec3 v, float alpha); // noise.glsl
 
-uniform float uTime;     // advanced to morph the clouds: the 4D noise's fourth axis, or psrdnoise's rotation in radians
-uniform bool uPsrdNoise; // psrdnoise instead of 4D simplex noise, for all layers
+uniform float uTime;     // advanced to morph the clouds: psrdnoise's rotation in radians
 uniform vec3 uSeedOffset; // from the seed: where in the noise the clouds come from, the same for all layers
 uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's voxels
 uniform ivec2 uWrap;     // texel of the level's voxel 0: textures are addressed by world voxel modulo the level size
@@ -102,12 +100,7 @@ void main() {
         float fade = clamp(min(edge.x / max(band.z, 1e-6), edge.y / max(band.w, 1e-6)), 0.0, 1.0);
         vec2 mulOffset = layer.value.xy;
         vec3 p = noiseCentre / layer.scale.xyz + uSeedOffset;
-        float n;
-        if (uPsrdNoise) {
-            n = snoise3(p, uTime);
-        } else {
-            n = snoise4(vec4(p, uTime));
-        }
+        float n = snoise3(p, uTime);
         float range = abs(mulOffset.x) + max(mulOffset.y, 0.0);
         noise += n * mulOffset.x + mulOffset.y - (1.0 - fade) * range;
     }

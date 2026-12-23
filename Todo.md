@@ -108,8 +108,12 @@ Open:
     256): 512 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
   - [ ] Reduce memory for tall fields (7 bytes per voxel today: voxel texture 1, three R16F snapshots 6; level 0 at
     LOD size 32 and 256 voxels is 268 million voxels, about 1.9 GB):
-    - [ ] Snapshots in 8 bits (3 bytes less): clamp the noise to the range that matters, from the shell's bottom to a
-      bit above 0. Test whether interpolating clamped values moves the surface.
+    - [ ] Coefficients instead of snapshots (2 bytes less): psrdnoise is linear in its rotated gradients, so the summed
+      noise is `A * cos(t) + B * sin(t) + bias`. Store A and B (RG16F); the bias (layer offsets and fades, edge
+      thinning, cutoff) is per type, height and region weight. Morphing then generates nothing and is exact instead of
+      piecewise linear. Moving regions need their coefficients shifted and the new strip generated, like a level move.
+    - [ ] Snapshots or coefficients in 8 bits: do not clamp the noise to the range that matters before interpolating,
+      that moves the surface; keep a wide enough range.
     - Two snapshots instead of three only saves 2 more bytes and brings back a whole snapshot in one tick.
   - [ ] Avoid reallocating when a taller cloud comes in (that throws away the snapshots): reserve a height budget,
     with generation, interpolation, meshing and ordering dispatching only up to the tallest top in use. Bound that
