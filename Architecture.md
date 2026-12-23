@@ -516,7 +516,8 @@ Meshing has three passes and no readback of the faces:
    invocations assign first vertices within their groups. It then cuts the lists to the budget (above).
 3. **Write:** `mesh.comp` without `uCount` writes faces into the reserved ranges. Opaque voxels use one `atomicAdd`
    on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row, so
-   `order.comp` can binary-search a row's faces by X. Faces past their list's cut count are dropped.
+   `order.comp` can binary-search a row's faces by X. Rows without translucent faces skip that prefix sum. Faces past
+   their list's cut count are dropped.
 
 ### Drawing and translucent order
 
@@ -705,6 +706,9 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
     everything drawn per frame 6.1 to 1.2 ms. With softness and 15.5 million translucent faces: translucent draw 8.5
     to 9.8 ms down to 6.5 ms, order 0.19 to 0.22 ms. With faces to draw, the empty commands partly overlapped with
     the vertex work, so the gain is smaller than their 5.4 ms alone.
+  - Skipping the prefix sum in rows without translucent faces: mesh write 3.9 to 3.4 ms with softness, 3.6 to 2.3 ms
+    at softness 0 (nearly every row skips). The rest of the write pass is the voxel and neighbour reads it shares
+    with the count pass (1.5 ms) and the face writes.
 
 ## Code conventions
 

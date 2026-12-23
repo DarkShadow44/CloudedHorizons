@@ -161,6 +161,10 @@ void main() {
         writeFaces(first + atomicAdd(cursors[command], faceCount), end, voxel, chunk, mask, alpha);
     }
 
+    // Most rows have no translucent faces (or the budget cut them all): skip their prefix sum. The whole workgroup
+    // reads the same count, so it returns together and the barriers below stay in uniform control flow.
+    if (commands[uRowCommandBase + row].count == 0u) return;
+
     // Prefix sum of the row's translucent face counts (Hillis-Steele), so the faces are written in X order. Every
     // invocation of the workgroup takes part, so the barriers are in uniform control flow.
     uint translucent = opaque ? 0u : faceCount;
