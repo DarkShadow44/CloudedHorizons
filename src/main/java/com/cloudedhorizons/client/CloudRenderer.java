@@ -206,11 +206,9 @@ public final class CloudRenderer {
         }
         CloudedHorizons.LOG.info(
                 "Cloud GPU memory, mesh: faces " + megabytes(mesh.faceBytes)
-                        + ", row offsets "
-                        + megabytes(mesh.rowOffsetBytes)
                         + ", commands and order "
                         + megabytes(mesh.commandBytes));
-        total += mesh.faceBytes + mesh.rowOffsetBytes + mesh.commandBytes;
+        total += mesh.faceBytes + mesh.commandBytes;
         CloudedHorizons.LOG.info("Cloud GPU memory: " + megabytes(total) + " in total");
         return total;
     }

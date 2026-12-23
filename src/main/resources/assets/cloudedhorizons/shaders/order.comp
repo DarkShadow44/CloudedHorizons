@@ -20,16 +20,18 @@
 //
 // Frustum culling (uCull): each row is cut to the stretch of X its voxels can be seen in. A row is a straight line of
 // boxes and the frustum is convex, so that stretch is one interval: each plane (as in CloudMesh.frustumPlanes,
-// without the far plane) keeps the voxels on one side of an X. The row offsets give the faces at the interval's ends,
-// so both of the row's commands are only trimmed; the order inside stays the same.
+// without the far plane) keeps the voxels on one side of an X. A binary search of the row's faces gives the faces at
+// the interval's ends, so both of the row's commands are only trimmed; the order inside stays the same.
 
 layout(local_size_x = 64) in;
 
 // SIZE: voxels per side of a level (along X and Z), a #define from CloudRenderer (Config.lodSize * 32).
+const int CHUNK_SIZE = 32; // chunk size in voxels along X and Z; must match CloudLodLevel
+const int CHUNKS_X = SIZE / CHUNK_SIZE;
 
 uniform int uLayers;         // the level's voxel layers
 uniform int uRowCommandBase; // index of the mesher's command of the level's first row
-uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
+uniform int uChunkBase;      // index of the level's first chunk among all levels' chunks
 uniform int uSlotBase;       // index of the level's first ordered command
 
 // DrawArraysIndirectCommand; see mesh.comp.
@@ -41,8 +43,8 @@ struct Command {
 };
 // The mesher's commands: all levels' chunks' opaque lists, then all levels' rows' translucent lists.
 layout(std430, binding = 1) readonly buffer Commands { Command commands[]; };
-// Per voxel (row offset base + row * SIZE + x): translucent faces before it in its row; see mesh.comp.
-layout(std430, binding = 2) readonly buffer RowOffsets { uint rowOffsets[]; };
+// The faces; a row's translucent list is in X order. See mesh.comp for the encoding.
+layout(std430, binding = 0) readonly buffer Faces { uvec2 faces[]; };
 // Output: two commands per row in drawing order, and per command its mirror value, read by mesh.vsh as an instanced
 // vertex attribute at the command's baseInstance. Entry 0 of the mirrors is reserved (always 0, forward), so command
 // i uses entry i + 1.
@@ -96,12 +98,29 @@ int rank(int i, int c, int n) {
     return n - 1;
 }
 
-// Faces of the row's voxels before voxel x (x may be outside the level).
-uint facesBefore(int row, int x, uint count) {
+// The voxel X in the level of face index, from its chunk and its X inside the chunk.
+int faceX(uint index) {
+    uint pos = faces[index].x;
+    int chunk = int(pos >> 18) - uChunkBase;
+    return (chunk % CHUNKS_X) * CHUNK_SIZE + int(pos & 31u);
+}
+
+// Faces of the row's voxels before voxel x (x may be outside the level), among the count faces of its list from
+// first on: a binary search for the first face at x or after.
+uint facesBefore(uint first, uint count, int x) {
     if (x <= 0) return 0u;
     if (x >= SIZE) return count;
-    // Rows outside the cloud region are not meshed, so their offsets are never written: their count is 0.
-    return min(rowOffsets[uRowOffsetBase + row * SIZE + x], count);
+    uint low = 0u;
+    uint high = count;
+    while (low < high) {
+        uint middle = (low + high) / 2u;
+        if (faceX(first + middle) < x) {
+            low = middle + 1u;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
 }
 
 void main() {
@@ -122,12 +141,12 @@ void main() {
         if (range.x >= range.y) {
             end = 0u;
         } else {
-            start = facesBefore(row, range.x, count);
-            end = facesBefore(row, range.y, count);
+            start = facesBefore(first, count, range.x);
+            end = facesBefore(first, count, range.y);
         }
     }
     // Faces of the voxels before the camera's X.
-    uint split = clamp(facesBefore(row, uCameraVoxel.x, count), start, end);
+    uint split = clamp(facesBefore(first, count, uCameraVoxel.x), start, end);
 
     ordered[slot] = Command((split - start) * 6u, 1u, (first + start) * 6u, uint(slot + 1));
     mirrors[slot + 1] = 0u;

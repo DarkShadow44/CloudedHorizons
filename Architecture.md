@@ -87,7 +87,7 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     frame, field and meshing per tick, and all of it per second.
   - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
     recreated, and replies with the total. Per level: the voxel and light textures, the noise snapshots and the two
-    region maps; for the mesh: the face buffer, the row offsets, and the commands and order. Computed from the sizes,
+    region maps; for the mesh: the face buffer and the commands and order. Computed from the sizes,
     not queried from the driver.
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
   per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
@@ -337,7 +337,7 @@ distance on each side, because its centre can be one chunk from the camera. It m
 cannot exceed 32 chunks per side. Another level is added if needed; beyond level 3, render distance is cut short.
 With defaults, levels 0 through 2 are 256, 512, and 1280 voxels wide.
 
-Because the last level may differ in size, `CloudMesh` stores per-level bases for chunks, rows, and row offsets.
+Because the last level may differ in size, `CloudMesh` stores per-level bases for chunks and rows.
 `mesh.comp` and `order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`), with one pair
 shared by levels of the usual LOD size. `Shaders.createComputeProgramWithDefines` passes the size as `#define SIZE`.
 The mesher uses one row per workgroup, so a level can have at most 1024 columns (32 chunks). Layer count, origin,
@@ -520,9 +520,8 @@ Meshing has three passes and no readback of the faces:
    prefix sum in one workgroup of 1024: invocations sum groups of commands, shared memory scans the group sums, and
    invocations assign first vertices within their groups. It then cuts the lists to the budget (above).
 3. **Write:** `mesh.comp` without `uCount` writes faces into the reserved ranges. Opaque voxels use one `atomicAdd`
-   on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row. The pass
-   also records, for each voxel, how many translucent faces precede it in that row. These row offsets split the rows
-   for back-to-front drawing. Faces past their list's cut count are dropped.
+   on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row, so
+   `order.comp` can binary-search a row's faces by X. Faces past their list's cut count are dropped.
 
 ### Drawing and translucent order
 
@@ -550,8 +549,8 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   `glMultiDrawArraysIndirect` at an offset into the commands: a few dozen to about a hundred draws instead of one.
   The commands' counts are only on the GPU, so the CPU cannot drop a chunk from a single multi-draw.
 - Translucent: rows span the whole level, so `order.comp` cuts each row to the voxels that can be in view. A row is
-  a straight line of voxels and the frustum is convex, so that is one interval of X. The row offsets give the faces
-  at its ends; both of the row's commands are only trimmed, so the order stays the same.
+  a straight line of voxels and the frustum is convex, so that is one interval of X. A binary search of the row's
+  faces gives the faces at its ends; both of the row's commands are only trimmed, so the order stays the same.
 - Both tests are conservative: a box is only dropped when it is entirely behind one plane.
 - Both widen the boxes along X and Z by how far moving regions can displace their faces
   (`CloudLodLevel.displacementMargin`: half a voxel plus two ticks of the fastest region's motion; `uMargin`).
@@ -564,8 +563,9 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
 - Drawing by layer rank, then Z rank, then X rank is back to front. Plain alpha blending is therefore exact even
   with different lighting on each face.
 - One invocation per row places two commands at that row's rank in the ordered buffer: faces before the camera's X
-  position forward, then the rest reversed. Row offsets give the split, clamped to the row's count because rows
-  outside the region were not meshed and have no written offsets. The reversed command gets its mirror value.
+  position forward, then the rest reversed. A binary search of the row's faces for the camera's X gives the split:
+  the faces are in X order and hold their X (chunk and X inside it), so no per-voxel offsets are stored. Rows outside
+  the region were not meshed and have a count of 0. The reversed command gets its mirror value.
 - There are two commands per row (29696 with default settings), many empty. Command `i` uses `baseInstance = i + 1`,
   after the reserved mirror entry.
 
@@ -695,6 +695,13 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
   same time. Before LOD, with one level, it still took about 0.87 of 1.13 ms when `mesh.vsh` read nothing and
   collapsed every triangle. Mostly empty indirect commands account for about 0.23 ms, measured with softness 0.
   Fewer faces and commands help: LOD is done; frustum culling and skipping empty commands are planned.
+- Tall field, measured 2026-12-23: levels 1024 x 1024 x 256, 1024 x 1024 x 128 and 960 x 960 x 64, about 46
+  million faces (43 million translucent).
+  - Row offsets replaced by the binary search in `order.comp`: translucent order 0.56 to 0.30 ms per frame, mesh
+    write 4.4 to 4.0 ms, GPU memory 5844 to 4083 MB. Reading the offsets cost more than searching the faces.
+  - Translucent faces take about 11 ms per frame. With the 128 MB budget, 16.7 million drawn faces took 8 ms, so
+    2.6 times the faces cost only 1.35 times the time.
+  - The first build after recreating the levels once asked for 186 million faces, four times the steady state.
 
 ## Code conventions
 

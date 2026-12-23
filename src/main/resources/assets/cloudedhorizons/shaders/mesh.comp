@@ -11,10 +11,9 @@
 // invocations place their faces with a prefix sum instead of atomics. Each list has its own indirect draw command
 // and its faces are contiguous in the face buffer. Runs twice, with mesh_scan.comp in between: with uCount, it only
 // adds 6 vertices per face to its list's count; mesh_scan.comp then places the lists one after the other (the
-// commands' first vertices); without uCount, it writes every face into its list's range, and for every voxel the
-// number of translucent faces before it in its row (row offsets, to split rows for the back-to-front order). Drawing
-// needs no readback. The face buffer is a budget: mesh_scan.comp cuts the lists past it, and the write pass drops the
-// faces past their list's (cut) count.
+// commands' first vertices); without uCount, it writes every face into its list's range. order.comp finds where to
+// split a row by searching its faces, which hold their X. Drawing needs no readback. The face buffer is a budget:
+// mesh_scan.comp cuts the lists past it, and the write pass drops the faces past their list's (cut) count.
 //
 // Face encoding (uvec2): x = voxel x | z << 5 | y << 10 | chunk << 18, with x and z inside the chunk (0..31), y the
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
@@ -42,12 +41,11 @@ layout(binding = 2) uniform usampler2D uRegionMap; // per column the region now,
 const int CHUNK_SIZE = 32; // chunk size in voxels along X and Z; must match CloudLodLevel
 const int CHUNKS_X = SIZE / CHUNK_SIZE;
 
-// Runs once per LOD level; all levels share the face buffer, the commands and the row offsets.
+// Runs once per LOD level; all levels share the face buffer and the commands.
 uniform int uLayers;         // the level's voxel layers
 uniform float uDepthStep;    // this level's voxel size / 256, from CloudLodLevel.DEPTH_UNITS
 uniform int uChunkBase;      // index of the level's first chunk (and its opaque command) among all levels' chunks
 uniform int uRowCommandBase; // index of the command of the level's first row
-uniform int uRowOffsetBase;  // index of the level's first voxel in the row offsets
 uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, z1); the rest counts as empty
 uniform ivec2 uWrap;         // texel of the level's voxel 0: the textures are addressed by world voxel modulo SIZE
 uniform vec2 uFadeCentre;    // the camera (x, z) in this level's voxels
@@ -74,8 +72,6 @@ struct Command {
 // y * SIZE + z).
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) buffer Cursors { uint cursors[]; }; // faces written per command, reset by mesh_scan.comp
-// Per voxel (row offset base + row * SIZE + x): translucent faces before it in its row.
-layout(std430, binding = 3) writeonly buffer RowOffsets { uint rowOffsets[]; };
 
 uniform bool uCount; // count pass: only count the faces
 
@@ -202,6 +198,5 @@ void main() {
         barrier();
     }
     uint before = rowSums[x] - translucent;
-    rowOffsets[uRowOffsetBase + row * SIZE + voxel.x] = before;
     if (translucent > 0u) writeFaces(first + before, end, voxel, chunk, mask, alpha);
 }
