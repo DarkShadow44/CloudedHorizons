@@ -732,6 +732,8 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
     without `compact.comp`: translucent faces 11.59 ms (+0.68), order 0.63 ms (-0.04).
   - Both gain less here than in lighter scenes (above): with 78 million translucent faces, empty commands and rows
     without translucent faces are a small part of the work.
+  - At b26fd9e (`mesh_scan.comp` in three passes): mesh scan 1.16 to 0.022 ms, 15.44 ms per tick. The same faces as
+    before, so the stats still add up.
 
 ## Code conventions
 
