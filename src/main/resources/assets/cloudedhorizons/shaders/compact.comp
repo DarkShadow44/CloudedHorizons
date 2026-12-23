@@ -1,0 +1,76 @@
+#version 430 core
+// Runs every frame after order.comp: copies the ordered translucent commands that draw anything to the front of the
+// compact commands, in the same order, and writes how many there are for glMultiDrawArraysIndirectCount. Most rows
+// draw nothing (outside the clouds, the view or the camera's side), and each empty command still costs the draw time.
+// The commands keep their baseInstance, so they still read their own mirror value.
+//
+// An exclusive prefix sum over the non-empty flags gives each command its place, in three passes (uPass) with
+// barriers in between, each invocation on one command so neighbouring invocations read neighbouring commands:
+//   0: each workgroup counts its block's non-empty commands into blockOffsets.
+//   1: one workgroup turns the block counts into each block's first place, and the total into drawCount.
+//   2: each workgroup places its block's non-empty commands from its block's first place on.
+// Pass 1 scans the blocks in one workgroup, so there are at most BLOCK blocks: BLOCK * BLOCK commands
+// (CloudMesh checks it).
+
+layout(local_size_x = 1024) in; // must match BLOCK
+
+const uint BLOCK = 1024u;
+
+// DrawArraysIndirectCommand; see mesh.comp.
+struct Command {
+    uint count;
+    uint instanceCount;
+    uint first;
+    uint baseInstance;
+};
+layout(std430, binding = 3) readonly buffer Ordered { Command ordered[]; };
+layout(std430, binding = 5) writeonly buffer Compact { Command compact[]; };
+// drawCount first: it is the indirect draw's parameter buffer at offset 0.
+layout(std430, binding = 6) buffer Blocks {
+    uint drawCount;
+    uint blockOffsets[];
+};
+
+uniform int uPass;
+uniform uint uCommands; // the ordered commands, two per row
+
+shared uint sums[BLOCK];
+
+// Inclusive prefix sum of value over the workgroup (Hillis-Steele). Every invocation must call it, so the barriers are
+// in uniform control flow.
+uint scan(uint value) {
+    uint id = gl_LocalInvocationID.x;
+    sums[id] = value;
+    memoryBarrierShared();
+    barrier();
+    for (uint offset = 1u; offset < BLOCK; offset <<= 1) {
+        uint add = id >= offset ? sums[id - offset] : 0u;
+        memoryBarrierShared();
+        barrier();
+        sums[id] += add;
+        memoryBarrierShared();
+        barrier();
+    }
+    return sums[id];
+}
+
+void main() {
+    uint id = gl_LocalInvocationID.x;
+    uint block = gl_WorkGroupID.x;
+    uint index = gl_GlobalInvocationID.x;
+    if (uPass == 1) {
+        uint blocks = (uCommands + BLOCK - 1u) / BLOCK;
+        uint count = id < blocks ? blockOffsets[id] : 0u;
+        uint placed = scan(count);
+        if (id < blocks) blockOffsets[id] = placed - count;
+        if (id == BLOCK - 1u) drawCount = placed;
+        return;
+    }
+    bool drawn = index < uCommands && ordered[index].count > 0u;
+    uint placed = scan(drawn ? 1u : 0u);
+    if (uPass == 0) {
+        if (id == BLOCK - 1u) blockOffsets[block] = placed;
+    } else if (drawn) {
+        compact[blockOffsets[block] + placed - 1u] = ordered[index];
+    }
+}

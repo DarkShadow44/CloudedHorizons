@@ -561,8 +561,14 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   position forward, then the rest reversed. A binary search of the row's faces for the camera's X gives the split:
   the faces are in X order and hold their X (chunk and X inside it), so no per-voxel offsets are stored. Rows outside
   the region were not meshed and have a count of 0. The reversed command gets its mirror value.
-- There are two commands per row (29696 with default settings), many empty. Command `i` uses `baseInstance = i + 1`,
-  after the reserved mirror entry.
+- There are two commands per row (29696 with default settings, about 910k with a tall field), most of them empty.
+  Command `i` uses `baseInstance = i + 1`, after the reserved mirror entry.
+- `compact.comp` then copies the non-empty commands to the front of a second buffer, in order, and counts them. The
+  draw is `glMultiDrawArraysIndirectCount` with that count (OpenGL 4.6 or `ARB_indirect_parameters`). The commands
+  keep their `baseInstance`, so they still read their own mirror value.
+  - An exclusive prefix sum over the non-empty flags gives each command its place: block counts, a scan of the
+    blocks in one workgroup, then the copy. One invocation per command, so the reads are coalesced.
+  - At most 1024 blocks of 1024 commands. Without the extension, or beyond that, the draw takes all commands.
 
 ### Updates and morphing
 
@@ -685,7 +691,7 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
 - The translucent draw is limited by vertices rather than filled pixels. Full and half window sizes take about the
   same time. Before LOD, with one level, it still took about 0.87 of 1.13 ms when `mesh.vsh` read nothing and
   collapsed every triangle. Mostly empty indirect commands account for about 0.23 ms, measured with softness 0.
-  Fewer faces and commands help: LOD is done; frustum culling and skipping empty commands are planned.
+  Fewer faces and commands help: LOD and frustum culling are done, and `compact.comp` skips the empty commands.
 - Tall field, measured 2026-12-23: levels 1024 x 1024 x 256, 1024 x 1024 x 128 and 960 x 960 x 64, about 46
   million faces (43 million translucent).
   - Row offsets replaced by the binary search in `order.comp`: translucent order 0.56 to 0.30 ms per frame, mesh
@@ -693,6 +699,12 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
   - Translucent faces take about 11 ms per frame. With the 128 MB budget, 16.7 million drawn faces took 8 ms, so
     2.6 times the faces cost only 1.35 times the time.
   - The first build after recreating the levels once asked for 186 million faces, four times the steady state.
+  - Before `compact.comp`, with about 910k translucent commands: softness 0 (no translucent faces) still took
+    5.4 ms in the translucent draw, against 8.5 to 9.8 ms with 15 million translucent faces. The empty commands
+    were most of the draw. With `compact.comp`, softness 0: translucent draw 5.4 to 0.44 ms, order 0.04 to 0.08 ms,
+    everything drawn per frame 6.1 to 1.2 ms. With softness and 15.5 million translucent faces: translucent draw 8.5
+    to 9.8 ms down to 6.5 ms, order 0.19 to 0.22 ms. With faces to draw, the empty commands partly overlapped with
+    the vertex work, so the gain is smaller than their 5.4 ms alone.
 
 ## Code conventions
 

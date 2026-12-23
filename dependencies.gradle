@@ -40,6 +40,6 @@
 
 dependencies {
     api("com.github.GTNewHorizons:lwjgl3ify:3.0.35:dev")
-    api("com.github.GTNewHorizons:Angelica:2.2.57:dev")
+    api("com.github.GTNewHorizons:Angelica:9.9.9:dev")
     api("com.github.GTNewHorizons:ModularUI2:2.3.91-1.7.10:dev")
 }

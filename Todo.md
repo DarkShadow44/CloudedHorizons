@@ -87,8 +87,6 @@ Open:
 
 ## Performance
 
-- [ ] Skip empty translucent commands (~0.23 ms of the translucent draw), keeping the order: needs
-  `glMultiDrawArraysIndirectCount` or a count readback.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
 
 ## Checks
