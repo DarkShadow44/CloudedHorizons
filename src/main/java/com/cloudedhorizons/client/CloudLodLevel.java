@@ -36,8 +36,6 @@ final class CloudLodLevel {
     static final int HEIGHT_STEP = 32;
     /** Maximum field height in level-0 voxels: the face encoding has eight bits for Y. */
     static final int MAX_HEIGHT_UNITS = 256;
-    /** Fixed depth unit for lighting, independent of the allocated field height. */
-    static final float DEPTH_UNITS = 256.0F;
     /**
      * Noise subtracted at the render distance (see interpolate.comp): over {@link Config#distanceFade} the clouds get
      * holes that grow outwards until only scattered bits are left.
@@ -132,11 +130,6 @@ final class CloudLodLevel {
     /** Voxel field, R8, layout (x, z, y). */
     private int voxelTexture;
     /**
-     * Per voxel the summed opacity above it, in units of {@link #DEPTH_UNITS} level-0 voxels, R8, layout (x, z, y); for
-     * the light. Apart from the voxels, so the mesher's neighbour tests read only the small opacity texels.
-     */
-    private int aboveTexture;
-    /**
      * Per column the cloud region it belongs to and its weight, R32UI, layout (x, z); written by resolve.comp right
      * before generate.comp reads it, for the same columns.
      */
@@ -186,7 +179,6 @@ final class CloudLodLevel {
         originX = -size * voxelSize / 2;
         originZ = -size * voxelSize / 2;
         voxelTexture = createVoxelTexture(GL30.GL_R8);
-        aboveTexture = createVoxelTexture(GL30.GL_R8);
         regionMapTexture = createRegionMapTexture();
         regionNowTexture = createRegionMapTexture();
         noiseFromTexture = createVoxelTexture(GL30.GL_R16F);
@@ -514,11 +506,6 @@ final class CloudLodLevel {
         return voxelTexture;
     }
 
-    /** The opacity above each voxel, R8, layout (x, z, y), read by the mesher for the light. */
-    int aboveTexture() {
-        return aboveTexture;
-    }
-
     /** The region of each column at the last interpolation, R32UI, layout (x, z), read by the mesher. */
     int regionNowTexture() {
         return regionNowTexture;
@@ -561,9 +548,9 @@ final class CloudLodLevel {
         return chunks;
     }
 
-    /** GPU memory of the voxel texture and the opacity above (R8 each), in bytes. */
+    /** GPU memory of the voxel texture (R8), in bytes. */
     long voxelBytes() {
-        return 2L * size * size * layers;
+        return (long) size * size * layers;
     }
 
     /** GPU memory of the two region maps (R32UI), in bytes. */
@@ -579,7 +566,6 @@ final class CloudLodLevel {
     /** Frees the level's textures. */
     void delete() {
         GL11.glDeleteTextures(voxelTexture);
-        GL11.glDeleteTextures(aboveTexture);
         GL11.glDeleteTextures(regionMapTexture);
         GL11.glDeleteTextures(regionNowTexture);
         GL11.glDeleteTextures(noiseFromTexture);
@@ -750,7 +736,6 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(0, noiseFromTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(1, noiseToTexture, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(2, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
-        GL42.glBindImageTexture(3, aboveTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(4, regionNowTexture, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32UI);
         CloudRenderer.regionBuffer.bind();
         GL20.glUseProgram(program);
@@ -760,7 +745,6 @@ final class CloudLodLevel {
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uLayers"), layers);
-        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uDepthStep"), voxelUnits / DEPTH_UNITS);
         GL20.glUniform2f(
                 GL20.glGetUniformLocation(program, "uFadeCentre"),
                 (float) ((thinnedCameraX - originX) / voxelSize),
@@ -781,7 +765,6 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(0, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(1, 0, 0, true, 0, GL15.GL_READ_ONLY, GL30.GL_R16F);
         GL42.glBindImageTexture(2, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
-        GL42.glBindImageTexture(3, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(4, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32UI);
         CloudRenderer.regionBuffer.unbind();
     }

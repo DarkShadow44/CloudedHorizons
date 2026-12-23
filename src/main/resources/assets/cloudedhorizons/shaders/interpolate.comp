@@ -14,18 +14,11 @@
 //
 // Towards the render distance the noise is thinned (see main), so this depends on the camera too: CloudLodLevel
 // interpolates again when the camera moves a voxel of the level.
-//
-// Each voxel also gets the summed opacity of the voxels above it in its column, in units of 256 level-0 voxels,
-// for the light (see mesh.comp). This fixed scale keeps resizing the field from changing the lighting.
-// Walking the column once here is much cheaper than summing
-// it again for every voxel with faces in the mesher. It goes into its own texture: in a second channel of the voxels,
-// the mesher's neighbour tests would read texels twice as big, which doubled its count pass.
 
 layout(local_size_x = 8, local_size_y = 8) in; // (x, z), one invocation per column
 layout(binding = 0, r16f) uniform readonly image3D uNoiseFrom; // layout (x, z, y)
 layout(binding = 1, r16f) uniform readonly image3D uNoiseTo;
 layout(binding = 2, r8) uniform writeonly image3D uVoxels;
-layout(binding = 3, r8) uniform writeonly image3D uAbove; // the opacity above, in units of 256 level-0 voxels
 layout(binding = 4, r32ui) uniform readonly uimage2D uRegionMap; // layout (x, z): the regions now (resolve.comp)
 
 struct Region {
@@ -46,7 +39,6 @@ uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's
 uniform ivec2 uWrap;     // texel of the level's voxel 0 (see generate.comp)
 uniform int uSize;       // the level's size in voxels along X and Z
 uniform int uLayers;     // the level's voxel layers
-uniform float uDepthStep; // this level's voxel size / 256, from CloudLodLevel.DEPTH_UNITS
 uniform vec2 uFadeCentre; // the camera (x, z) in this level's voxels
 uniform float uFadeEnd;   // the render distance in this level's voxels
 uniform float uFadeWidth; // the distance inside it over which the clouds thin out, in this level's voxels
@@ -80,7 +72,6 @@ void main() {
     float distance = length(vec2(column) + 0.5 - uFadeCentre);
     float rest = 1.0 - clamp((uFadeEnd - distance) / uFadeWidth, 0.0, 1.0);
     float thinning = uThinning * rest + END_THINNING * rest * rest * rest * rest;
-    float above = 0.0;
     for (int y = uLayers - 1; y >= 0; y--) {
         ivec3 voxel = ivec3(texel, y);
         float from = fromTexel.x < 0 ? EMPTY : imageLoad(uNoiseFrom, ivec3(fromTexel, y)).r;
@@ -93,7 +84,5 @@ void main() {
             opacity = (noise + uSoftness) / uSoftness;
         }
         imageStore(uVoxels, voxel, vec4(opacity));
-        imageStore(uAbove, voxel, vec4(above));
-        above += opacity * uDepthStep;
     }
 }

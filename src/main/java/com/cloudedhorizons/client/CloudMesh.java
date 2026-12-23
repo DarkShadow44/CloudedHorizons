@@ -256,8 +256,6 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
-        GL13.glActiveTexture(GL13.GL_TEXTURE1);
-        GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
@@ -310,14 +308,9 @@ final class CloudMesh {
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uCount"), count ? 1 : 0);
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, level.regionNowTexture());
-            GL13.glActiveTexture(GL13.GL_TEXTURE1);
-            GL11.glBindTexture(GL12.GL_TEXTURE_3D, level.aboveTexture());
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, level.voxelTexture());
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uLayers"), level.layers);
-            GL20.glUniform1f(
-                    GL20.glGetUniformLocation(meshProgram, "uDepthStep"),
-                    level.voxelUnits / CloudLodLevel.DEPTH_UNITS);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uChunkBase"), chunkBases[i]);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uRowCommandBase"), chunks + rowBases[i]);
             GL20.glUniform2i(GL20.glGetUniformLocation(meshProgram, "uWrap"), level.wrapX(), level.wrapZ());

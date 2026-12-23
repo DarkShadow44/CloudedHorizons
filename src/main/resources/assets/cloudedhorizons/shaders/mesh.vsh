@@ -31,7 +31,6 @@ uniform ivec3 uCameraBlock;   // camera position in field coordinates, whole blo
 uniform vec3 uCameraFraction; // and the remainder, 0..1
 
 flat out float vAlpha;
-flat out float vDepth; // opacity above the face, in units of 256 level-0 voxels (see mesh.comp)
 out float vHeight;     // height above the field bottom, in level-0 voxels
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
@@ -51,7 +50,6 @@ void main() {
     ivec4 chunk = chunks[face.x >> 18];
     uint d = face.y & 7u;
     uint alpha = (face.y >> 8) & 0xffu;
-    uint depth = (face.y >> 16) & 0xffu;
     uint region = face.y >> 24;
     // The level from the voxel size: 8 << level blocks.
     int level = findLSB(chunk.w) - 3;
@@ -65,7 +63,6 @@ void main() {
     // Level-0 voxels are 8 blocks.
     vHeight = (float(chunk.y) + local.y) / 8.0;
     vAlpha = float(alpha) / 255.0;
-    vDepth = float(depth) / 255.0;
     vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;
     position.xz += displacement;
     gl_Position = uProj * uView * vec4(position, 1.0);

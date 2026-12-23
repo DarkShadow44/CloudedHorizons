@@ -17,7 +17,7 @@
 //
 // Face encoding (uvec2): x = voxel x | z << 5 | y << 10 | chunk << 18, with x and z inside the chunk (0..31), y the
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
-// | depth (0..255) << 16 | region (0..255) << 24. Must match mesh.vsh.
+// | region (0..255) << 24, bits 16..23 unused. Must match mesh.vsh.
 //
 // The region is the voxel's cloud region from the current region map (interpolate.comp's, 255 for none): mesh.vsh
 // shifts the face by how far that region has moved beyond the whole voxels its field was placed at, so moving
@@ -25,16 +25,10 @@
 //
 // Whether a neighbour is opaque is decided before the fades (blend bands, distance fade): a faded cloud is drawn as
 // its see-through surface, without the faces inside it, which would show through darkened by the cloud above.
-//
-// The depth is the summed opacity above the face in its column, in units of 256 level-0 voxels, for its light
-// (mesh.fsh). A fixed physical scale keeps every level alike and avoids changing the lighting when taller types
-// resize the field. interpolate.comp sums the column once and stores the sum above each voxel in uAbove
-// (8 bits, as the face's byte).
 
 layout(local_size_x = SIZE) in; // one row along X. Workgroups: (1, z - uRegion.y, y)
 
 layout(binding = 0) uniform sampler3D uVoxels; // layout (x, z, y)
-layout(binding = 1) uniform sampler3D uAbove;  // opacity above, in units of 256 level-0 voxels (interpolate.comp)
 layout(binding = 2) uniform usampler2D uRegionMap; // per column the region now, layout (x, z) (resolve.comp)
 
 // SIZE: voxels per side of a level (along X and Z), a #define from CloudRenderer (Config.lodSize * CHUNK_SIZE).
@@ -43,7 +37,6 @@ const int CHUNKS_X = SIZE / CHUNK_SIZE;
 
 // Runs once per LOD level; all levels share the face buffer and the commands.
 uniform int uLayers;         // the level's voxel layers
-uniform float uDepthStep;    // this level's voxel size / 256, from CloudLodLevel.DEPTH_UNITS
 uniform int uChunkBase;      // index of the level's first chunk (and its opaque command) among all levels' chunks
 uniform int uRowCommandBase; // index of the command of the level's first row
 uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, z1); the rest counts as empty
@@ -84,8 +77,8 @@ const ivec3 DIRS[6] = ivec3[6](
 // of the last two steps; 0 always converts to exactly 0.
 const float OPAQUE = 254.5 / 255.0;
 
-// Opacity of the voxel without the weights (the fades). The weights depend only on the column, so the light and the
-// face culling leave them out: a faded column is drawn fainter, but neither lit brighter nor opened up.
+// Opacity of the voxel without the weights (the fades). The weights depend only on the column, so the face culling
+// leaves them out: a faded column is drawn fainter, but not opened up.
 float unweightedOpacity(ivec3 voxel) {
     return texelFetch(uVoxels, ivec3((voxel.xz + uWrap) % SIZE, voxel.y), 0).r;
 }
@@ -122,16 +115,6 @@ bool hidesFaces(ivec3 voxel) {
     return weight(voxel) > 0.0 && unweightedOpacity(voxel) > OPAQUE;
 }
 
-// Summed unweighted opacity above, in units of 256 level-0 voxels; written by interpolate.comp.
-float opacityAbove(ivec3 voxel) {
-    return texelFetch(uAbove, ivec3((voxel.xz + uWrap) % SIZE, voxel.y), 0).r;
-}
-
-// A depth of cloud in units of 256 level-0 voxels, in the face's depth byte.
-uint depthBits(float depth) {
-    return uint(round(clamp(depth, 0.0, 1.0) * 255.0)) << 16;
-}
-
 // The voxel's cloud region now, 0..254, or 255 for none (only on the region map's low byte).
 uint regionOf(ivec3 voxel) {
     return texelFetch(uRegionMap, (voxel.xz + uWrap) % SIZE, 0).r & 0xFFu;
@@ -143,13 +126,9 @@ void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float a
             | (uint(chunk) << 18);
     uint opacityBits = uint(round(alpha * 255.0)) << 8;
     uint regionBits = regionOf(voxel) << 24;
-    // All faces of a voxel get the same depth, the voxels above and the voxel itself, so a voxel looks the same from
-    // every side. Shading the top by only the voxels above and the sides by half the voxel made sides lighter than
-    // bottoms.
-    uint depth = depthBits(opacityAbove(voxel) + unweightedOpacity(voxel) * uDepthStep);
     for (int d = 0; d < 6; d++) {
         if ((mask & (1u << d)) != 0u && index < end) {
-            faces[index] = uvec2(pos, uint(d) | opacityBits | depth | regionBits);
+            faces[index] = uvec2(pos, uint(d) | opacityBits | regionBits);
             index++;
         }
     }

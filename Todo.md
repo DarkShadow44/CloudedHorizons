@@ -90,9 +90,6 @@ Open:
 - [ ] Skip empty translucent commands (~0.23 ms of the translucent draw), keeping the order: needs
   `glMultiDrawArraysIndirectCount` or a count readback.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
-- [ ] Drop the summed opacity above each voxel: lighting goes by height alone now, so `interpolate.comp`'s R8 texture
-  (1 byte per voxel), its column sum and the faces' depth byte are no longer drawn. Free the byte for something else
-  or remove it, with `CloudLodLevel.DEPTH_UNITS` and `uDepthStep`.
 
 ## Checks
 
@@ -104,19 +101,19 @@ Open:
 
 - [ ] Tall clouds (towers), up to 256 voxels (the face encoding's limit), step by step:
   - [x] Fit the field to the active types' highest band top, rounded to 32 voxels and capped at 256. Short types keep
-    smaller allocations. Lighting uses a fixed 256-voxel depth scale, independent of the allocation.
+    smaller allocations.
   - [x] Layers add nothing outside their bands, and below the lowest band and above the highest one there is no
     cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
   - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
     256): 512 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
-  - [ ] Reduce memory for tall fields (8 bytes per voxel today: voxel and light textures 2, three R16F
-    snapshots 6; level 0 at LOD size 32 and 256 voxels is 268 million voxels, about 2.1 GB):
+  - [ ] Reduce memory for tall fields (7 bytes per voxel today: voxel texture 1, three R16F snapshots 6; level 0 at
+    LOD size 32 and 256 voxels is 268 million voxels, about 1.9 GB):
     - [ ] Snapshots in 8 bits (3 bytes less): clamp the noise to the range that matters, from the shell's bottom to a
       bit above 0. Test whether interpolating clamped values moves the surface.
     - Two snapshots instead of three only saves 2 more bytes and brings back a whole snapshot in one tick.
   - [ ] Avoid reallocating when a taller cloud comes in (that throws away the snapshots): reserve a height budget,
     with generation, interpolation, meshing and ordering dispatching only up to the tallest top in use. Bound that
-    budget by a setting or by the LOD size, as the memory allows. Keep the fixed physical lighting scale.
+    budget by a setting or by the LOD size, as the memory allows.
   - [ ] Per-chunk tops: generate and mesh each chunk only up to the top of the types in its columns, as one indirect
     dispatch over (chunk, layer slab) items. Pays off only with several types or regions. Together with sparse
     sections (bricks of 32 x 32 x 32 in a pool, a table per chunk and section), so short columns also save memory.

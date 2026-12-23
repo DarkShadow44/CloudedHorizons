@@ -86,7 +86,7 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     maximum per run (a section can run once per level, or only while the clouds morph), then the totals: drawing per
     frame, field and meshing per tick, and all of it per second.
   - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
-    recreated, and replies with the total. Per level: the voxel and light textures, the noise snapshots and the two
+    recreated, and replies with the total. Per level: the voxel texture, the noise snapshots and the two
     region maps; for the mesh: the face buffer and the commands and order. Computed from the sizes,
     not queried from the driver.
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
@@ -417,8 +417,7 @@ Generation has two steps:
 2. `interpolate.comp` blends the two snapshots in use to the current morph time (see Updates). It writes opacity to
    an R8 3D voxel texture: 1 above 0, a linear fade to 0 across `uSoftness` below it, and 0 elsewhere.
    Blending noise rather than opacity reshapes the clouds instead of cross-fading them.
-   - One invocation per column walks its layers from the top down. A second R8 texture holds the summed opacity of
-     the voxels above, for the light (below).
+   - One invocation per column walks its layers from the top down.
 
 Each noise layer contributes `snoise(position / scale + seedOffset, time) * multiplier + offset`, evaluated at the voxel
 centre (positions and scales in voxels). Layers have separate height bands above the field bottom at
@@ -467,7 +466,6 @@ Whether a neighbour is opaque is decided before the fades (distance fade and ble
 - A faded cloud is drawn as its see-through surface, without the faces inside it.
 - Otherwise a faded voxel is translucent, and every voxel in a fade gets all six faces. The faces deep inside the
   cloud then show through the faded surface, darkened by the cloud above them, as grey bands and a grey rim.
-- The light also leaves the fades out (see the lighting below), so both levels in a blend band light a column alike.
 
 Towards render distance the clouds thin out, then fade:
 
@@ -487,7 +485,7 @@ Towards render distance the clouds thin out, then fade:
   position, or when voxels change.
 
 Faces are stored as 8-byte `uvec2` values containing a chunk index, position within the chunk, direction,
-opacity byte, depth byte, and region byte (see Cloud region). Drawing costs work per visible face. Meshing runs when
+opacity byte and region byte (see Cloud region); one byte is unused. Drawing costs work per visible face. Meshing runs when
 voxels change or the camera moves enough to change the distance fade, rather than every rendered frame.
 
 The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage has two kinds of lists:
@@ -627,21 +625,17 @@ at the same height.
 - Coarse levels step by their voxel size in height, so bottoms band by level; an earlier height darkness was dropped
   for that, so watch for it.
 
-The summed opacity above each voxel (`interpolate.comp`'s R8 texture, the faces' depth byte) is still computed but no
-longer drawn (see the Todo to remove it). How it is computed:
+The summed opacity above each voxel (the depth) was removed once the lighting went by height alone. It cost an R8
+texture (1 byte per voxel) and the faces' depth byte. If it comes back:
 
-- The depth is the summed opacity of the voxels above the face's voxel in its column, plus the voxel itself. All six
-  faces of a voxel share it, so a voxel looks the same from every side. Counting half the voxel for the sides made
-  them lighter than the bottoms.
-- `interpolate.comp` sums each column once, from the top down, and stores the sum above each voxel in its own R8
-  texture (8 bits, steps of 256/255 level-0 voxels). `mesh.comp` only reads it, once per voxel with faces.
+- Sum each column once in `interpolate.comp`, from the top down, into its own texture.
   - Summing it in the mesher, for every voxel with faces, cost about 1.3 ms per remesh (LOD size 16).
   - As a second channel of the voxel texture (RG8), it doubled the mesher's count pass (1.7 to 3.7 ms): the
-    neighbour tests read texels twice as big. Hence its own texture.
-- The sum uses a fixed physical scale (`CloudLodLevel.DEPTH_UNITS`, 256 level-0 voxels), so a column gives about the
-  same depth in every level and does not change brightness when another type resizes the field. A darkness based
-  only on height snapped to the layers instead, which banded and showed the level borders.
-- `mesh.comp` stores it in the face's depth byte (0..256 level-0 voxels).
+    neighbour tests read texels twice as big.
+- Give all six faces of a voxel the sum above it plus the voxel itself. Counting half the voxel for the sides made
+  them lighter than the bottoms.
+- Use a fixed physical scale (256 level-0 voxels), so every level gives about the same depth and resizing the field
+  does not change brightness.
 
 `lod-levels.svg` in the repository root is a drawing of the clipmap levels (drawn for 16 chunks per level; the default
 is now 8).
