@@ -108,7 +108,7 @@ Open:
   - [x] Layers add nothing outside their bands, and below the lowest band and above the highest one there is no
     cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
   - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
-    256): 128 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
+    256): 512 MB for now, lists past it are cut and the overflow is logged. Set the default from real types.
   - [ ] Reduce memory for tall fields (12 bytes per voxel today: voxel and light textures 2, three R16F
     snapshots 6, row offsets 4; level 0 at LOD size 32 and 256 voxels is 268 million voxels, about 3.2 GB):
     - [ ] Drop the row offsets (4 bytes): order.comp binary-searches the row's translucent faces for the camera's X

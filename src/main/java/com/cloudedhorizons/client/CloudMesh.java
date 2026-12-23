@@ -44,11 +44,11 @@ final class CloudMesh {
     private static final FloatBuffer MODELVIEW = GLAllocation.createDirectFloatBuffer(16);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     /**
-     * Size of the face buffer, for all levels together: 16 million faces of 8 bytes. The worst case, 6 faces per voxel,
+     * Size of the face buffer, for all levels together: 64 million faces of 8 bytes. The worst case, 6 faces per voxel,
      * is about 190 MB at a field of 32 voxels and grows with its height, but real clouds have faces only on their
      * surfaces and translucent shells.
      */
-    private static final long FACE_BUDGET_BYTES = 128L << 20;
+    private static final long FACE_BUDGET_BYTES = 512L << 20;
     private static final long FACE_LOG_INTERVAL_MS = 10000L;
 
     /** The levels, finest first (index = level). */

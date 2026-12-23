@@ -499,7 +499,7 @@ The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage
 Each list has a `DrawArraysIndirectCommand`. The draw buffer holds all opaque chunk commands, then all translucent
 row commands. The face buffer holds the corresponding contiguous lists in the same order.
 
-The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 128 MB: 16 million faces):
+The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 512 MB: 64 million faces):
 
 - It is one buffer for all levels together.
 - The worst case is six faces per voxel: about 190 MB at a field of 32 voxels, 1.5 GB at 256. Real clouds have faces
