@@ -256,9 +256,9 @@ final class CloudBenchmark {
         lines.add("Camera in voxels: x " + CAMERA_X / voxel + ", z " + CAMERA_Z / voxel + ", " + cameraFieldY / voxel
                 + " above the field bottom, yaw " + CAMERA_YAW + ", pitch " + CAMERA_PITCH);
         lines.add("Settings: lodSize " + LOD_SIZE + ", renderDistance " + RENDER_DISTANCE + ", lodBlend " + LOD_BLEND
-                + ", distanceFade " + DISTANCE_FADE + ", interpolationTicks " + INTERPOLATION_TICKS + ", softness "
-                + SOFTNESS + ", dropOff " + DROP_OFF + ", seed " + SEED + ", morphSpeed " + MORPH_SPEED
-                + ", frustumCulling true");
+                + ", distanceFade " + DISTANCE_FADE + ", interpolationTicks " + INTERPOLATION_TICKS
+                + ", ticksBetweenMeshes " + CloudRenderer.ticksBetweenMeshes() + ", softness " + SOFTNESS + ", dropOff "
+                + DROP_OFF + ", seed " + SEED + ", morphSpeed " + MORPH_SPEED + ", frustumCulling true");
         lines.add("Region: " + REGION_SIZE + " x " + REGION_SIZE + " units, centred on the origin, standing");
         lines.add("Ticks: " + WARMUP_TICKS + " warm-up, " + MEASURE_TICKS + " measured");
         lines.add("");

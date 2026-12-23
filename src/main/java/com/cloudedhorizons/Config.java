@@ -24,6 +24,14 @@ public final class Config {
     public static final int MIN_INTERPOLATION_TICKS = 1;
     public static final int MAX_INTERPOLATION_TICKS = 1200;
     /**
+     * Ticks left out between two interpolations and remeshes while the clouds morph: 0 remeshes every tick, 20 about
+     * once a second. The clouds change far less than an opacity step per tick, so leaving one out does not show (the
+     * default); more makes the morphing step visibly.
+     */
+    public static int ticksBetweenMeshes = 1;
+    public static final int MIN_TICKS_BETWEEN_MESHES = 0;
+    public static final int MAX_TICKS_BETWEEN_MESHES = 20;
+    /**
      * Chunks (of 32 x 32 voxel columns) per side of each LOD level: smaller levels switch to coarser voxels closer to
      * the camera, which is faster. At most 32: a level's row of voxels is one workgroup of the mesher (1024 in GL 4.3).
      */
@@ -104,6 +112,7 @@ public final class Config {
             morphSpeed = morphSpeedProperty().getDouble();
             regionSpeed = regionSpeedProperty().getDouble();
             interpolationTicks = interpolationTicksProperty().getInt();
+            ticksBetweenMeshes = ticksBetweenMeshesProperty().getInt();
             lodSize = lodSizeProperty().getInt();
             renderDistance = renderDistanceProperty().getInt();
             distanceFade = distanceFadeProperty().getDouble();
@@ -159,6 +168,7 @@ public final class Config {
         morphSpeedProperty().set(morphSpeed);
         regionSpeedProperty().set(regionSpeed);
         interpolationTicksProperty().set(interpolationTicks);
+        ticksBetweenMeshesProperty().set(ticksBetweenMeshes);
         lodSizeProperty().set(lodSize);
         renderDistanceProperty().set(renderDistance);
         distanceFadeProperty().set(distanceFade);
@@ -201,6 +211,16 @@ public final class Config {
                 "regionSpeed",
                 1.0D,
                 "How fast the cloud regions move and age: 1 = at their own speed and lifetime, 0 keeps them still.");
+    }
+
+    private static Property ticksBetweenMeshesProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "ticksBetweenMeshes",
+                1,
+                "Ticks left out between two remeshes while the clouds morph: 0 every tick, 20 about once a second.",
+                MIN_TICKS_BETWEEN_MESHES,
+                MAX_TICKS_BETWEEN_MESHES);
     }
 
     private static Property interpolationTicksProperty() {

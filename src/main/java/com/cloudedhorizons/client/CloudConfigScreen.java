@@ -334,6 +334,19 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         this::setInterpolationTicks));
         addRow(
                 global,
+                "Mesh skip",
+                doubleField(
+                        () -> Config.ticksBetweenMeshes,
+                        this::setTicksBetweenMeshes,
+                        Config.MIN_TICKS_BETWEEN_MESHES,
+                        Config.MAX_TICKS_BETWEEN_MESHES),
+                slider(
+                        Config.MIN_TICKS_BETWEEN_MESHES,
+                        Config.MAX_TICKS_BETWEEN_MESHES,
+                        () -> Config.ticksBetweenMeshes,
+                        this::setTicksBetweenMeshes));
+        addRow(
+                global,
                 "LOD size",
                 doubleField(() -> pendingLodSize, this::setLodSize, Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE),
                 slider(Config.MIN_LOD_SIZE, Config.MAX_LOD_SIZE, () -> pendingLodSize, this::setLodSize));
@@ -833,6 +846,12 @@ public final class CloudConfigScreen extends CustomModularScreen {
             setter.accept(v);
             typeEdited = true;
         };
+    }
+
+    /** Ticks left out between two remeshes while the clouds morph; takes effect from the next tick. */
+    private void setTicksBetweenMeshes(double ticks) {
+        Config.ticksBetweenMeshes = (int) Math.round(ticks);
+        dirty = true;
     }
 
     /** Ticks between noise snapshots; the snapshots start over, since they are spaced by it. */

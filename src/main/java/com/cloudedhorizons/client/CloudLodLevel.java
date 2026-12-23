@@ -534,13 +534,15 @@ final class CloudLodLevel {
 
     /**
      * How far, in this level's voxels, a face can be displaced (see {@link #writeDisplacements}): half a voxel of
-     * snapping, plus the motion of two ticks, rounded up. Frustum culling widens the boxes by it.
+     * snapping, plus the motion of two ticks and of the ticks left out between remeshes, rounded up. Frustum culling
+     * widens the boxes by it.
      */
     int displacementMargin() {
         if (regions == null) {
             return 0;
         }
-        return (int) Math.ceil(0.5D + CloudRenderer.maxRegionMotion(regions, 2.0D) / voxelUnits);
+        double ticks = 2.0D + CloudRenderer.ticksBetweenMeshes();
+        return (int) Math.ceil(0.5D + CloudRenderer.maxRegionMotion(regions, ticks) / voxelUnits);
     }
 
     /** The level's chunks, in the mesher's chunk order (row by row along X). */

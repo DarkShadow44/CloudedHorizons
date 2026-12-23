@@ -63,6 +63,8 @@ public final class CloudRenderer {
      * up on the next frame.
      */
     private static boolean morphed;
+    /** Ticks the clouds morphed since the last {@link #morphed}, up to {@link #ticksBetweenMeshes}. */
+    private static int ticksSinceMesh;
     /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
     private static final double MAX_NOISE_TIME = 1000.0D;
 
@@ -703,7 +705,8 @@ public final class CloudRenderer {
     /**
      * Called once per unpaused client tick (see {@link CloudTicker}): advances the ticks and the morph time. While the
      * clouds morph or the regions move, the voxels are interpolated and remeshed on the next frame, so once per tick,
-     * not per frame: the changes per tick are far below one opacity step, so the steps do not show.
+     * not per frame, or less often ({@link #ticksBetweenMeshes}): the changes per tick are far below one opacity step,
+     * so the steps do not show.
      */
     static void tick() {
         GpuTimer.tick();
@@ -715,7 +718,11 @@ public final class CloudRenderer {
         morphTime += morphStep;
         // The preview's field does not change with the clocks (see previewing).
         if ((morphStep != 0.0D || regionSpeed() != 0.0D) && !previewing()) {
-            morphed = true;
+            ticksSinceMesh++;
+            if (ticksSinceMesh > ticksBetweenMeshes()) {
+                ticksSinceMesh = 0;
+                morphed = true;
+            }
         }
     }
 
@@ -850,6 +857,14 @@ public final class CloudRenderer {
         // Back to the local config, from the next frame on.
         serverState = null;
         worldPreviewCentre = null;
+    }
+
+    /**
+     * Ticks left out between two interpolations and remeshes while the clouds morph: {@link Config#ticksBetweenMeshes},
+     * but at most one snapshot interval apart, since a longer jump starts the snapshots over.
+     */
+    static int ticksBetweenMeshes() {
+        return Math.min(Config.ticksBetweenMeshes, Config.interpolationTicks - 1);
     }
 
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */

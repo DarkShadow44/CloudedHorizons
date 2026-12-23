@@ -119,6 +119,9 @@ Global settings:
   still. Default: 1. The server's `/clouds speed` also sets it.
 - `clouds.interpolationTicks`: ticks between noise snapshots (1..1200, default 40), a client setting. Changing it
   restarts the snapshots. See Rendering.
+- `clouds.ticksBetweenMeshes`: ticks left out between two interpolations and remeshes while the clouds morph (0..20,
+  default 1; 0 = every tick, 20 = about once a second), a client setting. More than 1 makes the morphing step
+  visibly. See Rendering.
 - `clouds.lodSize`: chunks per side of each LOD level (4..32, default 8). See Rendering.
 - `clouds.renderDistance`: cloud reach from the camera in voxels (32..3840, default 512), independent of
   LOD size. See Rendering.
@@ -634,7 +637,12 @@ time. While both the morph speed and the region speed
 are 0, the clouds do not change, and the snapshots stay as they are (`CloudRenderer.snapshotStep` is 0).
 
 While a speed is nonzero, voxels are interpolated and the whole field is remeshed once per tick (20 times per second,
-regardless of frame rate). The opacity change per tick is far below one R8 step. A third snapshot, one step after the
+regardless of frame rate). The opacity change per tick is far below one R8 step.
+
+- `Config.ticksBetweenMeshes` leaves ticks out in between (`CloudRenderer.ticksBetweenMeshes`), capped at one
+  snapshot interval: a longer jump would start the snapshots over. The snapshots catch up on the skipped ticks.
+- Moving regions still glide (`mesh.vsh` displacement), so `CloudLodLevel.displacementMargin` covers the skipped
+  ticks too. The camera still remeshes when it moves a voxel. The benchmark follows the setting and records it. A third snapshot, one step after the
 second, is generated in whole workgroups of eight rows as the interval progresses. This spreads its cost across the
 interval. When the ticks reach the second snapshot, the three textures rotate: the old first becomes the new
 third. Interpolation therefore always reads two complete snapshots.
@@ -780,6 +788,10 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
   - Back faces left out of the mesh, on top of 283180b (half resolution on): 84.7 to 41.8 million faces, translucent
     faces 9.57 to 6.68 ms, opaque 0.83 to 0.56 ms, order 0.67 to 0.54 ms, 11.06 to 7.77 ms per frame (60 frames per
     second again). Mesh write only 9.07 to 8.82 ms: its cost is the voxel and neighbour reads, not the face writes.
+  - `ticksBetweenMeshes` 1 against 0, on top of aa50815: 15.1 to 8.3 ms per tick (100 mesh runs instead of 201),
+    but every section, the draws included, took about 9 % longer (likely the GPU clocking down with less load), so
+    the GPU time per second only fell from 766 to 671 ms. For comparable runs, fix the GPU clock while measuring
+    (amdgpu: `power_dpm_force_performance_level` set to `high`).
 
 ## Code conventions
 
