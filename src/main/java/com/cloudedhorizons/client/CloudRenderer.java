@@ -189,13 +189,29 @@ public final class CloudRenderer {
      * the levels are created.
      */
     static long logMemory() {
+        for (String line : memoryLines()) {
+            CloudedHorizons.LOG.info(line);
+        }
         if (levels == null) {
-            CloudedHorizons.LOG.info("Cloud GPU memory: the levels are not created yet");
             return 0L;
+        }
+        long total = mesh.faceBytes + mesh.commandBytes;
+        for (CloudLodLevel level : levels) {
+            total += level.voxelBytes() + level.noiseBytes() + level.regionMapBytes();
+        }
+        return total;
+    }
+
+    /** The GPU memory of the clouds as lines, per level, for the mesh and in total (see {@link #logMemory}). */
+    static List<String> memoryLines() {
+        List<String> lines = new ArrayList<>();
+        if (levels == null) {
+            lines.add("Cloud GPU memory: the levels are not created yet");
+            return lines;
         }
         long total = 0L;
         for (CloudLodLevel level : levels) {
-            CloudedHorizons.LOG.info(
+            lines.add(
                     "Cloud GPU memory, level " + level.level
                             + " ("
                             + level.size
@@ -211,13 +227,18 @@ public final class CloudRenderer {
                             + megabytes(level.regionMapBytes()));
             total += level.voxelBytes() + level.noiseBytes() + level.regionMapBytes();
         }
-        CloudedHorizons.LOG.info(
+        lines.add(
                 "Cloud GPU memory, mesh: faces " + megabytes(mesh.faceBytes)
                         + ", commands and order "
                         + megabytes(mesh.commandBytes));
         total += mesh.faceBytes + mesh.commandBytes;
-        CloudedHorizons.LOG.info("Cloud GPU memory: " + megabytes(total) + " in total");
-        return total;
+        lines.add("Cloud GPU memory: " + megabytes(total) + " in total");
+        return lines;
+    }
+
+    /** The faces the last mesh build asked for (see {@link CloudMesh#faceLine}). */
+    static String faceLine() {
+        return mesh == null ? "Cloud faces: no mesh yet" : mesh.faceLine();
     }
 
     static String megabytes(long bytes) {
@@ -254,6 +275,11 @@ public final class CloudRenderer {
         int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
         try {
             if (!prepare()) {
+                return;
+            }
+            // The benchmark draws offscreen instead of the world's clouds.
+            if (CloudBenchmark.active()) {
+                CloudBenchmark.frame(ticks + partialTicks);
                 return;
             }
             // Like vanilla renderClouds. RenderManager.renderPosX is not set yet for this frame when the clouds are drawn
@@ -317,13 +343,17 @@ public final class CloudRenderer {
                 return false;
             }
         }
-        // The levels follow the player; for the preview's field, without a world, or for looking at the levels' seams
-        // (Config.lodCentreOrigin), they stay on the world origin.
+        // The levels follow the player, or the benchmark's camera; for the preview's field, without a world, or for
+        // looking at the levels' seams (Config.lodCentreOrigin), they stay on the world origin.
         Minecraft mc = Minecraft.getMinecraft();
         EntityLivingBase camera = mc.renderViewEntity;
         boolean centred = previewing() || Config.lodCentreOrigin || mc.theWorld == null || camera == null;
         double followX = centred ? 0.0D : camera.posX;
         double followZ = centred ? 0.0D : camera.posZ;
+        if (CloudBenchmark.active()) {
+            followX = CloudBenchmark.CAMERA_X;
+            followZ = CloudBenchmark.CAMERA_Z;
+        }
         boolean voxelsChanged = false;
         setBlendBands();
         for (CloudLodLevel level : levels) {
@@ -429,6 +459,49 @@ public final class CloudRenderer {
             GL30.glBindVertexArray(vao);
             GL11.glPopAttrib();
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+        }
+    }
+
+    /**
+     * Draws the clouds into a framebuffer of the given size for the benchmark: the preview's sky, then the clouds from
+     * a camera at the given position (blocks, Y above the field bottom) and direction (degrees, like an entity's
+     * rotation), white like the preview's. The renderer must be prepared for this frame.
+     */
+    static void renderOffscreen(int framebuffer, int width, int height, float fov, double x, double fieldY, double z,
+            float yaw, float pitch, double frameTick) {
+        int previous = GL11.glGetInteger(GL30.GL_FRAMEBUFFER_BINDING);
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, VIEWPORT);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        try {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
+            GL11.glViewport(0, 0, width, height);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glClearColor(SKY_R, SKY_G, SKY_B, 1.0F);
+            GL11.glDepthMask(true);
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            GL11.glDisable(GL11.GL_ALPHA_TEST);
+            // Far enough for the coarsest level's farthest corner seen from the camera, at any height.
+            CloudLodLevel level = levels[levels.length - 1];
+            double levelWidth = level.size * level.voxelSize;
+            double levelHeight = level.heightUnits * CloudLodLevel.VOXEL_SIZE;
+            double far = Math.sqrt(2.0D * levelWidth * levelWidth + levelHeight * levelHeight);
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            loadPerspective(fov, (float) width / height, 1.0F, (float) far);
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glLoadIdentity();
+            GL11.glRotatef(pitch, 1.0F, 0.0F, 0.0F);
+            GL11.glRotatef(yaw + 180.0F, 0.0F, 1.0F, 0.0F);
+            mesh.draw(Vec3.createVectorHelper(1.0D, 1.0D, 1.0D), x, fieldY, z, frameTick);
+        } finally {
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, previous);
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            GL11.glPopMatrix();
+            GL11.glViewport(VIEWPORT.get(0), VIEWPORT.get(1), VIEWPORT.get(2), VIEWPORT.get(3));
         }
     }
 
@@ -597,6 +670,7 @@ public final class CloudRenderer {
     static void tick() {
         GpuTimer.tick();
         ticks += 1.0D;
+        CloudBenchmark.tick(ticks);
         double eased = correction * EASE;
         correction -= eased;
         double morphStep = morphSpeed() * CloudTime.UNITS_PER_TICK + eased;
@@ -614,6 +688,10 @@ public final class CloudRenderer {
      * snapshots start over.
      */
     public static void receiveTime(double serverMorphTime, double morphSpeed, double regionSpeed) {
+        // The benchmark runs on its own clock; the next message after it syncs again (benchmarkEnded).
+        if (CloudBenchmark.active()) {
+            return;
+        }
         double error = serverMorphTime - morphTime;
         double maxEased = MAX_EASED_TICKS * Math.abs(morphSpeed) * CloudTime.UNITS_PER_TICK;
         boolean speedChanged = morphSpeed != serverMorphSpeed || regionSpeed != serverRegionSpeed;
@@ -652,6 +730,23 @@ public final class CloudRenderer {
         return true;
     }
 
+    /**
+     * Restarts the morph time at 0 for the benchmark, on a tick of the snapshot grid: the snapshots start over, the
+     * same in every run.
+     */
+    static void restartMorphTime() {
+        morphTime = 0.0D;
+        correction = 0.0D;
+        fieldChanged();
+    }
+
+    /** The benchmark ended: the next server message sets the morph time again, and the world's clouds come back. */
+    static void benchmarkEnded() {
+        synced = false;
+        correction = 0.0D;
+        fieldChanged();
+    }
+
     /** Whether the server has the mod: it sent a cloud state. */
     static boolean hasServerState() {
         return serverState != null;
@@ -679,6 +774,9 @@ public final class CloudRenderer {
      * ({@link #prepare}).
      */
     private static CloudState currentState() {
+        if (CloudBenchmark.active()) {
+            return CloudBenchmark.state();
+        }
         if (previewing()) {
             // The preview's own field, in the world's seed if there is one.
             return CloudState.of(CloudState.fromConfig().regions, serverState != null ? serverState.seed : Config.seed);
@@ -708,6 +806,7 @@ public final class CloudRenderer {
 
     /** Called while there is no world: the next server sends its own morph time, or none (then the client counts). */
     static void disconnected() {
+        CloudBenchmark.cancel();
         synced = false;
         correction = 0.0D;
         // Back to the local config, from the next frame on.
@@ -717,11 +816,17 @@ public final class CloudRenderer {
 
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */
     static double morphSpeed() {
+        if (CloudBenchmark.active()) {
+            return CloudBenchmark.MORPH_SPEED;
+        }
         return synced ? serverMorphSpeed : Config.morphSpeed;
     }
 
     /** The region speed in effect: the server's while {@link #synced}, else {@link Config#regionSpeed}. */
     static double regionSpeed() {
+        if (CloudBenchmark.active()) {
+            return 0.0D;
+        }
         return synced ? serverRegionSpeed : Config.regionSpeed;
     }
 

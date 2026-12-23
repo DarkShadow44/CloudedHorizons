@@ -89,6 +89,18 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     recreated, and replies with the total. Per level: the voxel texture, the noise snapshots and the two
     region maps; for the mesh: the face buffer and the commands and order. Computed from the sizes,
     not queried from the driver.
+  - `benchmark` runs `client/CloudBenchmark`, a reproducible measurement, about 15 seconds.
+    - One standing 6720 x 6720 unit region of the saved type `cumulonimbus`; the report holds its JSON, so a changed
+      type shows when comparing runs.
+    - Fixed settings, changed in memory only and restored after the run: LOD size 32, render distance 1680, softness
+      0.1, drop-off 32, interpolation ticks 40, morph speed 1, seed 0, frustum culling on.
+    - Drawn offscreen at 1920 x 1080 (`CloudRenderer.renderOffscreen`) from a fixed camera: 16 units outside the
+      region's west edge, halfway up the type, looking east into it. The levels follow that camera, and the world's
+      clouds are not drawn meanwhile.
+    - It waits for a tick on the snapshot grid and restarts the morph time there, so every run sees the same clouds.
+      80 ticks of warm-up, then 200 measured ticks (whole snapshot intervals) with the `GpuTimer`s' run totals.
+    - Saves `profile.txt` (GPU, settings, camera, memory, faces, every section's average and maximum, the totals) and
+      `screenshot.png` into `cloudbenchmarks/<run>` in the game directory, numbered 001, 002, ...
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
   per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
 

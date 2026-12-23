@@ -20,6 +20,9 @@ import com.cloudedhorizons.CloudedHorizons;
  * A section may run several times per frame (once per level) or only on some frames (meshing, while the clouds
  * morph), so its average is per run. The totals add up all runs of the sections that run per frame (drawing) and per
  * tick (the field and meshing), divided by the frames and ticks of the interval.
+ * <p>
+ * A run ({@link #startRun} to {@link #finishRun}, for {@code /clouds benchmark}) adds up the same over its whole
+ * length, apart from the intervals.
  */
 final class GpuTimer {
 
@@ -34,6 +37,11 @@ final class GpuTimer {
     private static int frames;
     private static int ticks;
     private static long lastLogMs = System.currentTimeMillis();
+    /** Whether a run is being measured, its frames and ticks, and when it started. */
+    private static boolean runActive;
+    private static int runFrames;
+    private static int runTicks;
+    private static long runStartMs;
 
     private final String name;
     /** Whether the section runs per frame (drawing) or per tick (the field and meshing), for the totals. */
@@ -48,6 +56,10 @@ final class GpuTimer {
     private long totalNanos;
     private long maxNanos;
     private int samples;
+    /** The same over the current run. */
+    private long runNanos;
+    private long runMaxNanos;
+    private int runSamples;
 
     GpuTimer(String name, boolean perFrame) {
         this.name = name;
@@ -60,6 +72,9 @@ final class GpuTimer {
         if (enabled) {
             frames++;
         }
+        if (runActive) {
+            runFrames++;
+        }
         logAll();
     }
 
@@ -68,6 +83,67 @@ final class GpuTimer {
         if (enabled) {
             ticks++;
         }
+        if (runActive) {
+            runTicks++;
+        }
+    }
+
+    /** Starts a run: from now on, every section's results and the frames and ticks also add up for the run. */
+    static void startRun() {
+        for (GpuTimer timer : ALL) {
+            timer.collect();
+            timer.runNanos = 0L;
+            timer.runMaxNanos = 0L;
+            timer.runSamples = 0;
+        }
+        runFrames = 0;
+        runTicks = 0;
+        runStartMs = System.currentTimeMillis();
+        runActive = true;
+    }
+
+    /**
+     * Ends the run and returns its results, one line per section, then the totals as the last line. Collects what is
+     * available first: call it once the measured queries are done (after glFinish).
+     */
+    static List<String> finishRun() {
+        double seconds = (System.currentTimeMillis() - runStartMs) / 1000.0D;
+        long frameNanos = 0L;
+        long tickNanos = 0L;
+        List<String> lines = new ArrayList<>();
+        for (GpuTimer timer : ALL) {
+            timer.collect();
+            if (timer.runSamples > 0) {
+                lines.add(
+                        "GPU time " + timer.name
+                                + ": avg "
+                                + String.format("%.3f", timer.runNanos / 1e6 / timer.runSamples)
+                                + " ms, max "
+                                + String.format("%.3f", timer.runMaxNanos / 1e6)
+                                + " ms over "
+                                + timer.runSamples
+                                + " runs");
+            }
+            if (timer.perFrame) {
+                frameNanos += timer.runNanos;
+            } else {
+                tickNanos += timer.runNanos;
+            }
+        }
+        runActive = false;
+        lines.add(
+                String.format("%.3f", runFrames > 0 ? frameNanos / 1e6 / runFrames : 0.0D) + " ms per frame ("
+                        + runFrames
+                        + " frames), "
+                        + String.format("%.3f", runTicks > 0 ? tickNanos / 1e6 / runTicks : 0.0D)
+                        + " ms per tick ("
+                        + runTicks
+                        + " ticks), "
+                        + String.format("%.1f", (frameNanos + tickNanos) / 1e6 / seconds)
+                        + " ms per second over "
+                        + String.format("%.1f", seconds)
+                        + " s");
+        return lines;
     }
 
     /**
@@ -155,6 +231,11 @@ final class GpuTimer {
             totalNanos += nanos;
             maxNanos = Math.max(maxNanos, nanos);
             samples++;
+            if (runActive) {
+                runNanos += nanos;
+                runMaxNanos = Math.max(runMaxNanos, nanos);
+                runSamples++;
+            }
             pending = (pending + 1) % QUERIES;
             running--;
         }

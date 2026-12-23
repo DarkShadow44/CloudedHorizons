@@ -92,6 +92,9 @@ final class CloudMesh {
     private long statsFence;
     private final IntBuffer stats = GLAllocation.createDirectIntBuffer(2);
     private long lastFaceLogMs;
+    /** The faces and opaque faces the last reported build asked for; -1 before the first. */
+    private long lastFaces = -1L;
+    private long lastOpaqueFaces = -1L;
     /**
      * The translucent draw commands in back-to-front order (two per row), written every frame by order.comp, and the
      * mirror value per draw command, read by mesh.vsh at the command's baseInstance. Entry 0 of the mirror values is
@@ -302,6 +305,8 @@ final class CloudMesh {
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         long faces = Integer.toUnsignedLong(stats.get(0)) / 6L;
         long opaqueFaces = Integer.toUnsignedLong(stats.get(1)) / 6L;
+        lastFaces = faces;
+        lastOpaqueFaces = opaqueFaces;
         long now = System.currentTimeMillis();
         boolean overBudget = faces > maxFaces;
         if ((overBudget || GpuTimer.enabled) && now - lastFaceLogMs >= FACE_LOG_INTERVAL_MS) {
@@ -319,6 +324,20 @@ final class CloudMesh {
                 CloudedHorizons.LOG.info(message);
             }
         }
+    }
+
+    /** The faces the last reported build asked for, for the benchmark's report. */
+    String faceLine() {
+        if (lastFaces < 0L) {
+            return "Cloud faces: none reported yet";
+        }
+        return "Cloud faces: " + lastFaces
+                + " ("
+                + lastOpaqueFaces
+                + " opaque, "
+                + (lastFaces - lastOpaqueFaces)
+                + " translucent) of at most "
+                + maxFaces;
     }
 
     /** One mesh.comp pass (count or write) over every level, each into its ranges of the shared buffers. */

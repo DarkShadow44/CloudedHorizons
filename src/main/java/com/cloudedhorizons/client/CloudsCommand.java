@@ -17,13 +17,14 @@ import com.cloudedhorizons.Config;
 /**
  * Client-side {@code /clouds} command. It hides the server's {@code /clouds}
  * ({@link com.cloudedhorizons.CloudsServerCommand}), which 1.7.10 does for any client command of the same name, so it
- * handles only its local subcommands ({@code flyspeed}, {@code profile}, {@code preview}) and passes every other line
- * on to the server. On a server without the mod, {@code morph} and {@code seed} change the local config instead.
+ * handles only its local subcommands ({@code flyspeed}, {@code profile}, {@code preview}, {@code benchmark}) and passes
+ * every other line on to the server. On a server without the mod, {@code morph} and {@code seed} change the local
+ * config instead.
  */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | profile | preview | spawn | info | remove | morph | speed | seed>";
-    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile | preview>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | profile | preview | benchmark | spawn | info | remove | morph | speed | seed>";
+    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile | preview | benchmark>";
 
     @Override
     public String getCommandName() {
@@ -48,7 +49,7 @@ public final class CloudsCommand extends CommandBase {
     @Override
     public void processCommand(ICommandSender sender, String[] args) {
         boolean local = args.length > 0 && ("flyspeed".equalsIgnoreCase(args[0]) || "profile".equalsIgnoreCase(args[0])
-                || "preview".equalsIgnoreCase(args[0]));
+                || "preview".equalsIgnoreCase(args[0]) || "benchmark".equalsIgnoreCase(args[0]));
         if (!local && CloudRenderer.hasServerState()) {
             // The server's command: sent as a chat line, which goes straight to the server, past the client commands.
             Minecraft.getMinecraft().thePlayer.sendChatMessage("/clouds " + String.join(" ", args));
@@ -108,6 +109,10 @@ public final class CloudsCommand extends CommandBase {
             } else {
                 reply(sender, "Preview off");
             }
+        } else if ("benchmark".equalsIgnoreCase(args[0]) && args.length == 1) {
+            // Measures a fixed scene offscreen and saves the results and a screenshot (see CloudBenchmark).
+            String error = CloudBenchmark.start();
+            reply(sender, error != null ? error : "Cloud benchmark started, about 15 seconds: keep the game unpaused");
         } else {
             throw new WrongUsageException(LOCAL_USAGE);
         }
@@ -147,6 +152,7 @@ public final class CloudsCommand extends CommandBase {
                     "flyspeed",
                     "profile",
                     "preview",
+                    "benchmark",
                     "spawn",
                     "info",
                     "remove",
@@ -154,6 +160,6 @@ public final class CloudsCommand extends CommandBase {
                     "speed",
                     "seed");
         }
-        return getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile", "preview");
+        return getListOfStringsMatchingLastWord(args, "flyspeed", "morph", "seed", "profile", "preview", "benchmark");
     }
 }
