@@ -671,6 +671,19 @@ Why things are the way they are, and what was tried and dropped, so it is not tr
   generated on every rendered frame.
 - **Vertex pulling:** Pre-built triangles would save about 0.26 ms of the translucent draw at twelve times the
   memory cost.
+- **6 vertices per face:** 4 vertices per face through a fixed index buffer was built on top of 9c17295 and dropped:
+  the translucent draw is limited by its pixels in the worst case, not by vertices. To rebuild it if the vertices
+  matter again (for example with fewer translucent layers):
+  - `DrawElementsIndirectCommand`s (count, instanceCount, firstIndex, baseVertex, baseInstance), 20 bytes instead of
+    16, in the mesher's commands, `order.comp`, `compact.comp` and every draw (`glMultiDrawElementsIndirect`, and
+    `glMultiDrawElementsIndirectCount`, which the Angelica patch also covers).
+  - Count stays 6 indices per face; `firstIndex` is always 0 and `baseVertex` = 4 * the list's first face, set by
+    `mesh_scan.comp` and read back as `baseVertex / 4` by `mesh.comp` and `order.comp`.
+  - The index buffer (0, 1, 2, 0, 2, 3, then 4 higher per face) only covers the longest list, an opaque chunk full of
+    faces or a translucent row: about 38 MB at 256 layers, instead of 3 GB for the whole face budget. It lives in the
+    face VAO.
+  - `mesh.vsh`: face `gl_VertexID / 4` (the index plus the base vertex), corner `% 4` of 4 corners. The mirrored
+    ranges still count faces and stay unchanged.
 - **Opacity:** Rounding to 8–16 levels does not help. It would only help if faces could be merged, and merged faces
   break exact back-to-front order.
 - **Noise snapshots:** Each level keeps three. With only two, regenerating one causes a spike unless snapshot
@@ -734,6 +747,9 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
     without translucent faces are a small part of the work.
   - At b26fd9e (`mesh_scan.comp` in three passes): mesh scan 1.16 to 0.022 ms, 15.44 ms per tick. The same faces as
     before, so the stats still add up.
+  - 4 vertices per face on top of 9c17295 (not kept, see Design decisions): opaque faces 0.82 to 0.60 ms, translucent
+    faces only 10.94 to 10.86 ms, 45 MB more memory. Unlike the small scenes above, the translucent draw is limited
+    by its pixels here: dozens of translucent shells behind each other over most of the image.
 
 ## Code conventions
 

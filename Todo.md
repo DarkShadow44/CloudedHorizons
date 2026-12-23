@@ -87,7 +87,21 @@ Open:
 
 ## Performance
 
-- [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels.
+Worst case from `/clouds benchmark` at b26fd9e: 12.4 ms per frame (translucent faces 10.9, opaque 0.8, order 0.7)
+and 15.4 ms per tick (mesh write 9.0, count 3.4, interpolate 0.9), 85 million faces (78 million translucent). The
+GPU no longer holds 60 frames per second there. Measure each step with the benchmark and note it by commit.
+
+- [ ] The translucent draw (10.9 ms) is limited by its pixels in the worst case, not by its vertices: 4 vertices per
+  face saved only 0.08 ms of it (Architecture.md, Design decisions, has how to rebuild that). Confirm with the
+  benchmark at half its size (960 x 540): the draw should fall to about a quarter. Then:
+  - Fewer translucent layers (below) means less overdraw.
+  - Draw the translucent faces into a smaller buffer and scale it up when compositing: softer edges.
+- [ ] Count and write share their neighbour tests (mesh write 9.0 + count 3.4 ms per tick, every tick while the
+  clouds morph). The write pass repeats the count pass's voxel and neighbour reads.
+  - The count pass stores each voxel's face mask (1 byte per voxel), the write pass reads it instead.
+  - Or the write pass visits only the voxels with faces.
+- [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels. 78 of the
+  85 million faces in the benchmark are translucent; this changes the look.
 
 ## Checks
 
