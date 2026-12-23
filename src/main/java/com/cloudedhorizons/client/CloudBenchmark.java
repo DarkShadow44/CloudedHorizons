@@ -246,8 +246,9 @@ final class CloudBenchmark {
         lines.add("Indirect count draws: " + (CloudRenderer.indirectCount ? "yes" : "no"));
         lines.add("");
         lines.add("Image: " + WIDTH + " x " + HEIGHT + ", FOV " + FOV);
-        lines.add("Camera: x " + CAMERA_X + ", z " + CAMERA_Z + ", " + cameraFieldY
-                + " blocks above the field bottom, yaw " + CAMERA_YAW + ", pitch " + CAMERA_PITCH);
+        double voxel = CloudLodLevel.VOXEL_SIZE;
+        lines.add("Camera in voxels: x " + CAMERA_X / voxel + ", z " + CAMERA_Z / voxel + ", " + cameraFieldY / voxel
+                + " above the field bottom, yaw " + CAMERA_YAW + ", pitch " + CAMERA_PITCH);
         lines.add("Settings: lodSize " + LOD_SIZE + ", renderDistance " + RENDER_DISTANCE + ", lodBlend " + LOD_BLEND
                 + ", distanceFade " + DISTANCE_FADE + ", interpolationTicks " + INTERPOLATION_TICKS + ", softness "
                 + SOFTNESS + ", dropOff " + DROP_OFF + ", seed " + SEED + ", morphSpeed " + MORPH_SPEED

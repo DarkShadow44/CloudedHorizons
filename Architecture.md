@@ -524,8 +524,8 @@ Meshing has three passes and no readback of the faces:
 1. **Count:** `mesh.comp` with `uCount` adds vertices to each list's command. There is one workgroup per row; its
    size equals the level's X dimension (`SIZE`).
 2. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
-   prefix sum in one workgroup of 1024: invocations sum groups of commands, shared memory scans the group sums, and
-   invocations assign first vertices within their groups. It then cuts the lists to the budget (above).
+   prefix sum in three passes, one invocation per command (like `compact.comp`): block sums, a scan of the blocks in
+   one workgroup, then the first vertices within each block. It then cuts the lists to the budget (above).
 3. **Write:** `mesh.comp` without `uCount` writes faces into the reserved ranges. Opaque voxels use one `atomicAdd`
    on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row, so
    `order.comp` can binary-search a row's faces by X. Rows without translucent faces skip that prefix sum. Faces past
@@ -698,7 +698,8 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
 | opaque faces | ~0.27 per frame |
 
 - `mesh_scan.comp` once used one invocation for all commands. That took 3.5 ms of 3.9 ms total meshing time. A
-  prefix sum in one 1024-invocation workgroup takes about 0.046 ms.
+  prefix sum in one 1024-invocation workgroup took about 0.046 ms, but about 1.9 ms with the tall field's ~460k
+  commands: each invocation walked a block of about 450 commands, with uncoalesced reads on one compute unit.
 - `GL_TIME_ELAPSED` queries do not wait for small compute dispatches, so work appeared in the next timer.
   `GpuTimer.end()` issues a full memory barrier while profiling.
 - The translucent draw is limited by vertices rather than filled pixels. Full and half window sizes take about the
@@ -721,9 +722,16 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
   - Skipping the prefix sum in rows without translucent faces: mesh write 3.9 to 3.4 ms with softness, 3.6 to 2.3 ms
     at softness 0 (nearly every row skips). The rest of the write pass is the voxel and neighbour reads it shares
     with the count pass (1.5 ms) and the face writes.
-- `/clouds benchmark` run 001, 2026-12-23 (RX 9070 XT, Mesa 26.3): 84.7 million faces asked for (78.2 million
-  translucent), 17.6 million over the 64 million face budget, so the scene was cut. 10.0 ms per frame (translucent
-  faces 8.7, opaque 0.8, order 0.5) and 14.8 ms per tick (mesh write 7.3, count 3.4, scan 1.2, interpolate 0.9).
+- `/clouds benchmark`, 2026-12-23 (RX 9070 XT, Mesa 26.3). Two runs of the same commit differed by 0.1 to 0.2 %.
+  - At 1173467 (64 million face budget): 84.7 million faces asked for (78.2 million translucent), 17.6 million over
+    the budget, so the scene was cut. 10.0 ms per frame (translucent faces 8.7, opaque 0.8, order 0.5) and 14.8 ms
+    per tick (mesh write 7.3, count 3.4, scan 1.2, interpolate 0.9).
+  - At b5c5c39 (1 GB budget, nothing cut): 12.40 ms per frame (translucent faces 10.92, order 0.66) and 16.45 ms per
+    tick (mesh write 9.03, count 3.40, scan 1.16).
+  - The same without skipping the prefix sum in rows without translucent faces: mesh write 9.27 ms (+0.25). Also
+    without `compact.comp`: translucent faces 11.59 ms (+0.68), order 0.63 ms (-0.04).
+  - Both gain less here than in lighter scenes (above): with 78 million translucent faces, empty commands and rows
+    without translucent faces are a small part of the work.
 
 ## Code conventions
 

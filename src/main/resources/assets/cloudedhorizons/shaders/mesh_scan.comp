@@ -1,19 +1,24 @@
 #version 430 core
-// Runs between the count and write passes of mesh.comp, as one workgroup. Places the face lists one after the other
-// in the face buffer, in command order (all opaque lists, then all translucent lists), by setting the commands' first
-// vertices from the counts (an exclusive prefix sum), and resets the write cursors.
+// Runs between the count and write passes of mesh.comp. Places the face lists one after the other in the face buffer,
+// in command order (all opaque lists, then all translucent lists), by setting the commands' first vertices from the
+// counts (an exclusive prefix sum), and resets the write cursors.
 //
 // The face buffer holds only uMaxVertices / 6 faces, a budget rather than the worst case. The lists past the budget
 // are cut: their counts are clamped to what still fits, so the write pass drops their other faces and the draws skip
 // them. In command order, so the translucent shells go first, the coarsest level's first. The vertices the lists asked
 // for go to Stats, all of them and the opaque lists' alone, for CloudMesh to report.
 //
-// Each invocation takes a contiguous block of commands: it sums the block's counts, the block sums are scanned in
-// shared memory, then each invocation walks its block again and sets the first vertices from its block's offset.
+// Three passes (uPass) with barriers in between, each invocation on one command so neighbouring invocations read
+// neighbouring commands (like compact.comp):
+//   0: each workgroup sums its block's counts into blockOffsets.
+//   1: one workgroup turns the block sums into each block's first vertex, and writes the stats.
+//   2: each workgroup sets its block's first vertices from its block's first vertex on, and cuts them to the budget.
+// Pass 1 scans the blocks in one workgroup, so there are at most BLOCK blocks: BLOCK * BLOCK commands
+// (CloudMesh checks it).
 
-layout(local_size_x = 1024) in; // must match SCAN_SIZE
+layout(local_size_x = 1024) in; // must match BLOCK
 
-const uint SCAN_SIZE = 1024u;
+const uint BLOCK = 1024u;
 
 // DrawArraysIndirectCommand; see mesh.comp.
 struct Command {
@@ -24,55 +29,64 @@ struct Command {
 };
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) writeonly buffer Cursors { uint cursors[]; };
+layout(std430, binding = 3) buffer Blocks { uint blockOffsets[]; };
 layout(std430, binding = 4) writeonly buffer Stats {
     uint requestedVertices;
     uint opaqueVertices;
 };
 
+uniform int uPass;
 uniform uint uMaxVertices;     // the face buffer's size in vertices (6 per face)
 uniform uint uOpaqueCommands;  // the opaque commands come first, the translucent ones from this index on
 
-shared uint blockSums[SCAN_SIZE];
+shared uint sums[BLOCK];
+
+// Inclusive prefix sum of value over the workgroup (Hillis-Steele). Every invocation must call it, so the barriers are
+// in uniform control flow.
+uint scan(uint value) {
+    uint id = gl_LocalInvocationID.x;
+    sums[id] = value;
+    memoryBarrierShared();
+    barrier();
+    for (uint offset = 1u; offset < BLOCK; offset <<= 1) {
+        uint add = id >= offset ? sums[id - offset] : 0u;
+        memoryBarrierShared();
+        barrier();
+        sums[id] += add;
+        memoryBarrierShared();
+        barrier();
+    }
+    return sums[id];
+}
 
 void main() {
     uint total = uint(commands.length());
-    uint blockSize = (total + SCAN_SIZE - 1u) / SCAN_SIZE;
     uint id = gl_LocalInvocationID.x;
-    uint start = min(id * blockSize, total);
-    uint end = min(start + blockSize, total);
-
-    uint sum = 0u;
-    for (uint i = start; i < end; i++) {
-        sum += commands[i].count;
+    uint block = gl_WorkGroupID.x;
+    uint index = gl_GlobalInvocationID.x;
+    if (uPass == 1) {
+        uint blocks = (total + BLOCK - 1u) / BLOCK;
+        uint sum = id < blocks ? blockOffsets[id] : 0u;
+        uint placed = scan(sum);
+        if (id < blocks) blockOffsets[id] = placed - sum;
+        if (id == BLOCK - 1u) {
+            requestedVertices = placed;
+            if (uOpaqueCommands >= total) opaqueVertices = placed;
+        }
+        return;
     }
-    blockSums[id] = sum;
-    memoryBarrierShared();
-    barrier();
-
-    // Inclusive scan of the block sums (Hillis-Steele). Every invocation takes part, so the barriers are in uniform
-    // control flow.
-    for (uint offset = 1u; offset < SCAN_SIZE; offset <<= 1) {
-        uint add = id >= offset ? blockSums[id - offset] : 0u;
-        memoryBarrierShared();
-        barrier();
-        blockSums[id] += add;
-        memoryBarrierShared();
-        barrier();
+    uint count = index < total ? commands[index].count : 0u;
+    uint placed = scan(count);
+    if (uPass == 0) {
+        if (id == BLOCK - 1u) blockOffsets[block] = placed;
+        return;
     }
-
-    uint first = blockSums[id] - sum; // exclusive: the vertices of all blocks before this one
-    for (uint i = start; i < end; i++) {
-        // The vertices before the first translucent list are the opaque lists'.
-        if (i == uOpaqueCommands) opaqueVertices = first;
-        uint count = commands[i].count;
-        uint placed = min(first, uMaxVertices);
-        commands[i].first = placed;
-        commands[i].count = min(count, uMaxVertices - placed);
-        first += count;
-        cursors[i] = 0u;
-    }
-    if (id == SCAN_SIZE - 1u) {
-        requestedVertices = blockSums[id];
-        if (uOpaqueCommands >= total) opaqueVertices = blockSums[id];
-    }
+    if (index >= total) return;
+    uint first = blockOffsets[block] + placed - count; // exclusive: the vertices of all lists before this one
+    // The vertices before the first translucent list are the opaque lists'.
+    if (index == uOpaqueCommands) opaqueVertices = first;
+    uint start = min(first, uMaxVertices);
+    commands[index].first = start;
+    commands[index].count = min(count, uMaxVertices - start);
+    cursors[index] = 0u;
 }

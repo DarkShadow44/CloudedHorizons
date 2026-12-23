@@ -54,6 +54,8 @@ final class CloudMesh {
     private static final long FACE_LOG_INTERVAL_MS = 10000L;
     /** Commands per workgroup of compact.comp, and the most workgroups it can handle. */
     private static final int COMPACT_BLOCK = 1024;
+    /** Commands per workgroup of mesh_scan.comp, and the most workgroups it can handle. */
+    private static final int SCAN_BLOCK = 1024;
 
     /** The levels, finest first (index = level). */
     private final CloudLodLevel[] levels;
@@ -81,6 +83,9 @@ final class CloudMesh {
     private int faceBuffer;
     private int drawBuffer;
     private int cursorBuffer;
+    /** One entry per block of {@link #SCAN_BLOCK} commands for mesh_scan.comp: its sum, then its first vertex. */
+    private int scanBlockBuffer;
+    private final int scanBlocks;
     /** The faces at most in the face buffer: the budget, or the worst case if that is smaller. */
     private final long maxFaces;
     /**
@@ -162,6 +167,13 @@ final class CloudMesh {
         cursorBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cursorBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, (chunks + rows) * 4L, GL15.GL_DYNAMIC_DRAW);
+        scanBlocks = (chunks + rows + SCAN_BLOCK - 1) / SCAN_BLOCK;
+        if (scanBlocks > SCAN_BLOCK) {
+            throw new IllegalStateException("Too many draw commands for mesh_scan.comp: " + (chunks + rows));
+        }
+        scanBlockBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, scanBlockBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, scanBlocks * 4L, GL15.GL_DYNAMIC_DRAW);
         statsBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, statsBuffer);
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 8L, GL15.GL_DYNAMIC_READ);
@@ -201,7 +213,8 @@ final class CloudMesh {
         faceVao = createFaceVao();
         faceBytes = maxFaces * 8L;
         commandBytes = (chunks + rows) * (16L + 4L) + 2L * rows * 16L + mirrors * 4L
-                + (long) chunks * CloudChunk.RECORD_BYTES + 8L + (compact ? 2L * rows * 16L + 4L + blocks * 4L : 0L);
+                + (long) chunks * CloudChunk.RECORD_BYTES + 8L + scanBlocks * 4L
+                + (compact ? 2L * rows * 16L + 4L + blocks * 4L : 0L);
     }
 
     /**
@@ -251,6 +264,7 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, cursorBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, scanBlockBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, statsBuffer);
 
         // Count the faces of each list. One workgroup per row.
@@ -260,12 +274,19 @@ final class CloudMesh {
 
         // Place the lists after each other, cut them to the budget and reset the cursors.
         CloudRenderer.MESH_SCAN_TIMER.begin();
-        GL20.glUseProgram(CloudRenderer.meshScanProgram);
-        GL30.glUniform1ui(
-                GL20.glGetUniformLocation(CloudRenderer.meshScanProgram, "uMaxVertices"),
-                (int) (maxFaces * 6L));
-        GL30.glUniform1ui(GL20.glGetUniformLocation(CloudRenderer.meshScanProgram, "uOpaqueCommands"), chunks);
-        GL43.glDispatchCompute(1, 1, 1);
+        int scanProgram = CloudRenderer.meshScanProgram;
+        GL20.glUseProgram(scanProgram);
+        GL30.glUniform1ui(GL20.glGetUniformLocation(scanProgram, "uMaxVertices"), (int) (maxFaces * 6L));
+        GL30.glUniform1ui(GL20.glGetUniformLocation(scanProgram, "uOpaqueCommands"), chunks);
+        int passLocation = GL20.glGetUniformLocation(scanProgram, "uPass");
+        for (int pass = 0; pass < 3; pass++) {
+            if (pass > 0) {
+                // The block sums or offsets from the pass before.
+                GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            }
+            GL20.glUniform1i(passLocation, pass);
+            GL43.glDispatchCompute(pass == 1 ? 1 : scanBlocks, 1, 1);
+        }
         GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT | GL42.GL_BUFFER_UPDATE_BARRIER_BIT);
         statsFence = GL32.glFenceSync(GL32.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         CloudRenderer.MESH_SCAN_TIMER.end();
@@ -279,6 +300,7 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, 0);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, 0);
         GL13.glActiveTexture(GL13.GL_TEXTURE2);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
@@ -652,6 +674,7 @@ final class CloudMesh {
         GL15.glDeleteBuffers(faceBuffer);
         GL15.glDeleteBuffers(drawBuffer);
         GL15.glDeleteBuffers(cursorBuffer);
+        GL15.glDeleteBuffers(scanBlockBuffer);
         GL15.glDeleteBuffers(statsBuffer);
         GL15.glDeleteBuffers(orderedBuffer);
         GL15.glDeleteBuffers(mirrorBuffer);
