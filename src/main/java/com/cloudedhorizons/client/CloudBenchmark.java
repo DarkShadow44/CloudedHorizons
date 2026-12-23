@@ -108,6 +108,11 @@ final class CloudBenchmark {
         return phase != null;
     }
 
+    /** The camera's height above the field bottom in blocks. */
+    static double cameraFieldY() {
+        return cameraFieldY;
+    }
+
     /** The clouds of the benchmark: one standing region of the benchmark's type. */
     static CloudState state() {
         return state;

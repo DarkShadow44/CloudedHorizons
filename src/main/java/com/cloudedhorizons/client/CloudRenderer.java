@@ -133,6 +133,13 @@ public final class CloudRenderer {
     private static double meshCameraX;
     private static double meshCameraZ;
     private static boolean meshDirty = true;
+    /**
+     * The camera (blocks, Y above the field bottom) the mesh left out the back faces for, null when it kept all faces.
+     * The mesh is rebuilt when the camera moves a level-0 voxel from it along any axis.
+     */
+    private static double[] meshCullCamera;
+    /** How far Minecraft's third-person camera can be from the entity it follows, in blocks (EntityRenderer). */
+    private static final double THIRD_PERSON_DISTANCE = 4.0D;
 
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);
@@ -360,16 +367,47 @@ public final class CloudRenderer {
             level.follow(followX, followZ);
             voxelsChanged |= level.update(ticks, morphed, state.regions, followX, followZ);
         }
+        // The camera the back faces are left out for: the benchmark's, or the player's. The preview's camera orbits
+        // without remeshing, so it keeps all faces.
+        double[] cullCamera = null;
+        double cullMargin = CloudLodLevel.VOXEL_SIZE;
+        if (CloudBenchmark.active()) {
+            cullCamera = new double[] { CloudBenchmark.CAMERA_X, CloudBenchmark.cameraFieldY(),
+                    CloudBenchmark.CAMERA_Z };
+        } else if (!previewing() && mc.theWorld != null && camera != null) {
+            cullCamera = new double[] { camera.posX, camera.posY - Config.cloudHeight, camera.posZ };
+            // Until the next build the tick position moves up to a voxel, and the drawn camera lags it by up to a
+            // tick's motion (twice that, for speeding up). The third-person camera sits up to 4 blocks from the entity.
+            double dx = camera.posX - camera.lastTickPosX;
+            double dy = camera.posY - camera.lastTickPosY;
+            double dz = camera.posZ - camera.lastTickPosZ;
+            cullMargin += THIRD_PERSON_DISTANCE + 2.0D * Math.sqrt(dx * dx + dy * dy + dz * dz);
+        }
         boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
-                || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE;
+                || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE
+                || cullCameraMoved(cullCamera);
         if (voxelsChanged || cameraMoved || meshDirty) {
             meshCameraX = followX;
             meshCameraZ = followZ;
+            meshCullCamera = cullCamera;
             meshDirty = false;
-            mesh.build(followX, followZ);
+            mesh.build(followX, followZ, cullCamera, cullMargin);
         }
         morphed = false;
         return true;
+    }
+
+    /** Whether the camera for the back faces moved a level-0 voxel along any axis, or culling started or stopped. */
+    private static boolean cullCameraMoved(double[] cullCamera) {
+        if (cullCamera == null || meshCullCamera == null) {
+            return cullCamera != meshCullCamera;
+        }
+        for (int i = 0; i < 3; i++) {
+            if (Math.abs(cullCamera[i] - meshCullCamera[i]) >= CloudLodLevel.VOXEL_SIZE) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

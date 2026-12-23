@@ -6,6 +6,11 @@
 // cross the region are dispatched. Towards the render distance around the camera the opacity fades to 0, so the
 // clouds end at the same distance whatever the level layout (the level edges and their snapping are beyond it).
 //
+// Back faces are left out (uCullBackFaces): an axis-aligned face faces the camera exactly when the camera is on its
+// outer side of its plane, whatever the view direction. The GPU pays per submitted triangle, even for the ones it
+// culls, so they must not be in the mesh at all. Faces whose plane is within uCullMargin of the camera are kept on
+// both sides: the camera moves a little until the next build (CloudRenderer rebuilds when it moves a voxel).
+//
 // Opaque faces go into one list per chunk of CHUNK_SIZE x CHUNK_SIZE voxel columns, in any order. Translucent faces
 // go into one list per row (layer and Z), in X order, so they can be drawn back to front (see Todo.md): the row's
 // invocations place their faces with a prefix sum instead of atomics. Each list has its own indirect draw command
@@ -42,6 +47,9 @@ uniform int uRowCommandBase; // index of the command of the level's first row
 uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, z1); the rest counts as empty
 uniform ivec2 uWrap;         // texel of the level's voxel 0: the textures are addressed by world voxel modulo SIZE
 uniform vec2 uFadeCentre;    // the camera (x, z) in this level's voxels
+uniform bool uCullBackFaces; // leave out the faces that face away from uCamera
+uniform vec3 uCamera;        // the camera (x, y, z) in this level's voxels, y above the field bottom
+uniform float uCullMargin;   // how far the camera may move until the next build, in this level's voxels
 uniform float uFadeEnd;      // the render distance in this level's voxels: nothing is drawn beyond it
 uniform float uFadeWidth;    // the distance inside it over which the opacity fades out, in this level's voxels: the
                              // outer end of the band over which interpolate.comp thins the clouds
@@ -110,6 +118,18 @@ float opacity(ivec3 voxel) {
     return alpha < 0.5 / 255.0 ? 0.0 : alpha;
 }
 
+// Whether the voxel's face in direction d faces the camera, or is near enough to its plane to turn towards it before
+// the next build.
+bool facesCamera(ivec3 voxel, int d) {
+    if (!uCullBackFaces) return true;
+    int axis = d / 2;
+    float camera = uCamera[axis];
+    float low = float(voxel[axis]);
+    // Positive faces lie on the voxel's far plane and face the camera above it, negative ones below their plane.
+    if (d % 2 == 0) return camera > low + 1.0 - uCullMargin;
+    return camera < low + uCullMargin;
+}
+
 // Whether the voxel hides its neighbours' faces towards it: opaque before the fades, and drawn at all.
 bool hidesFaces(ivec3 voxel) {
     return weight(voxel) > 0.0 && unweightedOpacity(voxel) > OPAQUE;
@@ -141,8 +161,8 @@ void main() {
     uint mask = 0u;
     if (alpha > 0.0) {
         for (int d = 0; d < 6; d++) {
-            // Only an opaque neighbour hides the face, opaque before the fades.
-            if (!hidesFaces(voxel + DIRS[d])) mask |= 1u << d;
+            // Only an opaque neighbour hides the face, opaque before the fades; back faces are left out.
+            if (!hidesFaces(voxel + DIRS[d]) && facesCamera(voxel, d)) mask |= 1u << d;
         }
     }
     uint faceCount = uint(bitCount(mask));

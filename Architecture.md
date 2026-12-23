@@ -499,6 +499,16 @@ Faces are stored as 8-byte `uvec2` values containing a chunk index, position wit
 opacity byte and region byte (see Cloud region); one byte is unused. Drawing costs work per visible face. Meshing runs when
 voxels change or the camera moves enough to change the distance fade, rather than every rendered frame.
 
+Back faces are not meshed (`uCullBackFaces`, about half the faces):
+
+- An axis-aligned face faces the camera exactly when the camera is on its outer side of its plane, whatever the
+  view direction. The GPU pays per submitted triangle, also for the ones it culls or that collapse (Measurements), so
+  they must not be in the mesh at all.
+- Faces whose plane is within a margin of the camera are kept on both sides: a level-0 voxel (the rebuild distance),
+  4 blocks for the third-person camera, twice a tick's motion, and the moving regions' displacement margin.
+- `CloudRenderer` rebuilds when that camera moves a level-0 voxel along any axis (`meshCullCamera`). The benchmark
+  uses its fixed camera. The config preview orbits without remeshing, so it keeps all faces.
+
 The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage has two kinds of lists:
 
 - Opaque faces go into one list per chunk, in any order.
@@ -764,6 +774,12 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
     the composite): translucent faces 10.94 to 9.57 ms. So neither the vertices nor the pixels are most of it: the
     cost goes with the number of triangles (156 million per frame, back-facing ones included), as the
     collapsed-triangle test above already hinted.
+  - Collapsing the back faces in `mesh.vsh` (all corners to one point) on top of 283180b: translucent faces 9.57 to
+    9.55 ms, opaque unchanged. The GPU pays per submitted triangle, drawn, culled or collapsed; only faces that are
+    never submitted save time.
+  - Back faces left out of the mesh, on top of 283180b (half resolution on): 84.7 to 41.8 million faces, translucent
+    faces 9.57 to 6.68 ms, opaque 0.83 to 0.56 ms, order 0.67 to 0.54 ms, 11.06 to 7.77 ms per frame (60 frames per
+    second again). Mesh write only 9.07 to 8.82 ms: its cost is the voxel and neighbour reads, not the face writes.
 
 ## Code conventions
 

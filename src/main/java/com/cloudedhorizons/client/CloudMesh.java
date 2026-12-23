@@ -97,6 +97,9 @@ final class CloudMesh {
     private long statsFence;
     private final IntBuffer stats = GLAllocation.createDirectIntBuffer(2);
     private long lastFaceLogMs;
+    /** The camera and margin of the current {@link #build}, for mesh.comp's back faces. */
+    private double[] cullCamera;
+    private double cullMargin;
     /** The faces and opaque faces the last reported build asked for; -1 before the first. */
     private long lastFaces = -1L;
     private long lastOpaqueFaces = -1L;
@@ -249,9 +252,13 @@ final class CloudMesh {
 
     /**
      * Builds the face buffer and the draw commands from the levels' voxel textures (see mesh.comp), with the distance
-     * fade around the camera (world blocks).
+     * fade around the camera (world blocks). Leaves out the faces that face away from {@code cullCamera} (x, y above
+     * the field bottom, z; blocks), keeping those whose plane is within {@code cullMargin} blocks of it; null keeps all
+     * faces.
      */
-    void build(double cameraX, double cameraZ) {
+    void build(double cameraX, double cameraZ, double[] cullCamera, double cullMargin) {
+        this.cullCamera = cullCamera;
+        this.cullMargin = cullMargin;
         reportFaces();
         writeChunkBuffer();
         // Start both lists empty again.
@@ -382,6 +389,18 @@ final class CloudMesh {
                     GL20.glGetUniformLocation(meshProgram, "uFadeCentre"),
                     (float) ((cameraX - level.originX) / level.voxelSize),
                     (float) ((cameraZ - level.originZ) / level.voxelSize));
+            GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uCullBackFaces"), cullCamera != null ? 1 : 0);
+            if (cullCamera != null) {
+                GL20.glUniform3f(
+                        GL20.glGetUniformLocation(meshProgram, "uCamera"),
+                        (float) ((cullCamera[0] - level.originX) / level.voxelSize),
+                        (float) (cullCamera[1] / level.voxelSize),
+                        (float) ((cullCamera[2] - level.originZ) / level.voxelSize));
+                // Moving regions displace their faces by up to their margin too.
+                GL20.glUniform1f(
+                        GL20.glGetUniformLocation(meshProgram, "uCullMargin"),
+                        (float) (cullMargin / level.voxelSize + level.displacementMargin()));
+            }
             float blocksPerVoxel = (float) level.voxelSize / CloudLodLevel.VOXEL_SIZE;
             GL20.glUniform1f(
                     GL20.glGetUniformLocation(meshProgram, "uFadeEnd"),
