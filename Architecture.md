@@ -130,6 +130,8 @@ Global settings:
   region a client draws on a server without the mod (32..8192, default 1024). See Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
 - `clouds.frustumCulling`: debug setting for frustum culling (default true). False draws everything, to compare.
+- `clouds.halfResolutionTranslucent`: debug setting, the translucent faces at half resolution (default true). False
+  draws them at full resolution, to compare. See Rendering.
 - `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
 - `clouds.seed`: noise seed on a server without the mod (default 0), also set by `/clouds seed` there. With the mod,
   the world's seed is used (`CloudTime`).
@@ -579,6 +581,14 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
 - `compact.comp` then copies the non-empty commands to the front of a second buffer, in order, and counts them. The
   draw is `glMultiDrawArraysIndirectCount` with that count (OpenGL 4.6 or `ARB_indirect_parameters`). The commands
   keep their `baseInstance`, so they still read their own mirror value.
+- With `Config.halfResolutionTranslucent` (default on), `client/CloudHalfResolution` draws the translucent faces into
+  a half-size framebuffer and composites them onto the scene. It saved 1.4 of 10.9 ms in the benchmark, with no
+  visible difference.
+  - The scene's depth is blitted into it first (same depth format), so terrain and opaque faces still hide them.
+    Without a scene framebuffer of its own, the format is unknown, and they are drawn directly.
+  - They blend as usual from transparent black, which leaves premultiplied colour and coverage; a full-screen
+    triangle (`composite.vsh`/`composite.fsh`) draws that over the scene with (ONE, ONE_MINUS_SRC_ALPHA) and linear
+    filtering. Both are part of the translucent timer, and the benchmark report says whether it was on.
   - An exclusive prefix sum over the non-empty flags gives each command its place: block counts, a scan of the
     blocks in one workgroup, then the copy. One invocation per command, so the reads are coalesced.
   - At most 1024 blocks of 1024 commands. Without the extension, or beyond that, the draw takes all commands.
@@ -750,6 +760,10 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
   - 4 vertices per face on top of 9c17295 (not kept, see Design decisions): opaque faces 0.82 to 0.60 ms, translucent
     faces only 10.94 to 10.86 ms, 45 MB more memory. Unlike the small scenes above, the translucent draw is limited
     by its pixels here: dozens of translucent shells behind each other over most of the image.
+  - The half-resolution translucent pass on top of f4af329 (a quarter of the pixels, including the depth copy and
+    the composite): translucent faces 10.94 to 9.57 ms. So neither the vertices nor the pixels are most of it: the
+    cost goes with the number of triangles (156 million per frame, back-facing ones included), as the
+    collapsed-triangle test above already hinted.
 
 ## Code conventions
 

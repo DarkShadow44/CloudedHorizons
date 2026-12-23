@@ -407,6 +407,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         v -> setRegionSize(2 * Math.round(v), 2 * Math.round(v))));
         addCentreRow(global);
         addCullingRow(global);
+        addHalfResolutionRow(global);
         return panel;
     }
 
@@ -980,6 +981,20 @@ public final class CloudConfigScreen extends CustomModularScreen {
         String label = Config.frustumCulling ? "on" : "off";
         column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
             Config.frustumCulling = !Config.frustumCulling;
+            dirty = true;
+        }).top(top).left(FIELD_LEFT));
+    }
+
+    /**
+     * Debug switch: the translucent faces at half resolution ({@link Config#halfResolutionTranslucent}), to compare
+     * with full resolution.
+     */
+    private void addHalfResolutionRow(Column column) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str("Translucent").asWidget().top(top + 4).left(LABEL_LEFT));
+        String label = Config.halfResolutionTranslucent ? "half res" : "full res";
+        column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
+            Config.halfResolutionTranslucent = !Config.halfResolutionTranslucent;
             dirty = true;
         }).top(top).left(FIELD_LEFT));
     }

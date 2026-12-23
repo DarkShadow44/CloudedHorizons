@@ -70,6 +70,11 @@ public final class Config {
     public static boolean lodCentreOrigin = false;
     /** Debug: skip the chunks and parts of rows outside the view (frustum culling); off draws everything. */
     public static boolean frustumCulling = true;
+    /**
+     * Debug: draw the translucent faces at half resolution and composite them (see CloudHalfResolution); off draws them
+     * directly, to compare.
+     */
+    public static boolean halfResolutionTranslucent = true;
     /** Seed of the clouds: the same seed, morph time and position always give the same clouds. */
     public static int seed = 0;
     /** Id of the cloud type the clouds use ({@link CloudTypes}). */
@@ -108,6 +113,7 @@ public final class Config {
             dropOff = dropOffProperty().getDouble();
             lodCentreOrigin = lodCentreOriginProperty().getBoolean();
             frustumCulling = frustumCullingProperty().getBoolean();
+            halfResolutionTranslucent = halfResolutionTranslucentProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
             CloudTypes.load(new File(configFile.getParentFile().getParentFile(), "cloudtypes"));
@@ -162,6 +168,7 @@ public final class Config {
         dropOffProperty().set(dropOff);
         lodCentreOriginProperty().set(lodCentreOrigin);
         frustumCullingProperty().set(frustumCulling);
+        halfResolutionTranslucentProperty().set(halfResolutionTranslucent);
         seedProperty().set(seed);
         cloudTypeProperty().set(cloudTypeId);
         configuration.save();
@@ -286,6 +293,14 @@ public final class Config {
                 "frustumCulling",
                 true,
                 "Debug: skip the clouds outside the view. False draws everything, to compare.");
+    }
+
+    private static Property halfResolutionTranslucentProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "halfResolutionTranslucent",
+                true,
+                "Debug: translucent clouds at half resolution. False draws them at full resolution, to compare.");
     }
 
     private static Property lodCentreOriginProperty() {

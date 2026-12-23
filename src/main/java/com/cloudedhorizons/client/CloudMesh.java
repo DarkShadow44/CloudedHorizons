@@ -482,6 +482,8 @@ final class CloudMesh {
                 GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glDepthMask(false);
         CloudRenderer.TRANSLUCENT_TIMER.begin();
+        // At half resolution, composited afterwards (Config.halfResolutionTranslucent).
+        boolean halfResolution = CloudHalfResolution.begin();
         if (compact) {
             GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, compactBuffer);
             GL15.glBindBuffer(GL46.GL_PARAMETER_BUFFER, blockBuffer);
@@ -494,6 +496,9 @@ final class CloudMesh {
         } else {
             GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, orderedBuffer);
             GL43.glMultiDrawArraysIndirect(GL11.GL_TRIANGLES, 0L, 2 * rows, 16);
+        }
+        if (halfResolution) {
+            CloudHalfResolution.end();
         }
         CloudRenderer.TRANSLUCENT_TIMER.end();
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, 0);

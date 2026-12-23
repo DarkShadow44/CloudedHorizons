@@ -246,6 +246,7 @@ final class CloudBenchmark {
         lines.add("Indirect count draws: " + (CloudRenderer.indirectCount ? "yes" : "no"));
         lines.add("");
         lines.add("Image: " + WIDTH + " x " + HEIGHT + ", FOV " + FOV);
+        lines.add("Translucent at half resolution: " + (Config.halfResolutionTranslucent ? "yes" : "no"));
         double voxel = CloudLodLevel.VOXEL_SIZE;
         lines.add("Camera in voxels: x " + CAMERA_X / voxel + ", z " + CAMERA_Z / voxel + ", " + cameraFieldY / voxel
                 + " above the field bottom, yaw " + CAMERA_YAW + ", pitch " + CAMERA_PITCH);
