@@ -16,7 +16,7 @@ import com.cloudedhorizons.Config;
 /**
  * Draws the translucent faces at half the resolution and composites them onto the scene, while
  * {@link Config#halfResolutionTranslucent} is on (a debug switch, on by default). It saved 1.4 of 10.9 ms in the
- * benchmark, with no visible difference.
+ * benchmark, but leaves thin cracks along the edge of opaque cores (see Todo.md).
  * <p>
  * {@link #begin} copies the scene's depth into a half-size framebuffer (so the terrain and the opaque faces still hide
  * the translucent faces) and clears its colour to transparent black. The translucent faces then blend into it as they
@@ -88,8 +88,6 @@ final class CloudHalfResolution {
                 GL11.GL_NEAREST);
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, framebuffer);
         GL11.glViewport(0, 0, width, height);
-        // The preview's scissor is for the scene; the viewport alone keeps the composite inside it.
-        GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL11.glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
         return true;

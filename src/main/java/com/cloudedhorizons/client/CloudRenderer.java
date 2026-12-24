@@ -450,6 +450,12 @@ public final class CloudRenderer {
             GL11.glScissor(x, y, width, height);
             GL11.glClearColor(SKY_R, SKY_G, SKY_B, 1.0F);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            // Only the clear needs it, the viewport keeps the draws inside. It would also clip the depth copies of
+            // CloudOcclusion and CloudHalfResolution, whose framebuffers have their own coordinates.
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            // MUI2 draws the whole screen with a stencil test. The half-resolution framebuffer has a stencil buffer too,
+            // but nothing in it: the test would drop the translucent faces wherever its memory happens to hold 0.
+            GL11.glDisable(GL11.GL_STENCIL_TEST);
             if (!prepare()) {
                 return;
             }
