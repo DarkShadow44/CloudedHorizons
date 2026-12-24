@@ -1,4 +1,4 @@
-# Runs the mod's generate.comp + interpolate.comp on Mesa for one LOD level centred on the camera, and saves the
+# Runs the mod's generate.comp + combine.comp on Mesa for one LOD level centred on the camera, and saves the
 # opaque voxels (<out>.npy, bit-packed [y][z][x]) for draw.py.
 # python3 run.py <out> [key=value ...]
 import os, sys, struct, json, ctypes as C
@@ -26,7 +26,6 @@ layers_b = b"".join(struct.pack("12f", l["scaleX"], l["scaleY"], l["scaleZ"], 0,
 bottom = min(l["bottom"] for l in layers); top = max(l["bottom"] + l["height"] for l in layers)
 type_b = struct.pack("4f4i", t["cutoff"], bottom, top, 0, 0, len(layers), 0, 0)
 half = REGION / 2
-region_b = struct.pack("8f4i4i", -half, -half, half, half, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
 LAYERS = int(256 / UNITS)
 origin = -SIZE * UNITS / 2  # level-0 voxels, field centred on the origin (camera)
@@ -40,31 +39,52 @@ entry = (0 | (255 << 8) | (np.round(weight * 65535).astype(np.uint32) << 16)).as
 regmap = tex(TEX2D); glTexStorage2D(TEX2D, 1, R32UI, SIZE, SIZE)
 glPixelStorei(0x0CF5, 1)
 glTexSubImage2D(TEX2D, 0, 0, 0, SIZE, SIZE, 0x8D94, 0x1405, np.ascontiguousarray(entry).ctypes.data)  # RED_INTEGER, UINT
-noise = tex(TEX3D); glTexStorage3D(TEX3D, 1, R16F, SIZE, SIZE, LAYERS)
+# The region's noise tiles (CloudNoiseTiles.update): the region has not moved, so its coordinates are the world's.
+TILE, PER_ROW = 32, 32
+RG16F = 0x822F
+first = -SIZE // 2  # world voxel of the level's voxel 0
+x0, x1 = max(first, int(np.floor(-half / UNITS))), min(first + SIZE, int(np.ceil(half / UNITS)))
+tile0, count = x0 // TILE, (x1 - 1) // TILE - x0 // TILE + 1
+rows = (count * count + PER_ROW - 1) // PER_ROW
+region_b = struct.pack("4f4i4i", -half, -half, half, half, 0, first, first, count, tile0, tile0, count, 0)
+requests = b"".join(struct.pack("4i", tile0 + k % count, tile0 + k // count, k, 0) for k in range(count * count))
+slots = struct.pack("%di" % (count * count), *range(count * count))
+
+def bias(y):  # CloudLodLevel.uploadBias
+    centre = (y + 0.5) * UNITS
+    if centre < bottom or centre > top:
+        return -1000.0
+    total = -t["cutoff"]
+    for l in layers:
+        above, below = centre - l["bottom"], l["bottom"] + l["height"] - centre
+        if above < 0 or below < 0:
+            continue
+        fade = min(1.0, above / max(l["fadeBottom"], 1e-6), below / max(l["fadeTop"], 1e-6))
+        total += l["offset"] - (1 - fade) * (abs(l["multiplier"]) + max(l["offset"], 0))
+    return total
+
+noise = tex(TEX3D); glTexStorage3D(TEX3D, 1, RG16F, PER_ROW * TILE, rows * TILE, LAYERS)
 vox = tex(TEX3D); glTexStorage3D(TEX3D, 1, R8, SIZE, SIZE, LAYERS)
-above = tex(TEX3D); glTexStorage3D(TEX3D, 1, R8, SIZE, SIZE, LAYERS)
-lb = buf(layers_b); tb = buf(type_b); rb = buf(region_b)
-glBindBufferBase(SSBO, 0, lb); glBindBufferBase(SSBO, 1, tb); glBindBufferBase(SSBO, 2, rb)
+for binding, data in enumerate([layers_b, type_b, region_b, requests]):
+    glBindBufferBase(SSBO, binding, buf(data))
 
 g = program(SH + "/generate.comp", SH + "/noise.glsl"); G = Prog(g)
-glBindImageTexture(0, noise, 0, 1, 0, 0x88B9, R16F)
-glBindImageTexture(1, regmap, 0, 0, 0, 0x88B8, R32UI)
+glBindImageTexture(0, noise, 0, 1, 0, 0x88B9, RG16F)
 glUseProgram(g)
-glUniform1f(G.uTime, TIME); glUniform1i(G.uPsrdNoise, 1); glUniform3f(G.uSeedOffset, *SEED)
-glUniform2i(G.uOffset, 0, 0); glUniform2i(G.uWrap, 0, 0); glUniform1i(G.uSize, SIZE)
-glUniform2f(G.uOriginUnits, origin, origin); glUniform1f(G.uVoxelUnits, UNITS)
-glDispatchCompute(SIZE // 8, SIZE // 8, LAYERS // 4)
+glUniform3f(G.uSeedOffset, *SEED); glUniform1f(G.uVoxelUnits, UNITS)
+glDispatchCompute(TILE // 8, TILE // 8 * count * count, LAYERS // 4)
 glMemoryBarrier(0xFFFFFFFF)
 
-ip = program(SH + "/interpolate.comp"); I = Prog(ip)
-glBindImageTexture(0, noise, 0, 1, 0, 0x88B8, R16F)
-glBindImageTexture(1, noise, 0, 1, 0, 0x88B8, R16F)
+ip = program(SH + "/combine.comp"); I = Prog(ip)
+glBindBufferBase(SSBO, 3, buf(slots))
+glBindBufferBase(SSBO, 4, buf(struct.pack("%df" % LAYERS, *[bias(y) for y in range(LAYERS)])))
+glBindImageTexture(0, noise, 0, 1, 0, 0x88B8, RG16F)
 glBindImageTexture(2, vox, 0, 1, 0, 0x88B9, R8)
-glBindImageTexture(3, above, 0, 1, 0, 0x88B9, R8)
 glBindImageTexture(4, regmap, 0, 0, 0, 0x88B8, R32UI)
 glUseProgram(ip)
-glUniform1f(I.uFactor, 0.0); glUniform1f(I.uSoftness, 0.0); glUniform2i(I.uOffset, 0, 0); glUniform2i(I.uWrap, 0, 0)
-glUniform1i(I.uSize, SIZE); glUniform1i(I.uLayers, LAYERS); glUniform1f(I.uDepthStep, UNITS / 256.0)
+glUniform2f(I.uRotation, float(np.cos(TIME)), float(np.sin(TIME)))
+glUniform1f(I.uSoftness, 0.0); glUniform2i(I.uOffset, 0, 0); glUniform2i(I.uWrap, 0, 0)
+glUniform1i(I.uSize, SIZE); glUniform1i(I.uLayers, LAYERS)
 glUniform2f(I.uFadeCentre, SIZE / 2, SIZE / 2); glUniform1f(I.uFadeEnd, RADIUS / UNITS)
 glUniform1f(I.uFadeWidth, max(1e-6, FADE / UNITS)); glUniform1f(I.uThinning, float(opt.get('thin', 1.5)))
 glDispatchCompute(SIZE // 8, SIZE // 8, 1)

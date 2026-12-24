@@ -1,0 +1,105 @@
+#version 430 core
+// Writes the voxel field as opacity, one invocation per column, from the top layer down: 0 = empty, 1 = opaque,
+// between = translucent. The noise at the morph time comes from the noise tiles' two coefficients (generate.comp), plus
+// the bias of the cloud type at that height, which includes the cutoff: a voxel is opaque where the sum is above 0, and
+// a translucent shell whose opacity falls to 0 over uSoftness below 0 rounds off the cloud surfaces. Only runs over the
+// columns around the cloud regions, from uOffset on.
+//
+// The regions move, each in its own direction: a column takes its region from the region map (resolve.comp, run right
+// before), and finds its tile from its position in that region's own coordinates (Region.type), which move with the
+// region by whole voxels. So a moving region takes its field along, and its tiles stay as they are. Outside all regions
+// there is no cloud.
+//
+// Towards the region's edge and the render distance the noise is thinned (see thinning), so this depends on the camera
+// too: CloudLodLevel combines again when the camera moves a voxel of the level.
+
+layout(local_size_x = 8, local_size_y = 8) in; // (x, z), one invocation per column
+layout(binding = 0, rg16f) uniform readonly image3D uNoise; // the tile pool, layout (x, z, y)
+layout(binding = 2, r8) uniform writeonly image3D uVoxels;  // layout (x, z, y)
+layout(binding = 4, r32ui) uniform readonly uimage2D uRegionMap; // layout (x, z), from resolve.comp
+
+struct Region {
+    vec4 rect;   // min x, min z, max x, max z, in level-0 voxels
+    ivec4 type;  // index of the cloud type (x); the level's voxel 0 in the region's coordinates (y, z), in the level's
+                 // voxels; its tiles along Z (w)
+    ivec4 tiles; // its first tile (x, z), its tiles along X (z), and the index of the first one's slot (w)
+};
+layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
+// Per region its tiles' slots in the pool, row by row along X; -1 for none.
+layout(std430, binding = 3) readonly buffer TileSlots { int tileSlots[]; };
+// Per cloud type and layer of the level: what is added to the noise (CloudLodLevel.uploadBias).
+layout(std430, binding = 4) readonly buffer Biases { float biases[]; };
+
+const uint NO_REGION = 255u;
+// Both must match CloudNoiseTiles and generate.comp.
+const int TILE_SIZE = 32;
+const int TILES_PER_ROW = 32;
+
+uniform vec2 uRotation;  // cosine and sine of the morph time
+uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
+uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's voxels
+uniform ivec2 uWrap;     // texel of the level's voxel 0: textures are addressed by world voxel modulo the level size
+uniform int uSize;       // the level's size in voxels along X and Z
+uniform int uLayers;     // the level's voxel layers
+uniform vec2 uFadeCentre; // the camera (x, z) in this level's voxels
+uniform float uFadeEnd;   // the render distance in this level's voxels
+uniform float uFadeWidth; // the distance inside it over which the clouds thin out, in this level's voxels
+uniform float uThinning;  // noise subtracted at the end of a fade, linearly (CloudLodLevel.THINNING)
+
+// Extra noise subtracted at the end of a fade, growing with the fourth power of the way through it: it also breaks up
+// layers with a big offset, which the linear thinning leaves solid up to the end.
+const float END_THINNING = 4.0;
+
+// The noise to subtract at a share (0 to 1) of the way through a fade. The clouds get holes that grow outwards until
+// only scattered bits are left, instead of a solid edge that only turns see-through.
+float thinning(float share) {
+    return uThinning * share + END_THINNING * share * share * share * share;
+}
+
+// The pool's column (x, z) for a column of the level in a region, or -1 when the region has no tile there.
+ivec2 poolColumn(Region region, ivec2 column) {
+    ivec2 own = column + region.type.yz;
+    // Shift and mask round down for negative positions too.
+    ivec2 tile = (own >> 5) - region.tiles.xy;
+    ivec2 count = ivec2(region.tiles.z, region.type.w);
+    if (any(lessThan(tile, ivec2(0))) || any(greaterThanEqual(tile, count))) return ivec2(-1);
+    int slot = tileSlots[region.tiles.w + tile.y * count.x + tile.x];
+    if (slot < 0) return ivec2(-1);
+    return ivec2(slot % TILES_PER_ROW, slot / TILES_PER_ROW) * TILE_SIZE + (own & (TILE_SIZE - 1));
+}
+
+void main() {
+    ivec2 column = ivec2(gl_GlobalInvocationID.xy) + uOffset; // (x, z) in the level
+    ivec2 texel = (column + uWrap) % uSize;
+    uint entry = imageLoad(uRegionMap, texel).r;
+    uint primary = entry & 0xFFu;
+    ivec2 pool = ivec2(-1);
+    int firstBias = 0;
+    if (primary != NO_REGION) {
+        Region region = regions[primary];
+        pool = poolColumn(region, column);
+        firstBias = region.type.x * uLayers;
+    }
+    if (pool.x < 0) {
+        for (int y = 0; y < uLayers; y++) {
+            imageStore(uVoxels, ivec3(texel, y), vec4(0.0));
+        }
+        return;
+    }
+    // Towards the region's edge (the region map's weight) and towards the render distance; there mesh.comp also fades
+    // the opacity over the band's outer end. A fade width of 0 thins nothing.
+    float edgeShare = 1.0 - float(entry >> 16) / 65535.0;
+    float distance = length(vec2(column) + 0.5 - uFadeCentre);
+    float distanceShare = 1.0 - clamp((uFadeEnd - distance) / uFadeWidth, 0.0, 1.0);
+    float thinned = thinning(edgeShare) + thinning(distanceShare);
+    for (int y = uLayers - 1; y >= 0; y--) {
+        float noise = dot(imageLoad(uNoise, ivec3(pool, y)).rg, uRotation) + biases[firstBias + y] - thinned;
+        float opacity = 0.0;
+        if (noise > 0.0) {
+            opacity = 1.0;
+        } else if (noise > -uSoftness) {
+            opacity = (noise + uSoftness) / uSoftness;
+        }
+        imageStore(uVoxels, ivec3(texel, y), vec4(opacity));
+    }
+}

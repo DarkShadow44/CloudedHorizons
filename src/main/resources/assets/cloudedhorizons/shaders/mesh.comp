@@ -24,9 +24,9 @@
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
 // | region (0..255) << 24, bits 16..23 unused. Must match mesh.vsh.
 //
-// The region is the voxel's cloud region from the current region map (interpolate.comp's, 255 for none): mesh.vsh
+// The region is the voxel's cloud region from the region map (resolve.comp, 255 for none): mesh.vsh
 // shifts the face by how far that region has moved beyond the whole voxels its field was placed at, so moving
-// regions glide between remeshes (see CloudMesh.writeDisplacements).
+// regions glide between remeshes (see CloudMesh.writeFaceRegions).
 //
 // Whether a neighbour is opaque is decided before the fades (blend bands, distance fade): a faded cloud is drawn as
 // its see-through surface, without the faces inside it, which would show through darkened by the cloud above.
@@ -52,7 +52,7 @@ uniform vec3 uCamera;        // the camera (x, y, z) in this level's voxels, y a
 uniform float uCullMargin;   // how far the camera may move until the next build, in this level's voxels
 uniform float uFadeEnd;      // the render distance in this level's voxels: nothing is drawn beyond it
 uniform float uFadeWidth;    // the distance inside it over which the opacity fades out, in this level's voxels: the
-                             // outer end of the band over which interpolate.comp thins the clouds
+                             // outer end of the band over which combine.comp thins the clouds
 // Blend bands between the levels, by the larger of the X and Z distances to the camera, in this level's voxels: the
 // level fades out in the second half of uBlendOut.x - uBlendOut.y to uBlendOut.x (where the next coarser level takes
 // over), and fades in over the first half of uBlendIn.x to uBlendIn.x + uBlendIn.y (where the finer level hands

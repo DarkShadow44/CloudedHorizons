@@ -123,11 +123,11 @@ final class CloudMesh {
     private int chunkBuffer;
     private final IntBuffer chunkRecords;
     /**
-     * Per level and region (level * 256 + region), the displacement (x, z) in blocks of the faces of moving regions,
-     * written every frame ({@link #writeDisplacements}); see mesh.vsh.
+     * Per level and region (level * 256 + region), the displacement of the faces of moving regions and how its cloud
+     * type is shaded, written every frame ({@link #writeFaceRegions}); see mesh.vsh.
      */
-    private int displacementBuffer;
-    private final FloatBuffer displacements;
+    private int faceRegionBuffer;
+    private final FloatBuffer faceRegions;
     /**
      * GPU memory in bytes, for the profile ({@link CloudRenderer#logMemory}): the face buffer, and everything else
      * (draw commands, cursors, ordered commands, mirror values, chunk records, stats).
@@ -208,10 +208,10 @@ final class CloudMesh {
             GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 4L + blocks * 4L, GL15.GL_DYNAMIC_DRAW);
             GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         }
-        displacements = GLAllocation.createDirectFloatBuffer(levels.length * 256 * 2);
-        displacementBuffer = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, displacementBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, displacements.capacity() * 4L, GL15.GL_STREAM_DRAW);
+        faceRegions = GLAllocation.createDirectFloatBuffer(levels.length * 256 * CloudLodLevel.FACE_REGION_FLOATS);
+        faceRegionBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceRegionBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, faceRegions.capacity() * 4L, GL15.GL_STREAM_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         faceVao = createFaceVao();
         faceBytes = maxFaces * 8L;
@@ -383,7 +383,7 @@ final class CloudMesh {
             GL20.glUseProgram(meshProgram);
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uCount"), count ? 1 : 0);
             GL13.glActiveTexture(GL13.GL_TEXTURE2);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, level.regionNowTexture());
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, level.regionMapTexture());
             GL13.glActiveTexture(GL13.GL_TEXTURE0);
             GL11.glBindTexture(GL12.GL_TEXTURE_3D, level.voxelTexture());
             GL20.glUniform1i(GL20.glGetUniformLocation(meshProgram, "uLayers"), level.layers);
@@ -440,10 +440,10 @@ final class CloudMesh {
 
     /**
      * Draws the faces with the current matrices; the camera in field coordinates (Y from the field's bottom). The
-     * frame's tick, with the partial tick, places the moving regions ({@link #writeDisplacements}).
+     * frame's tick, with the partial tick, places the moving regions ({@link #writeFaceRegions}).
      */
     void draw(Vec3 colour, double cameraX, double fieldY, double cameraZ, double frameTick) {
-        writeDisplacements(frameTick);
+        writeFaceRegions(frameTick);
         int drawProgram = CloudRenderer.drawProgram;
         GL11.glGetFloatv(GL11.GL_MODELVIEW_MATRIX, MODELVIEW);
         GL11.glGetFloatv(GL11.GL_PROJECTION_MATRIX, PROJECTION);
@@ -472,16 +472,9 @@ final class CloudMesh {
                 (float) colour.xCoord,
                 (float) colour.yCoord,
                 (float) colour.zCoord);
-        GL20.glUniform1f(
-                GL20.glGetUniformLocation(drawProgram, "uStorminess"),
-                (float) CloudRenderer.state.storminess());
-        GL20.glUniform2f(
-                GL20.glGetUniformLocation(drawProgram, "uCloudExtent"),
-                (float) CloudRenderer.state.cloudBottom(),
-                (float) CloudRenderer.state.cloudTop());
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 0, faceBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
-        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, displacementBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, faceRegionBuffer);
         GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, drawBuffer);
         GL30.glBindVertexArray(faceVao);
         // The opaque commands, 16 bytes each: all of them, or with culling only the stretches of chunks in view.
@@ -504,7 +497,7 @@ final class CloudMesh {
         CloudRenderer.ORDER_TIMER.end();
         GL20.glUseProgram(drawProgram);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
-        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, displacementBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, faceRegionBuffer);
         GL11.glEnable(GL11.GL_BLEND);
         GL14.glBlendFuncSeparate(
                 GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -536,17 +529,17 @@ final class CloudMesh {
     }
 
     /**
-     * Writes every level's displacements for the frame's tick into the displacement buffer (see
-     * {@link CloudLodLevel#writeDisplacements}).
+     * Writes every level's regions for the frame's tick into the buffer mesh.vsh reads (see
+     * {@link CloudLodLevel#writeFaceRegions}).
      */
-    private void writeDisplacements(double frameTick) {
-        displacements.clear();
+    private void writeFaceRegions(double frameTick) {
+        faceRegions.clear();
         for (CloudLodLevel level : levels) {
-            level.writeDisplacements(displacements, frameTick);
+            level.writeFaceRegions(faceRegions, frameTick);
         }
-        displacements.flip();
-        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, displacementBuffer);
-        GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, displacements);
+        faceRegions.flip();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceRegionBuffer);
+        GL15.glBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, faceRegions);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
     }
 
@@ -732,6 +725,6 @@ final class CloudMesh {
             GL15.glDeleteBuffers(blockBuffer);
         }
         GL15.glDeleteBuffers(chunkBuffer);
-        GL15.glDeleteBuffers(displacementBuffer);
+        GL15.glDeleteBuffers(faceRegionBuffer);
     }
 }

@@ -19,9 +19,14 @@
 layout(std430, binding = 0) readonly buffer Faces { uvec2 faces[]; };
 // Per chunk: origin in blocks (x, y, z; y from the bottom of the cloud field) and voxel size in blocks.
 layout(std430, binding = 1) readonly buffer Chunks { ivec4 chunks[]; };
-// Per level and region (level * 256 + region): the displacement (x, z) in blocks, written each frame
-// (CloudMesh.writeDisplacements). Region 255, none, is always 0.
-layout(std430, binding = 2) readonly buffer Displacements { vec2 displacements[]; };
+// Per level and region (level * 256 + region), written each frame (CloudLodLevel.writeFaceRegions). Region 255, none,
+// is always 0.
+struct Region {
+    vec2 displacement; // (x, z) in blocks
+    vec2 extent;       // its cloud type's lowest band bottom and highest band top, in level-0 voxels
+    vec2 storm;        // its cloud type's storminess (x), 0 to 1
+};
+layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
 
 layout(location = 0) in uint aMirror;
 
@@ -32,6 +37,7 @@ uniform vec3 uCameraFraction; // and the remainder, 0..1
 
 flat out float vAlpha;
 out float vHeight;     // height above the field bottom, in level-0 voxels
+flat out vec3 vShade;  // the region's extent (x, y) and storminess (z)
 
 // Per direction (+X, -X, +Y, -Y, +Z, -Z): normal and the two edge vectors of the face, ordered so that
 // cross(U, W) = N, which makes the quad counter-clockwise when seen from outside.
@@ -50,10 +56,11 @@ void main() {
     ivec4 chunk = chunks[face.x >> 18];
     uint d = face.y & 7u;
     uint alpha = (face.y >> 8) & 0xffu;
-    uint region = face.y >> 24;
+    uint regionIndex = face.y >> 24;
     // The level from the voxel size: 8 << level blocks.
     int level = findLSB(chunk.w) - 3;
-    vec2 displacement = displacements[level * 256 + int(region)];
+    Region region = regions[level * 256 + int(regionIndex)];
+    vShade = vec3(region.extent, region.storm.x);
 
     vec2 corner = CORNERS[vertex % 6u];
     // Faces on the positive side lie on the voxel's far plane.
@@ -64,6 +71,6 @@ void main() {
     vHeight = (float(chunk.y) + local.y) / 8.0;
     vAlpha = float(alpha) / 255.0;
     vec3 position = vec3(chunk.xyz - uCameraBlock) - uCameraFraction + local;
-    position.xz += displacement;
+    position.xz += region.displacement;
     gl_Position = uProj * uView * vec4(position, 1.0);
 }

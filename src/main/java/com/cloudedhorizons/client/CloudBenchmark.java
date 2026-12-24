@@ -43,16 +43,15 @@ import com.cloudedhorizons.Config;
  * faces that no player sees, then places where a player would be. The world's clouds are not drawn meanwhile. The
  * clouds morph, so meshing runs as in play.
  * <p>
- * Every position waits for a tick on the snapshot grid and restarts the morph time there, so every run sees the same
- * clouds. It warms up, measures with the {@link GpuTimer}s over whole snapshot intervals and saves a screenshot into
- * {@code cloudbenchmarks/<run>} in the game directory, numbered by run. After the last position, the results are saved
- * there too and the settings restored. The settings are only changed in memory, never saved.
+ * Every position restarts the morph time, so every run sees the same clouds. It warms up, measures with the
+ * {@link GpuTimer}s and saves a screenshot into {@code cloudbenchmarks/<run>} in the game directory, numbered by run.
+ * After the last position, the results are saved there too and the settings restored. The settings are only changed in
+ * memory, never saved.
  */
 final class CloudBenchmark {
 
     private enum Phase {
-        /** Waiting for a tick on the snapshot grid. */
-        ALIGN,
+        /** Restarts the morph time on its first tick. */
         WARMUP,
         MEASURE,
         /** Measured: the next frame collects the results, takes the screenshot and goes on to the next position. */
@@ -82,7 +81,6 @@ final class CloudBenchmark {
     /** Size of the offscreen image in pixels. */
     private static final int WIDTH = 1920;
     private static final int HEIGHT = 1080;
-    /** Whole snapshot intervals ({@link #INTERPOLATION_TICKS}). */
     private static final int WARMUP_TICKS = 40;
     private static final int MEASURE_TICKS = 80;
     /** The reference keeps the longer times of the runs from before the other positions, to compare with them. */
@@ -94,7 +92,6 @@ final class CloudBenchmark {
     private static final int RENDER_DISTANCE = 1680;
     private static final double LOD_BLEND = 16.0D;
     private static final double DISTANCE_FADE = 200.0D;
-    private static final int INTERPOLATION_TICKS = 40;
     private static final double SOFTNESS = 0.1D;
     private static final double DROP_OFF = 32.0D;
     private static final int SEED = 0;
@@ -246,7 +243,7 @@ final class CloudBenchmark {
         savedProfiling = GpuTimer.enabled;
         GpuTimer.enabled = true;
         createFramebuffer();
-        phase = Phase.ALIGN;
+        phase = Phase.WARMUP;
         phaseTicks = 0;
         startMs = System.currentTimeMillis();
         Path level = varyingClockLevel();
@@ -288,18 +285,15 @@ final class CloudBenchmark {
         return varying;
     }
 
-    /** Called once per unpaused client tick, after the renderer's ticks advanced to {@code tick}. */
-    static void tick(double tick) {
-        if (phase == Phase.ALIGN) {
-            // The snapshots lie on a grid of the interval: starting the morph time on it gives every run the same ones.
-            if ((long) tick % INTERPOLATION_TICKS == 0L) {
+    /** Called once per unpaused client tick, before the morph time advances. */
+    static void tick() {
+        if (phase == Phase.WARMUP) {
+            if (phaseTicks == 0) {
                 CloudRenderer.restartMorphTime();
-                phase = Phase.WARMUP;
-                phaseTicks = 0;
             }
-        } else if (phase == Phase.WARMUP) {
             phaseTicks++;
-            if (phaseTicks >= warmupTicks()) {
+            // The first tick only restarts the time.
+            if (phaseTicks > warmupTicks()) {
                 GpuTimer.startRun();
                 phase = Phase.MEASURE;
                 phaseTicks = 0;
@@ -394,7 +388,7 @@ final class CloudBenchmark {
         say("Cloud benchmark " + (positionIndex + 1) + "/" + positions.size() + ": " + line.replaceAll(" +", " "));
         if (positionIndex + 1 < positions.size()) {
             positionIndex++;
-            phase = Phase.ALIGN;
+            phase = Phase.WARMUP;
             phaseTicks = 0;
         } else {
             finish();
@@ -440,9 +434,9 @@ final class CloudBenchmark {
         lines.add("Translucent at half resolution: " + (Config.halfResolutionTranslucent ? "yes" : "no"));
         lines.add("Occlusion culling: " + (Config.occlusionCulling ? "yes" : "no"));
         lines.add("Settings: lodSize " + LOD_SIZE + ", renderDistance " + RENDER_DISTANCE + ", lodBlend " + LOD_BLEND
-                + ", distanceFade " + DISTANCE_FADE + ", interpolationTicks " + INTERPOLATION_TICKS
-                + ", ticksBetweenMeshes " + CloudRenderer.ticksBetweenMeshes() + ", softness " + SOFTNESS + ", dropOff "
-                + DROP_OFF + ", seed " + SEED + ", morphSpeed " + MORPH_SPEED + ", frustumCulling true");
+                + ", distanceFade " + DISTANCE_FADE + ", ticksBetweenMeshes " + CloudRenderer.ticksBetweenMeshes()
+                + ", softness " + SOFTNESS + ", dropOff " + DROP_OFF + ", seed " + SEED
+                + ", morphSpeed " + MORPH_SPEED + ", frustumCulling true");
         lines.add("Region: " + REGION_SIZE + " x " + REGION_SIZE + " voxels, centred on the origin, standing");
         lines.add("");
         lines.addAll(CloudRenderer.memoryLines());
@@ -472,14 +466,12 @@ final class CloudBenchmark {
         saved.put("renderDistance", Config.renderDistance);
         saved.put("lodBlend", Config.lodBlend);
         saved.put("distanceFade", Config.distanceFade);
-        saved.put("interpolationTicks", Config.interpolationTicks);
         saved.put("lodCentreOrigin", Config.lodCentreOrigin);
         saved.put("frustumCulling", Config.frustumCulling);
         Config.lodSize = LOD_SIZE;
         Config.renderDistance = RENDER_DISTANCE;
         Config.lodBlend = LOD_BLEND;
         Config.distanceFade = DISTANCE_FADE;
-        Config.interpolationTicks = INTERPOLATION_TICKS;
         Config.lodCentreOrigin = false;
         Config.frustumCulling = true;
     }
@@ -489,7 +481,6 @@ final class CloudBenchmark {
         Config.renderDistance = (Integer) saved.get("renderDistance");
         Config.lodBlend = (Double) saved.get("lodBlend");
         Config.distanceFade = (Double) saved.get("distanceFade");
-        Config.interpolationTicks = (Integer) saved.get("interpolationTicks");
         Config.lodCentreOrigin = (Boolean) saved.get("lodCentreOrigin");
         Config.frustumCulling = (Boolean) saved.get("frustumCulling");
         saved = null;

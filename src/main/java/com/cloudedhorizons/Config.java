@@ -19,14 +19,10 @@ public final class Config {
     public static double morphSpeed = 1.0D;
     /** How fast the cloud regions move and age: 1 = at their own speed and lifetime, 0 = still. */
     public static double regionSpeed = 1.0D;
-    /** Ticks between two noise snapshots; the clouds are interpolated in between. 1 = new noise every tick. */
-    public static int interpolationTicks = 40;
-    public static final int MIN_INTERPOLATION_TICKS = 1;
-    public static final int MAX_INTERPOLATION_TICKS = 1200;
     /**
-     * Ticks left out between two interpolations and remeshes while the clouds morph: 0 remeshes every tick, 20 about
-     * once a second. The clouds change far less than an opacity step per tick, so leaving one out does not show (the
-     * default); more makes the morphing step visibly.
+     * Ticks left out between two remeshes while the clouds morph: 0 remeshes every tick, 20 about once a second. The
+     * clouds change far less than an opacity step per tick, so leaving one out does not show (the default); more makes
+     * the morphing step visibly.
      */
     public static int ticksBetweenMeshes = 1;
     public static final int MIN_TICKS_BETWEEN_MESHES = 0;
@@ -53,7 +49,7 @@ public final class Config {
     public static final double MIN_LOD_BLEND = 0.0D;
     public static final double MAX_LOD_BLEND = 1024.0D;
     /**
-     * Distance in voxels inside the render distance over which the clouds thin out (interpolate.comp), and over its
+     * Distance in voxels inside the render distance over which the clouds thin out (combine.comp), and over its
      * outer quarter also fade out; 0 = cut off hard.
      */
     public static double distanceFade = 200.0D;
@@ -116,7 +112,6 @@ public final class Config {
             softness = softnessProperty().getDouble();
             morphSpeed = morphSpeedProperty().getDouble();
             regionSpeed = regionSpeedProperty().getDouble();
-            interpolationTicks = interpolationTicksProperty().getInt();
             ticksBetweenMeshes = ticksBetweenMeshesProperty().getInt();
             lodSize = lodSizeProperty().getInt();
             renderDistance = renderDistanceProperty().getInt();
@@ -173,7 +168,6 @@ public final class Config {
         softnessProperty().set(softness);
         morphSpeedProperty().set(morphSpeed);
         regionSpeedProperty().set(regionSpeed);
-        interpolationTicksProperty().set(interpolationTicks);
         ticksBetweenMeshesProperty().set(ticksBetweenMeshes);
         lodSizeProperty().set(lodSize);
         renderDistanceProperty().set(renderDistance);
@@ -228,17 +222,6 @@ public final class Config {
                 "Ticks left out between two remeshes while the clouds morph: 0 every tick, 20 about once a second.",
                 MIN_TICKS_BETWEEN_MESHES,
                 MAX_TICKS_BETWEEN_MESHES);
-    }
-
-    private static Property interpolationTicksProperty() {
-        return configuration.get(
-                CATEGORY_CLOUDS,
-                "interpolationTicks",
-                40,
-                "Ticks between two noise snapshots while the clouds morph; in between, the noise is interpolated "
-                        + "linearly, which is much cheaper. 1 generates new noise every tick.",
-                MIN_INTERPOLATION_TICKS,
-                MAX_INTERPOLATION_TICKS);
     }
 
     private static Property lodSizeProperty() {

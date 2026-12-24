@@ -37,7 +37,7 @@ public final class CloudRenderer {
     private static boolean initialized;
     private static boolean failed;
     /**
-     * This client's ticks: one per tick, whatever the speeds; places the noise snapshots (see {@link #snapshotStep}).
+     * This client's ticks: one per tick, whatever the speeds; the regions' ages count by them ({@link #regionAgeAt}).
      * Counted only here: the server sends the morph time and the speeds, and the client does the rest from there.
      */
     private static double ticks;
@@ -65,12 +65,10 @@ public final class CloudRenderer {
     private static boolean morphed;
     /** Ticks the clouds morphed since the last {@link #morphed}, up to {@link #ticksBetweenMeshes}. */
     private static int ticksSinceMesh;
-    /** Largest noise time passed to the shader; near 1000 a float still resolves well below one tick's step. */
-    private static final double MAX_NOISE_TIME = 1000.0D;
 
     static int resolveProgram;
     static int generateProgram;
-    static int interpolateProgram;
+    static int combineProgram;
     static int meshScanProgram;
     static int compactProgram;
     static int drawProgram;
@@ -103,7 +101,7 @@ public final class CloudRenderer {
     private static double[] worldPreviewCentre;
     /** The cloud types for generate.comp: those of {@link #state}, in its order. */
     static CloudTypeBuffers types;
-    /** The cloud regions for resolve.comp and generate.comp, at a snapshot's tick. */
+    /** The cloud regions for resolve.comp and combine.comp, as the level that is updating placed them. */
     static CloudRegionBuffer regionBuffer;
     /** The ids of the uploaded types, in their order: the regions refer to the types by their index in it. */
     static List<String> typeIds = new ArrayList<>();
@@ -155,7 +153,7 @@ public final class CloudRenderer {
 
     /** Per tick: the field and meshing (while the clouds morph); per frame: drawing (see {@link GpuTimer}). */
     static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate", false);
-    static final GpuTimer INTERPOLATE_TIMER = new GpuTimer("field interpolate", false);
+    static final GpuTimer COMBINE_TIMER = new GpuTimer("field combine", false);
     static final GpuTimer MESH_CLEAR_TIMER = new GpuTimer("mesh clear", false);
     static final GpuTimer MESH_COUNT_TIMER = new GpuTimer("mesh count", false);
     static final GpuTimer MESH_SCAN_TIMER = new GpuTimer("mesh scan", false);
@@ -176,7 +174,7 @@ public final class CloudRenderer {
     public static float getRequiredFarPlane() {
         EntityLivingBase camera = Minecraft.getMinecraft().renderViewEntity;
         CloudLodLevel level = levels == null ? null : levels[levels.length - 1];
-        int[] bounds = state == null ? null : regionBounds(state.regions, ticks, ticks, 0.0D);
+        int[] bounds = state == null ? null : regionBounds(state.regions, ticks, 0.0D);
         if (!Config.enabled || failed || camera == null || level == null || bounds == null) {
             return 0.0F;
         }
@@ -231,9 +229,9 @@ public final class CloudRenderer {
                             + level.layers
                             + " voxels): voxels "
                             + megabytes(level.voxelBytes())
-                            + ", noise snapshots "
+                            + ", noise tiles "
                             + megabytes(level.noiseBytes())
-                            + ", region maps "
+                            + ", region map "
                             + megabytes(level.regionMapBytes()));
             total += level.voxelBytes() + level.noiseBytes() + level.regionMapBytes();
         }
@@ -345,11 +343,12 @@ public final class CloudRenderer {
             typesChanged = false;
             types.upload(new ArrayList<>(state.types.values()));
             typeIds = new ArrayList<>(state.types.keySet());
-            regionBuffer.invalidate();
         }
         int height = requiredHeight();
-        if (levels == null || levelSize != Config.lodSize || levelDistance != Config.renderDistance
-                || levelHeight != height) {
+        boolean recreate = levels == null || levelSize != Config.lodSize
+                || levelDistance != Config.renderDistance
+                || levelHeight != height;
+        if (recreate) {
             try {
                 createLevels(height);
             } catch (RuntimeException e) {
@@ -374,6 +373,10 @@ public final class CloudRenderer {
         for (CloudLodLevel level : levels) {
             level.follow(followX, followZ);
             voxelsChanged |= level.update(ticks, morphed, state.regions, followX, followZ);
+        }
+        // After the update, which creates the noise tiles.
+        if (recreate && GpuTimer.enabled) {
+            logMemory();
         }
         // The camera the back faces are left out for: the benchmark's, or the player's. The preview's camera orbits
         // without remeshing, so it keeps all faces.
@@ -451,7 +454,7 @@ public final class CloudRenderer {
                 return;
             }
             // Without regions there are no clouds to orbit: only the sky.
-            int[] bounds = regionBounds(state.regions, ticks, ticks, 0.0D);
+            int[] bounds = regionBounds(state.regions, ticks, 0.0D);
             if (bounds == null) {
                 return;
             }
@@ -570,7 +573,7 @@ public final class CloudRenderer {
         }
         resolveProgram = Shaders.createComputeProgram("resolve.comp");
         generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
-        interpolateProgram = Shaders.createComputeProgram("interpolate.comp");
+        combineProgram = Shaders.createComputeProgram("combine.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         indirectCountCore = GL.getCapabilities().OpenGL46;
         indirectCount = indirectCountCore || GL.getCapabilities().GL_ARB_indirect_parameters;
@@ -622,9 +625,6 @@ public final class CloudRenderer {
             }
         }
         mesh = new CloudMesh(levels);
-        if (GpuTimer.enabled) {
-            logMemory();
-        }
     }
 
     /** Fits the active types, within the face encoding's height limit, without enlarging ordinary low clouds. */
@@ -710,14 +710,14 @@ public final class CloudRenderer {
 
     /**
      * Called once per unpaused client tick (see {@link CloudTicker}): advances the ticks and the morph time. While the
-     * clouds morph or the regions move, the voxels are interpolated and remeshed on the next frame, so once per tick,
+     * clouds morph or the regions move, the voxels are combined and remeshed on the next frame, so once per tick,
      * not per frame, or less often ({@link #ticksBetweenMeshes}): the changes per tick are far below one opacity step,
      * so the steps do not show.
      */
     static void tick() {
         GpuTimer.tick();
         ticks += 1.0D;
-        CloudBenchmark.tick(ticks);
+        CloudBenchmark.tick();
         double eased = correction * EASE;
         correction -= eased;
         double morphStep = morphSpeed() * CloudTime.UNITS_PER_TICK + eased;
@@ -734,9 +734,8 @@ public final class CloudRenderer {
 
     /**
      * The server's morph time and speeds arrived (on the client thread: 1.7.10 handles packets from the main loop).
-     * The difference is eased out over the next ticks, unless this is the first message, a speed changed (the snapshots
-     * ahead were generated for the old one) or the difference is too large; then the morph time jumps and the
-     * snapshots start over.
+     * The difference is eased out over the next ticks, unless this is the first message, a speed changed or the
+     * difference is too large; then the morph time jumps.
      */
     public static void receiveTime(double serverMorphTime, double morphSpeed, double regionSpeed) {
         // The benchmark runs on its own clock; the next message after it syncs again (benchmarkEnded).
@@ -752,7 +751,7 @@ public final class CloudRenderer {
             serverMorphSpeed = morphSpeed;
             serverRegionSpeed = regionSpeed;
             synced = true;
-            fieldChanged();
+            morphed = true;
         } else {
             correction = error;
         }
@@ -782,13 +781,14 @@ public final class CloudRenderer {
     }
 
     /**
-     * Restarts the morph time at 0 for the benchmark, on a tick of the snapshot grid: the snapshots start over, the
-     * same in every run.
+     * Restarts the morph time at 0 for the benchmark, and the wait for the next remesh, so every run meshes the same
+     * clouds.
      */
     static void restartMorphTime() {
         morphTime = 0.0D;
         correction = 0.0D;
-        fieldChanged();
+        ticksSinceMesh = 0;
+        morphed = true;
     }
 
     /** The benchmark ended: the next server message sets the morph time again, and the world's clouds come back. */
@@ -866,11 +866,10 @@ public final class CloudRenderer {
     }
 
     /**
-     * Ticks left out between two interpolations and remeshes while the clouds morph: {@link Config#ticksBetweenMeshes},
-     * but at most one snapshot interval apart, since a longer jump starts the snapshots over.
+     * Ticks left out between two remeshes while the clouds morph: {@link Config#ticksBetweenMeshes}.
      */
     static int ticksBetweenMeshes() {
-        return Math.min(Config.ticksBetweenMeshes, Config.interpolationTicks - 1);
+        return Config.ticksBetweenMeshes;
     }
 
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */
@@ -890,18 +889,6 @@ public final class CloudRenderer {
     }
 
     /**
-     * Ticks between two noise snapshots: {@link Config#interpolationTicks}, a setting of this client, on a grid of its
-     * multiples of this client's ticks. 0 while the morph time does not advance and the regions do not age (both
-     * speeds 0), and for the preview's field: then the clouds do not change, and the snapshots stay as they are.
-     */
-    static double snapshotStep() {
-        if (previewing()) {
-            return 0.0D;
-        }
-        return morphSpeed() != 0.0D || regionSpeed() != 0.0D ? Config.interpolationTicks : 0.0D;
-    }
-
-    /**
      * A region's age at one of this client's ticks: its age in the state, which counts on by the region speed from the
      * tick the state arrived. The server sends the state again with every morph time message, so it stays in step.
      */
@@ -911,27 +898,24 @@ public final class CloudRenderer {
 
     /**
      * The smallest rectangle in voxels (min x, min z, max x, max z, rounded out to whole voxels) around the living
-     * regions at full size at two of this client's ticks, so also at every tick between them: a region moves in a
-     * straight line. Widened by {@code margin} voxels on every side (a level's snapping, see
-     * {@link CloudRegionBuffer#snap}). Null when none lives at either.
+     * regions at full size at one of this client's ticks. Widened by {@code margin} voxels on every side (a level's
+     * snapping, see {@link CloudRegionBuffer#snap}). Null when none lives.
      */
-    static int[] regionBounds(List<CloudRegion> regions, double fromTick, double toTick, double margin) {
+    static int[] regionBounds(List<CloudRegion> regions, double tick, double margin) {
         double[] bounds = { Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
                 Double.NEGATIVE_INFINITY };
         boolean any = false;
         for (CloudRegion region : regions) {
-            for (double tick : new double[] { fromTick, toTick }) {
-                double age = regionAgeAt(region, tick);
-                if (region.expiredAt(age)) {
-                    continue;
-                }
-                double[] rect = region.rectAt(age, true);
-                bounds[0] = Math.min(bounds[0], rect[0]);
-                bounds[1] = Math.min(bounds[1], rect[1]);
-                bounds[2] = Math.max(bounds[2], rect[2]);
-                bounds[3] = Math.max(bounds[3], rect[3]);
-                any = true;
+            double age = regionAgeAt(region, tick);
+            if (region.expiredAt(age)) {
+                continue;
             }
+            double[] rect = region.rectAt(age, true);
+            bounds[0] = Math.min(bounds[0], rect[0]);
+            bounds[1] = Math.min(bounds[1], rect[1]);
+            bounds[2] = Math.max(bounds[2], rect[2]);
+            bounds[3] = Math.max(bounds[3], rect[3]);
+            any = true;
         }
         if (!any) {
             return null;
@@ -949,26 +933,8 @@ public final class CloudRenderer {
         return motion;
     }
 
-    /**
-     * The morph time at one of this client's ticks, from the current morph time and speed. A snapshot at a tick ahead
-     * gets the morph time it will have then. Always 0 for the preview's field (see {@link #previewing}).
-     */
-    static double morphTimeAt(double tick) {
-        if (previewing()) {
-            return 0.0D;
-        }
-        return morphTime + (tick - ticks) * morphSpeed() * CloudTime.UNITS_PER_TICK;
-    }
-
-    /**
-     * A morph time folded into 0..{@link #MAX_NOISE_TIME}, so the float in the shader keeps its precision over long
-     * sessions: it runs up and down (a triangle wave) instead of wrapping, so the clouds never jump; every
-     * MAX_NOISE_TIME units they just morph backwards for a while (5.6 hours of play at the default speed).
-     */
-    static double noiseTime(double time) {
-        // Floor-based modulo: also in 0..2 * MAX_NOISE_TIME for negative speeds, where % would go negative.
-        double period = 2.0D * MAX_NOISE_TIME;
-        double folded = time - Math.floor(time / period) * period;
-        return MAX_NOISE_TIME - Math.abs(MAX_NOISE_TIME - folded);
+    /** The morph time the field is drawn at. Always 0 for the preview's field (see {@link #previewing}). */
+    static double noiseTime() {
+        return previewing() ? 0.0D : morphTime;
     }
 }

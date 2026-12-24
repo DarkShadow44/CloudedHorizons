@@ -44,7 +44,7 @@ and expire. Outside all regions there are no clouds. Regions merge at generation
 see one continuous grid per level and there are no seams between them.
 
 Done (see `Architecture.md`): regions with type, priority, motion (up to 100 world units per second, smooth),
-lifetime and grow time, on the server per dimension, the region map per snapshot and per tick, and the server's
+lifetime and grow time, on the server per dimension, the region map, noise tiles per region, and the server's
 `/clouds`.
 
 Strips (the next step):
@@ -52,9 +52,10 @@ Strips (the next step):
 - Between two regions, a region blends into the next region below it instead of into its own type's minimum:
   `v = mix(below, value, w)`, with `w` the drop-off weight from the region map. `resolve.comp` writes the region below
   into the map's secondary slot (still 255); where three regions meet, it keeps the two strongest.
-- `generate.comp` evaluates both types only in the strip, each at its own region's offset, and mixes their summed
-  noise, so shapes reshape into each other instead of cross-fading.
-- Moving regions: interpolation and the per-frame displacement take one region per column, so where two regions
+- `combine.comp` reads both regions' noise tiles in the strip and mixes their noise with bias, so shapes reshape into
+  each other instead of cross-fading. Only the edge of the region on top blends; inside it, it hides the others
+  completely. `CloudNoiseTiles.covered` must then keep the tiles below under that edge.
+- Moving regions: the per-frame displacement takes one region per column, so where two regions
   moving differently touch, the strip's voxels follow only one of them, and their faces are displaced differently
   (small gaps or overlaps). Until strips, a region's drop-off on top of another region thins that one out too.
 - Cost (estimated): only generation pays, a strip voxel costs the layers of both types. Columns in strips: one region
@@ -67,10 +68,9 @@ Steps:
 - [ ] Strips: blending into the region below.
 - [ ] Per-chunk active masks: generate and mesh only the chunks some region touches (instead of one rectangle per
   level, which wastes work for regions far apart).
-- [ ] Storminess per column: today one value (`uStorminess`, and the type's extent `uCloudExtent` for the darkening
-  ramp) for all clouds, from the first region's type. With the region map it must come per column, e.g. the draw
-  shader reads the column's type (and the blend weight in the strips). Then `/clouds remove storms` deletes the
-  stormy regions.
+- [x] Storminess and the type's extent per region (`CloudLodLevel.writeFaceRegions`).
+- [ ] Blend them in the strips, with the weight from the region map.
+- [ ] `/clouds remove storms`: deletes the stormy regions.
 - [ ] Remove the temporary "Radius" slider. The region size settings stay: they shape the preview's region (and the
   one region drawn on a server without the mod).
 
@@ -119,17 +119,15 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
   - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
     256): 1 GB for now (the benchmark asked for 85 million faces), lists past it are cut and the overflow is logged.
     Set the default from real types.
-  - [ ] Reduce memory for tall fields (7 bytes per voxel today: voxel texture 1, three R16F snapshots 6; level 0 at
-    LOD size 32 and 256 voxels is 268 million voxels, about 1.9 GB):
-    - [ ] Coefficients instead of snapshots (2 bytes less): psrdnoise is linear in its rotated gradients, so the summed
-      noise is `A * cos(t) + B * sin(t) + bias`. Store A and B (RG16F); the bias (layer offsets and fades, edge
-      thinning, cutoff) is per type, height and region weight. Morphing then generates nothing and is exact instead of
-      piecewise linear. Moving regions need their coefficients shifted and the new strip generated, like a level move.
-    - [ ] Snapshots or coefficients in 8 bits: do not clamp the noise to the range that matters before interpolating,
-      that moves the surface; keep a wide enough range.
-    - Two snapshots instead of three only saves 2 more bytes and brings back a whole snapshot in one tick.
-  - [ ] Avoid reallocating when a taller cloud comes in (that throws away the snapshots): reserve a height budget,
-    with generation, interpolation, meshing and ordering dispatching only up to the tallest top in use. Bound that
+  - [ ] Reduce memory for tall fields (5 bytes per voxel today: voxel texture 1, noise tiles 4; level 0 at
+    LOD size 32 and 256 voxels is 268 million voxels, about 1.3 GB):
+    - [x] Coefficients in tiles per region instead of snapshots (`Architecture.md`, Noise tiles).
+    - [ ] Coefficients in 8 bits (2 bytes less): errors about 65 times larger, check how it looks.
+    - [ ] Leave out tiles beyond the render distance (the coarsest level's corners).
+  - [ ] Keep the tiles when only the region list changes (a spawn or a removal): `CloudRenderer.fieldChanged()` drops
+    them all, though they only depend on the types and the seed.
+  - [ ] Avoid reallocating when a taller cloud comes in (that throws away the noise tiles): reserve a height budget,
+    with generation, combining, meshing and ordering dispatching only up to the tallest top in use. Bound that
     budget by a setting or by the LOD size, as the memory allows.
   - [ ] Per-chunk tops: generate and mesh each chunk only up to the top of the types in its columns, as one indirect
     dispatch over (chunk, layer slab) items. Pays off only with several types or regions. Together with sparse
@@ -139,7 +137,7 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
   - Base height per type comes after the field height, as its own step.
 
   Observations, keeping only the faces (not decided, needs profiling first):
-  - The dense voxel data is kept only for morphing: every tick interpolates two snapshots and remeshes the whole
+  - The dense voxel data is kept only for morphing: every tick combines the noise tiles and remeshes the whole
     field. Keeping only the faces, a chunk column would be generated into a small scratch texture (32 x 32 x 256 with
     a border, about 2 MB), meshed and thrown away. Memory would be the face budget alone, whatever the height and LOD
     size, and still clouds would cost nothing after the first mesh.
@@ -155,6 +153,9 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
   - Measured 2026-12-22 (LOD size 16, render distance about 1024): generating takes about 0.2 ms per tick for 1/40 of
     a snapshot, so about 8 ms for a whole one; interpolating the whole field about 1.1 ms. About 8 times more per
     voxel: possible with round-robin updates, but not cheap.
+- [ ] Thin cracks along the edge of opaque cores with `Config.halfResolutionTranslucent`: half-size pixels hidden by the
+  core have no shell, and the linear filter spreads that onto the pixels beside the core. Fix: weight the half-size
+  pixels by how close their depth is to the full-size pixel's when compositing.
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far; vanilla's global weather is
   off): how heavily the clouds rain and whether they thunder, weakening towards the cloud's edge; a region may vary it
   later. Wind per cloud as well (from the `rain` branch Todo).

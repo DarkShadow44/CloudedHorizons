@@ -37,11 +37,7 @@ public final class CloudsServerCommand extends CommandBase {
     private static final int MAX_SIZE = 65536;
     /** Default lifetime in ticks: one Minecraft day. */
     private static final int DEFAULT_LIFETIME = 24000;
-    /**
-     * Default speed in world coordinates per second: about vanilla's cloud drift (0.03 per tick). Much faster than
-     * about 4 per second, a region moves more than a voxel between two snapshots (at 40 ticks), and the interpolation
-     * cross-fades it instead of moving it.
-     */
+    /** Default speed in world coordinates per second: about vanilla's cloud drift (0.03 per tick). */
     private static final double DEFAULT_SPEED = 0.6D;
     /** Largest speed in world coordinates per second. */
     private static final double MAX_SPEED = 100.0D;

@@ -14,7 +14,7 @@ import io.netty.buffer.ByteBuf;
  * What shapes the clouds, which every player must share to see the same clouds: the regions, the cloud types they
  * use, and the settings that change the noise. The server sends it to the clients
  * ({@link com.cloudedhorizons.network.CloudStateMessage}); the renderer reads these only from here. Rendering settings
- * (LOD size, render distance, fades, interpolation ticks, cloud height) are not part of it and stay per client in
+ * (LOD size, render distance, fades, cloud height) are not part of it and stay per client in
  * {@link Config}; so does the morph time, which has its own sync. Not changed after it is created.
  */
 public final class CloudState {
@@ -65,32 +65,6 @@ public final class CloudState {
                 Collections
                         .singletonList(CloudRegion.centred(Config.cloudTypeId, Config.regionSizeX, Config.regionSizeZ)),
                 Config.seed);
-    }
-
-    /**
-     * The storminess the clouds are drawn with: one value for all of them until it comes per column (see Todo), the
-     * first region's type's; 0 without regions.
-     */
-    public double storminess() {
-        if (regions.isEmpty()) {
-            return 0.0D;
-        }
-        CloudType type = types.get(regions.get(0).typeId);
-        return type == null ? 0.0D : type.storminess;
-    }
-
-    /**
-     * Bottom and top of the clouds' bands in voxels above the global cloud height, like {@link #storminess}: the
-     * storm darkening runs from the bottom, fully dark, to the top, white (mesh.fsh). 0 and 1 without regions.
-     */
-    public double cloudBottom() {
-        CloudType type = regions.isEmpty() ? null : types.get(regions.get(0).typeId);
-        return type == null ? 0.0D : type.bottom();
-    }
-
-    public double cloudTop() {
-        CloudType type = regions.isEmpty() ? null : types.get(regions.get(0).typeId);
-        return type == null ? 1.0D : type.top();
     }
 
     /** Writes the state for a network message; {@link #read} reads it back. The types go as their JSON. */

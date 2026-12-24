@@ -2,6 +2,7 @@
 // The cloud noise, compiled as a separate compute shader object and linked into the programs that declare
 //
 //   float snoise3(vec3 v, float alpha); // about -1..1; alpha = gradient rotation in radians, for morphing
+//   vec2 snoise3Coefficients(vec3 v);   // the same for every alpha: x * cos(alpha) + y * sin(alpha)
 //
 // snoise3: 3D simplex noise with rotating gradients (psrdnoise). Everything between the lines below is
 // psrdnoise3.glsl, unchanged.
@@ -300,4 +301,56 @@ float psrdnoise(vec3 x, vec3 period, float alpha, out vec3 gradient)
 float snoise3(vec3 v, float alpha) {
     vec3 gradient;
     return psrdnoise(v, vec3(0.0), alpha, gradient);
+}
+
+// snoise3 at every alpha at once: snoise3(v, alpha) = c.x * cos(alpha) + c.y * sin(alpha). Only the gradients depend on
+// alpha, each as p * cos(alpha) + q * sin(alpha) with fixed p and q, and the noise is linear in them. So the
+// coefficients are the same sum over the corners, once with p and once with q. Adapted from psrdnoise above (same
+// authors and MIT license), without the period and the derivatives; see there for the comments.
+vec2 snoise3Coefficients(vec3 v) {
+    const mat3 M = mat3(0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0);
+    const mat3 Mi = mat3(-0.5, 0.5, 0.5, 0.5, -0.5, 0.5, 0.5, 0.5, -0.5);
+
+    // The simplex' corners, and the vectors from them to the point.
+    vec3 uvw = M * v;
+    vec3 i0 = floor(uvw);
+    vec3 f0 = fract(uvw);
+    vec3 g_ = step(f0.xyx, f0.yzz);
+    vec3 l_ = 1.0 - g_;
+    vec3 g = vec3(l_.z, g_.xy);
+    vec3 l = vec3(l_.xy, g_.z);
+    vec3 i1 = i0 + min(g, l);
+    vec3 i2 = i0 + max(g, l);
+    vec3 i3 = i0 + vec3(1.0);
+    vec3 x0 = v - Mi * i0;
+    vec3 x1 = v - Mi * i1;
+    vec3 x2 = v - Mi * i2;
+    vec3 x3 = v - Mi * i3;
+
+    // Per corner the gradient without rotation (p) and a quarter turn on (q).
+    vec4 hash = permute(permute(permute(
+            vec4(i0.z, i1.z, i2.z, i3.z))
+            + vec4(i0.y, i1.y, i2.y, i3.y))
+            + vec4(i0.x, i1.x, i2.x, i3.x));
+    vec4 theta = hash * 3.883222077;
+    vec4 sz = hash * -0.006920415 + 0.996539792;
+    vec4 psi = hash * 0.108705628;
+    vec4 Ct = cos(theta);
+    vec4 St = sin(theta);
+    vec4 sz_prime = sqrt(1.0 - sz * sz);
+    vec4 Sp = sin(psi);
+    vec4 Cp = cos(psi);
+    vec4 px = Ct * sz_prime;
+    vec4 py = St * sz_prime;
+    vec4 Ctp = St * Sp - Ct * Cp;
+    vec4 qx = mix(Ctp * St, Sp, sz);
+    vec4 qy = mix(-Ctp * Ct, Cp, sz);
+    vec4 qz = -(py * Cp + px * Sp);
+
+    vec4 w = max(0.5 - vec4(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), 0.0);
+    vec4 w3 = w * w * w;
+    vec4 x = vec4(x0.x, x1.x, x2.x, x3.x);
+    vec4 y = vec4(x0.y, x1.y, x2.y, x3.y);
+    vec4 z = vec4(x0.z, x1.z, x2.z, x3.z);
+    return 39.5 * vec2(dot(w3, px * x + py * y + sz * z), dot(w3, qx * x + qy * y + qz * z));
 }

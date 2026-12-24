@@ -59,8 +59,6 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double MAX_HEIGHT = 1000.0D;
     private static final double SLIDER_MIN_HEIGHT = 64.0D;
     private static final double SLIDER_MAX_HEIGHT = 1000.0D;
-    /** The text field accepts up to {@link Config#MAX_INTERPOLATION_TICKS}. */
-    private static final double SLIDER_MAX_INTERPOLATION_TICKS = 200.0D;
     /** Slider ranges of the noise layer settings; the text fields accept the limits in {@link NoiseLayer}. */
     private static final double SLIDER_MIN_SCALE = 1.0D;
     private static final double SLIDER_MAX_SCALE = 256.0D;
@@ -319,19 +317,6 @@ public final class CloudConfigScreen extends CustomModularScreen {
                         () -> pendingRenderDistance,
                         this::setRenderDistance));
         addHeader(global, "Expert");
-        addRow(
-                global,
-                "Interp.",
-                doubleField(
-                        () -> Config.interpolationTicks,
-                        this::setInterpolationTicks,
-                        Config.MIN_INTERPOLATION_TICKS,
-                        Config.MAX_INTERPOLATION_TICKS),
-                slider(
-                        Config.MIN_INTERPOLATION_TICKS,
-                        SLIDER_MAX_INTERPOLATION_TICKS,
-                        () -> Config.interpolationTicks,
-                        this::setInterpolationTicks));
         addRow(
                 global,
                 "Mesh skip",
@@ -855,13 +840,6 @@ public final class CloudConfigScreen extends CustomModularScreen {
         dirty = true;
     }
 
-    /** Ticks between noise snapshots; the snapshots start over, since they are spaced by it. */
-    private void setInterpolationTicks(double ticks) {
-        Config.interpolationTicks = (int) Math.round(ticks);
-        CloudRenderer.fieldChanged();
-        dirty = true;
-    }
-
     /**
      * How far the clouds reach from the camera in voxels, whatever the LOD size; applied at most twice a second (see
      * {@link #pendingLodSize}).
@@ -877,7 +855,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
         dirty = true;
     }
 
-    /** Fade width in voxels inside the render distance; remeshes, and the levels interpolate again (thinning). */
+    /** Fade width in voxels inside the render distance; remeshes, and the levels combine again (thinning). */
     private void setDistanceFade(double voxels) {
         Config.distanceFade = voxels;
         CloudRenderer.meshChanged();

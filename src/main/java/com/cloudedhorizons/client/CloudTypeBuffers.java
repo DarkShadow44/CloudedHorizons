@@ -16,7 +16,8 @@ import com.cloudedhorizons.NoiseLayer;
  * The cloud types for generate.comp, in two storage buffers: the noise layers of all types one after the other, and
  * the types, each pointing at its range of layers. generate.comp picks a type by its index in the uploaded list.
  * Written only when a type changes. The layouts are std430 with only vec4/ivec4 fields, so there is no padding to get
- * wrong; they must match generate.comp.
+ * wrong; they must match generate.comp. What of a type depends only on the height is in
+ * {@link CloudLodLevel#uploadBias} instead.
  */
 final class CloudTypeBuffers {
 

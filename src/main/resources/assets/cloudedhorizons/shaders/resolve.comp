@@ -1,29 +1,28 @@
 #version 430 core
-// Writes a region map: per column of the level, the cloud region it belongs to, for generate.comp (at a snapshot's
-// tick) or interpolate.comp (at the current tick). The regions are X/Z rectangles in priority order, where they are
-// at that tick (CloudRegionBuffer): the last one containing the column's centre is its primary region. The weight
-// falls linearly from 1 to 0 over uDropOff towards that region's edge, where its clouds thin out (generate.comp lowers
+// Writes the region map: per column of the level, the cloud region it belongs to, for combine.comp and the mesher. The
+// regions are X/Z rectangles in priority order, where they are at the current tick
+// (CloudRegionBuffer): the last one containing the column's centre is its primary region. The weight
+// falls linearly from 1 to 0 over uDropOff towards that region's edge, where its clouds thin out (combine.comp lowers
 // the noise towards it); a drop-off of 0 is a hard cut. Deciding the region once per column keeps the
 // region list out of the per-voxel work. Runs over the same columns as the pass that reads it, right before it, from
 // uOffset on.
 //
 // Entry (r32ui): primary region (bits 0-7), secondary region (bits 8-15) and weight (bits 16-31, 0..65535 for 0..1).
 // NO_REGION as primary: no cloud. The secondary region, which the primary will blend into in the strips between two
-// regions, is NO_REGION for now: the primary only thins out. Must match generate.comp.
+// regions, is NO_REGION for now: the primary only thins out. Must match combine.comp.
 
 layout(local_size_x = 8, local_size_y = 8) in; // (x, z), one invocation per column
 layout(binding = 0, r32ui) uniform writeonly uimage2D uRegionMap; // layout (x, z)
 
 struct Region {
-    vec4 rect;   // min x, min z, max x, max z, in voxels, at the tick
-    vec4 offset; // how far its noise has moved (x, z), in voxels; read by generate.comp
-    ivec4 type;  // index of the cloud type (x)
-    ivec4 shift; // to the snapshots, for the current tick; read by interpolate.comp
+    vec4 rect;   // min x, min z, max x, max z, in level-0 voxels
+    ivec4 type;  // read by combine.comp
+    ivec4 tiles; // read by combine.comp
 };
 layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
 
 uniform ivec2 uOffset;     // first column (x, z) of this dispatch, in the level's voxels
-uniform ivec2 uWrap;       // texel of the level's voxel 0 (see generate.comp)
+uniform ivec2 uWrap;       // texel of the level's voxel 0 (see combine.comp)
 uniform int uSize;         // the level's size in voxels along X and Z
 uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in level-0 voxels
 uniform float uVoxelUnits; // the level's voxel size in level-0 voxels

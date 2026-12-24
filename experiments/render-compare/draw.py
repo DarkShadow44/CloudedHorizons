@@ -39,7 +39,9 @@ for d, (dx, dy, dz) in enumerate(dirs):
 faces = np.concatenate(faces)
 chunks = np.array([[origin + (k % nch) * CH * VS, 0, origin + (k // nch) * CH * VS, VS] for k in range(nch * nch)],
                   np.int32)
-fb = buf(faces.tobytes()); cb = buf(chunks.tobytes()); db = buf(np.zeros(4 * 256 * 2, np.float32).tobytes())
+fb = buf(faces.tobytes()); cb = buf(chunks.tobytes()); rows = np.zeros((4 * 256, 6), np.float32)  # CloudLodLevel.writeFaceRegions; no displacement
+rows[:, 2:5] = [min(l["bottom"] for l in t["noiseLayers"]), top, float(opt.get("storm", t.get("storminess", 0)))]
+db = buf(rows.tobytes())
 glBindBufferBase(SSBO, 0, fb); glBindBufferBase(SSBO, 1, cb); glBindBufferBase(SSBO, 2, db)
 W, H = 1000, 840
 fbo = u(); glGenFramebuffers(1, C.byref(fbo)); glBindFramebuffer(0x8D40, fbo.value)
@@ -67,7 +69,7 @@ glUniformMatrix4fv(P.uProj, 1, 1, np.ascontiguousarray(proj).ctypes.data)
 glUniformMatrix4fv(P.uView, 1, 1, np.ascontiguousarray(view).ctypes.data)
 cb_ = np.floor(eye).astype(int)
 glUniform3i(P.uCameraBlock, *[int(v) for v in cb_]); glUniform3f(P.uCameraFraction, *(eye - cb_))
-glUniform3f(P.uColour, 1, 1, 1); glUniform1f(P.uStorminess, float(opt.get("storm", t.get("storminess", 0)))); glUniform2f(P.uCloudExtent, min(l["bottom"] for l in t["noiseLayers"]), top); 
+glUniform3f(P.uColour, 1, 1, 1);
 glDrawArrays(4, 0, len(faces) * 6); glFinish()
 px = np.zeros((H, W, 4), np.uint8); glReadPixels(0, 0, W, H, 0x1908, 0x1401, px.ctypes.data)
 Image.fromarray(px[::-1, :, :3]).save(out)

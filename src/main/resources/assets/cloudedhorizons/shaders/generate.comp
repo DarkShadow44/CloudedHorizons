@@ -1,114 +1,62 @@
 #version 430 core
-// Writes a noise snapshot: per voxel the summed noise at the morph time uTime, one invocation per voxel, for the
-// columns from uOffset on (the dispatch decides how many), so only the voxels around the cloud regions are generated
-// and a snapshot can be spread over several ticks. Each column takes the cloud type of its region from the region map
-// (resolve.comp, run over the same columns right before); outside all regions there is no cloud.
-// interpolate.comp turns two snapshots into opacity. The noise is the sum of the cloud type's layers of psrdnoise,
-// each with its own scale, multiplier and offset. Positions and scales are in voxels; a voxel of LOD level L
-// is 2^L level-0 voxels (uVoxelUnits), so every level samples the same noise at its voxel centres. Each layer adds
-// only inside its height band, and below the lowest band and above the highest one there is no cloud. Towards the
-// region's edge, the summed noise is lowered linearly (the region map's weight), so the clouds thin out
-// instead of being cut off. The snapshot holds the noise minus the cloud type's cutoff, so a voxel is cloud where it
-// is above 0. Linked together with noise.glsl.
+// Writes noise tiles (CloudNoiseTiles): TILE_SIZE x TILE_SIZE columns of a cloud type's noise over the level's whole
+// height, one invocation per voxel. The noise is the sum of the type's layers of psrdnoise, each with its own scale and
+// multiplier. It is linear in the sine and cosine of the morph time, so a tile holds the two coefficients instead of
+// the noise at one time, and never has to be written again while the clouds morph:
+//
+//   noise(time) = x * cos(time) + y * sin(time)
+//
+// What only depends on the height (the layers' offsets and fades, the cutoff) or on where the regions and the camera
+// are (the thinning) is not in the tiles; combine.comp adds it. Tiles lie in the regions' own coordinates: where the
+// voxel would be if its region had not moved. Positions and scales are in voxels; a voxel of LOD level L is 2^L level-0
+// voxels (uVoxelUnits), so every level samples the same noise at its voxel centres. Linked together with noise.glsl.
 
+// Workgroups: (TILE_SIZE / 8, TILE_SIZE / 8 * tiles, layers / 4), the tiles one after the other along Z.
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 4) in; // (x, z, y), like the texture layout
-layout(binding = 0, r16f) uniform writeonly image3D uNoise; // layout (x, z, y)
-layout(binding = 1, r32ui) uniform readonly uimage2D uRegionMap; // layout (x, z), from resolve.comp
+layout(binding = 0, rg16f) uniform writeonly image3D uNoise; // the tile pool, layout (x, z, y)
 
-float snoise3(vec3 v, float alpha); // noise.glsl
+vec2 snoise3Coefficients(vec3 v); // noise.glsl
 
-uniform float uTime;     // advanced to morph the clouds: psrdnoise's rotation in radians
 uniform vec3 uSeedOffset; // from the seed: where in the noise the clouds come from, the same for all layers
-uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's voxels
-uniform ivec2 uWrap;     // texel of the level's voxel 0: textures are addressed by world voxel modulo the level size
-uniform int uSize;       // the level's size in voxels along X and Z
+uniform float uVoxelUnits; // the level's voxel size in level-0 voxels
+
+// Both must match CloudNoiseTiles and combine.comp.
+const int TILE_SIZE = 32;     // columns per side
+const int TILES_PER_ROW = 32; // tiles along X in the pool
 
 // The cloud types (CloudTypeBuffers): the noise layers of all types one after the other, and the types, each pointing
 // at its range of layers.
 struct NoiseLayer {
     vec4 scale; // noise feature size per axis (x, y, z), in voxels
-    vec4 value; // layer value = noise * x + y
-    vec4 band;  // height band in voxels: bottom above the field bottom (x), height (y); fall-off inside its bottom (z)
-                // and top (w)
+    vec4 value; // multiplier (x); the offset (y) is in combine.comp's bias
+    vec4 band;  // height band in voxels: bottom above the field bottom (x), height (y); the fades (z, w) are in
+                // the bias
 };
 struct CloudType {
-    vec4 extent;  // cutoff (x), subtracted from the summed noise; lowest band bottom (y) and highest band top (z)
+    vec4 extent;  // cutoff (x), lowest band bottom (y) and highest band top (z); all in the bias
     ivec4 layers; // first layer (x) and number of layers (y)
 };
 layout(std430, binding = 0) readonly buffer NoiseLayers { NoiseLayer noiseLayers[]; };
 layout(std430, binding = 1) readonly buffer CloudTypes { CloudType cloudTypes[]; };
-// The cloud regions (CloudRegionBuffer) at the snapshot's tick, in priority order; the region map holds indices into
-// them.
-struct Region {
-    vec4 rect;   // min x, min z, max x, max z, in voxels
-    vec4 offset; // how far the region has moved (x, z), in whole voxels of the level: its noise moves with it
-    ivec4 type;  // index of the cloud type in cloudTypes (x)
-    ivec4 shift; // unused here (interpolate.comp)
-};
-layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
-
-// Region map entry: primary region (bits 0-7), secondary region (bits 8-15, unused for now) and the primary's weight
-// (bits 16-31); see resolve.comp.
-const uint NO_REGION = 255u;
-
-uniform vec2 uOriginUnits; // the level's minimum corner (x, z) in level-0 voxels
-uniform float uVoxelUnits; // the level's voxel size in level-0 voxels
-
-// Stored outside the type's extent: far below any cutoff and shell, so no cloud even with a negative cutoff, which a
-// sum of 0 would be above.
-const float EMPTY = -1000.0;
-// Noise subtracted at the region's edge; the same as the render distance's (CloudLodLevel.DISTANCE_THINNING).
-const float EDGE_THINNING = 1.5;
-// Extra noise subtracted at the region's edge, growing with the fourth power of the way through the drop-off: it also
-// breaks up layers with a big offset, which the linear thinning leaves solid up to the edge. The same as the render
-// distance's (interpolate.comp).
-const float END_THINNING = 4.0;
+// The tiles to write: position in tiles (x, z), slot in the pool, index of the cloud type.
+layout(std430, binding = 3) readonly buffer Tiles { ivec4 tiles[]; };
 
 void main() {
-    ivec3 voxel = ivec3(gl_GlobalInvocationID) + ivec3(uOffset, 0); // (x, z, y) in the level
-    ivec3 texel = ivec3((voxel.xy + uWrap) % uSize, voxel.z);
-    // Voxel centre in level-0 voxels (x, y, z); the level's origin is a whole number of its voxels.
-    vec3 centre = vec3(uOriginUnits.x, 0.0, uOriginUnits.y) + (vec3(voxel.xzy) + 0.5) * uVoxelUnits;
-    uint entry = imageLoad(uRegionMap, texel.xy).r;
-    uint primary = entry & 0xFFu;
-    if (primary == NO_REGION) {
-        imageStore(uNoise, texel, vec4(EMPTY));
-        return;
-    }
-    Region region = regions[primary];
-    CloudType type = cloudTypes[region.type.x];
-    // Where the region's noise is sampled: it moves with the region, so its clouds keep their shape while it travels.
-    // The height bands stay at the voxel's own height.
-    vec3 noiseCentre = centre - vec3(region.offset.x, 0.0, region.offset.y);
-    if (centre.y < type.extent.y || centre.y > type.extent.z) {
-        imageStore(uNoise, texel, vec4(EMPTY));
-        return;
-    }
-    float noise = 0.0;
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    ivec4 tile = tiles[id.y / TILE_SIZE];
+    ivec2 local = ivec2(id.x, id.y % TILE_SIZE);
+    // Voxel centre in level-0 voxels, (x, y, z).
+    ivec2 column = tile.xy * TILE_SIZE + local;
+    vec3 centre = (vec3(column.x, id.z, column.y) + 0.5) * uVoxelUnits;
+    CloudType type = cloudTypes[tile.w];
+    vec2 noise = vec2(0.0);
     for (int i = type.layers.x; i < type.layers.x + type.layers.y; i++) {
         NoiseLayer layer = noiseLayers[i];
-        // Towards the band's bottom and top, the layer's value is lowered linearly by its range above 0,
-        // |multiplier| + max(offset, 0), reached at the edge. The noise keeps its full contrast, so the surfaces follow
-        // it: a layer with a positive offset gets an uneven top and bottom instead of a flat slab. Fading towards the
-        // layer's minimum (offset - |multiplier|, 0 for offset 1) never took such a layer below 0, so it stayed a solid
-        // box; multiplying signed noise by the fade kept its sign, leaving solid columns down to the field's bottom.
-        // Outside the band the layer adds nothing. A fade of 0 divides by the tiny
-        // epsilon instead, which cuts the layer off flat at the band's edges.
+        // Outside its band the layer adds nothing.
         vec4 band = layer.band;
-        vec2 edge = vec2(centre.y - band.x, band.x + band.y - centre.y);
-        if (edge.x < 0.0 || edge.y < 0.0) continue;
-        float fade = clamp(min(edge.x / max(band.z, 1e-6), edge.y / max(band.w, 1e-6)), 0.0, 1.0);
-        vec2 mulOffset = layer.value.xy;
-        vec3 p = noiseCentre / layer.scale.xyz + uSeedOffset;
-        float n = snoise3(p, uTime);
-        float range = abs(mulOffset.x) + max(mulOffset.y, 0.0);
-        noise += n * mulOffset.x + mulOffset.y - (1.0 - fade) * range;
+        if (centre.y < band.x || centre.y > band.x + band.y) continue;
+        noise += snoise3Coefficients(centre / layer.scale.xyz + uSeedOffset) * layer.value.x;
     }
-    // Towards the region's edge (the region map's weight) the noise is lowered, by EDGE_THINNING linearly plus
-    // END_THINNING steeply near the edge: the clouds get holes that grow outwards until only scattered bits are left,
-    // and the layers with the most margin above the cutoff reach furthest. Mixing towards the layers' minimum ended
-    // the clouds well inside the edge, blunt.
-    float rest = 1.0 - float(entry >> 16) / 65535.0;
-    noise -= EDGE_THINNING * rest + END_THINNING * rest * rest * rest * rest;
-    imageStore(uNoise, texel, vec4(noise - type.extent.x));
+    ivec2 slot = ivec2(tile.z % TILES_PER_ROW, tile.z / TILES_PER_ROW);
+    imageStore(uNoise, ivec3(slot * TILE_SIZE + local, id.z), vec4(noise, 0.0, 0.0));
 }

@@ -13,14 +13,11 @@ import org.lwjgl.opengl.GL43;
 import com.cloudedhorizons.CloudRegion;
 
 /**
- * The cloud regions for resolve.comp, generate.comp and interpolate.comp, in one storage buffer, in priority order, as
- * they are at one tick for one level: each region's rectangle, the offset its noise has moved by, the index of its
- * type among the uploaded types ({@link CloudTypeBuffers}), and for the current tick the shifts to the snapshots.
- * <p>
- * A region's offset is rounded to whole voxels of the level ({@link #snap}): moving a region then only moves the same
- * field by whole voxels, instead of sampling the noise anew between the voxels, so its shapes stay the same while it
- * moves. Written before each pass whose regions, tick or level differ from the last upload. The layout is std430 with
- * only vec4/ivec4 fields; it must match the shaders.
+ * The cloud regions for resolve.comp and combine.comp, in one storage buffer, in priority order, as they are at the
+ * current tick for one level: each region's rectangle, the index of its type among the uploaded types
+ * ({@link CloudTypeBuffers}), where the level lies in its own coordinates, and its noise tiles
+ * ({@link CloudNoiseTiles}). Written by each level before its passes. The layout is std430 with only vec4/ivec4 fields;
+ * it must match the shaders.
  */
 final class CloudRegionBuffer {
 
@@ -30,96 +27,88 @@ final class CloudRegionBuffer {
     static final int MAX_REGIONS = 255;
 
     /**
-     * Bytes per region: rectangle (min x, min z, max x, max z, in level-0 voxels), noise offset (x, z, unused, unused,
-     * in level-0 voxels), type (index, unused, unused, unused) and shifts (to the first snapshot x, z, to the second
-     * x, z, in the level's voxels; only for the current tick, else 0).
+     * Bytes per region: rectangle (min x, min z, max x, max z, in level-0 voxels), type (index, the level's voxel 0 in
+     * the region's coordinates x, z, tiles along Z) and tiles (first tile x, z, tiles along X, index of the first
+     * slot).
      */
-    private static final int REGION_BYTES = 64;
-
-    private final int buffer = GL15.glGenBuffers();
-    /** What the last upload was for, to skip the same one again; null regions for none or after a type change. */
-    private List<CloudRegion> uploadedRegions;
-    private double uploadedTick;
-    private double uploadedUnits;
-    private double uploadedFromTick;
-    private double uploadedToTick;
-    /** The regions of the last upload in buffer order: buffer index i is region i of this list. */
-    private List<CloudRegion> uploaded = new ArrayList<>();
-
-    /** The next upload writes the buffer even for the same regions and tick: the types changed. */
-    void invalidate() {
-        uploadedRegions = null;
-    }
+    private static final int REGION_BYTES = 48;
 
     /**
-     * Fills the buffer with the regions as they are at a snapshot's tick, for a level with voxels of
-     * {@code voxelUnits} level-0 voxels; for resolve.comp and generate.comp.
+     * A region as it is at one tick, for one level. Its offset is rounded to whole voxels of the level ({@link #snap}):
+     * moving a region then only moves the same field by whole voxels, instead of sampling the noise anew between the
+     * voxels, so its shapes and its noise tiles stay the same while it moves.
      */
-    void uploadAt(List<CloudRegion> regions, List<String> typeIds, double tick, double voxelUnits) {
-        upload(regions, typeIds, tick, voxelUnits, Double.NaN, Double.NaN);
-    }
+    static final class Placed {
 
-    /**
-     * Fills the buffer with the regions as they are at the current tick, with each region's shifts to the two
-     * snapshots in use (at {@code fromTick} and {@code toTick}); for resolve.comp and interpolate.comp. Returns the
-     * uploaded regions in buffer order, which the region map's indices (and so the faces) refer to.
-     */
-    List<CloudRegion> uploadNow(List<CloudRegion> regions, List<String> typeIds, double tick, double voxelUnits,
-            double fromTick, double toTick) {
-        upload(regions, typeIds, tick, voxelUnits, fromTick, toTick);
-        return uploaded;
-    }
+        final CloudRegion region;
+        /** Index of its type among the uploaded types. */
+        final int type;
+        /** How far it has moved, in the level's voxels. */
+        final int offsetX;
+        final int offsetZ;
+        /** Its rectangle in level-0 voxels. */
+        final double minX;
+        final double minZ;
+        final double maxX;
+        final double maxZ;
+        /** The level's voxel 0 in the region's own coordinates; set by {@link CloudNoiseTiles}, like the tiles. */
+        int homeX;
+        int homeZ;
+        /** Its first tile, its number of tiles, and the index of the first one's slot. */
+        int tileX;
+        int tileZ;
+        int tilesX;
+        int tilesZ;
+        int firstEntry;
 
-    /**
-     * Fills the buffer with the regions as they are at the given tick ({@link CloudRenderer#regionAgeAt}), in their
-     * order, each with the index of its type in {@code typeIds} (the ids of the uploaded types, in their order), and
-     * with shifts when the snapshot ticks are numbers. Regions whose lifetime is over at that tick are left out, and so
-     * are those whose type is not uploaded and those past {@link #MAX_REGIONS}.
-     */
-    private void upload(List<CloudRegion> regions, List<String> typeIds, double tick, double voxelUnits,
-            double fromTick, double toTick) {
-        if (regions == uploadedRegions && tick == uploadedTick
-                && voxelUnits == uploadedUnits
-                && Double.compare(fromTick, uploadedFromTick) == 0
-                && Double.compare(toTick, uploadedToTick) == 0) {
-            return;
-        }
-        uploadedRegions = regions;
-        uploadedTick = tick;
-        uploadedUnits = voxelUnits;
-        uploadedFromTick = fromTick;
-        uploadedToTick = toTick;
-        uploaded = new ArrayList<>();
-        // At least one entry: an empty buffer cannot be bound. The unused entries stay 0, an empty rectangle.
-        ByteBuffer data = GLAllocation.createDirectByteBuffer(Math.max(1, regions.size()) * REGION_BYTES);
-        int count = 0;
-        for (CloudRegion region : regions) {
-            int type = typeIds.indexOf(region.typeId);
-            double age = CloudRenderer.regionAgeAt(region, tick);
-            if (type < 0 || count >= MAX_REGIONS || region.expiredAt(age)) {
-                continue;
-            }
-            double offsetX = snap(region.offsetXAt(age), voxelUnits);
-            double offsetZ = snap(region.offsetZAt(age), voxelUnits);
-            double centreX = region.minX + region.sizeX / 2.0D + offsetX;
-            double centreZ = region.minZ + region.sizeZ / 2.0D + offsetZ;
+        Placed(CloudRegion region, int type, double age, int voxelUnits) {
+            this.region = region;
+            this.type = type;
+            double movedX = snap(region.offsetXAt(age), voxelUnits);
+            double movedZ = snap(region.offsetZAt(age), voxelUnits);
+            offsetX = (int) Math.round(movedX / voxelUnits);
+            offsetZ = (int) Math.round(movedZ / voxelUnits);
+            double centreX = region.minX + region.sizeX / 2.0D + movedX;
+            double centreZ = region.minZ + region.sizeZ / 2.0D + movedZ;
             double scale = region.scaleAt(age);
             double halfX = region.sizeX * scale / 2.0D;
             double halfZ = region.sizeZ * scale / 2.0D;
-            data.putFloat((float) (centreX - halfX)).putFloat((float) (centreZ - halfZ))
-                    .putFloat((float) (centreX + halfX)).putFloat((float) (centreZ + halfZ));
-            data.putFloat((float) offsetX).putFloat((float) offsetZ).putFloat(0.0F).putFloat(0.0F);
-            data.putInt(type).putInt(0).putInt(0).putInt(0);
-            if (Double.isNaN(fromTick)) {
-                data.putInt(0).putInt(0).putInt(0).putInt(0);
-            } else {
-                data.putInt(shift(region, fromTick, offsetX, true, voxelUnits))
-                        .putInt(shift(region, fromTick, offsetZ, false, voxelUnits))
-                        .putInt(shift(region, toTick, offsetX, true, voxelUnits))
-                        .putInt(shift(region, toTick, offsetZ, false, voxelUnits));
+            minX = centreX - halfX;
+            minZ = centreZ - halfZ;
+            maxX = centreX + halfX;
+            maxZ = centreZ + halfZ;
+        }
+    }
+
+    private final int buffer = GL15.glGenBuffers();
+
+    /**
+     * The regions as they are at the given tick ({@link CloudRenderer#regionAgeAt}), in their order, for a level with
+     * voxels of {@code voxelUnits} level-0 voxels. {@code typeIds} are the ids of the uploaded types, in their order.
+     * Regions whose lifetime is over are left out, and so are those whose type is not uploaded and those past
+     * {@link #MAX_REGIONS}.
+     */
+    static List<Placed> place(List<CloudRegion> regions, List<String> typeIds, double tick, int voxelUnits) {
+        List<Placed> placed = new ArrayList<>();
+        for (CloudRegion region : regions) {
+            int type = typeIds.indexOf(region.typeId);
+            double age = CloudRenderer.regionAgeAt(region, tick);
+            if (type >= 0 && placed.size() < MAX_REGIONS && !region.expiredAt(age)) {
+                placed.add(new Placed(region, type, age, voxelUnits));
             }
-            uploaded.add(region);
-            count++;
+        }
+        return placed;
+    }
+
+    /** Fills the buffer; the region map's indices (and so the faces') refer to this list. */
+    void upload(List<Placed> regions) {
+        // At least one entry: an empty buffer cannot be bound. The unused entry stays 0, an empty rectangle.
+        ByteBuffer data = GLAllocation.createDirectByteBuffer(Math.max(1, regions.size()) * REGION_BYTES);
+        for (Placed region : regions) {
+            data.putFloat((float) region.minX).putFloat((float) region.minZ).putFloat((float) region.maxX)
+                    .putFloat((float) region.maxZ);
+            data.putInt(region.type).putInt(region.homeX).putInt(region.homeZ).putInt(region.tilesZ);
+            data.putInt(region.tileX).putInt(region.tileZ).putInt(region.tilesX).putInt(region.firstEntry);
         }
         data.rewind();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, buffer);
@@ -130,17 +119,6 @@ final class CloudRegionBuffer {
     /** An offset in level-0 voxels rounded to whole voxels of a level with voxels of {@code voxelUnits}. */
     static double snap(double offset, double voxelUnits) {
         return Math.round(offset / voxelUnits) * voxelUnits;
-    }
-
-    /**
-     * How many of the level's voxels the region's field lies further along X (or Z) in the snapshot at
-     * {@code snapshotTick} than now, given its offset now ({@code offsetNow}, already snapped): where interpolate.comp
-     * reads that snapshot for a column now.
-     */
-    private static int shift(CloudRegion region, double snapshotTick, double offsetNow, boolean x, double voxelUnits) {
-        double age = CloudRenderer.regionAgeAt(region, snapshotTick);
-        double offset = snap(x ? region.offsetXAt(age) : region.offsetZAt(age), voxelUnits);
-        return (int) Math.round((offset - offsetNow) / voxelUnits);
     }
 
     void bind() {
