@@ -140,15 +140,11 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private IPanelHandler newPrompt;
     private IPanelHandler deletePrompt;
     /**
-     * Reopen the screen on the next update. Choices in the type dropdown and the prompts' buttons are handled while
-     * their widget still processes the click; reopening the screen right there could lose the GUI, or the new screen.
+     * Reopen the screen on the next update; until then its buttons do nothing, since they are stale (a second quick "-"
+     * would remove a layer past the end). Never reopen while handling input: MUI2 swaps the screens at once, but the
+     * tick's remaining mouse events still go to the old one. MUI2 then closes the new one, and nothing is drawn.
      */
     private boolean reopen;
-    /**
-     * This screen has asked for its successor. MUI2 opens it only on the next client tick, so until then clicks still
-     * reach this screen, whose buttons are stale: a second quick "-" removed a layer past the end, or the last one.
-     */
-    private boolean reopening;
     /** The type dropdown, closed by {@link #onUpdate} when the draft gets changes while it is open. */
     private TypeMenu typeMenu;
     /** What is wrong with the id typed into the new type prompt; empty if nothing. */
@@ -755,7 +751,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
         return new ButtonWidget<>().size(width, CONTROL_HEIGHT)
                 .overlay(new DynamicDrawable(() -> usable.getAsBoolean() ? usableText : unusableText))
                 .onMousePressed(mouseButton -> {
-                    if (reopening || !usable.getAsBoolean()) {
+                    if (this.reopen || !usable.getAsBoolean()) {
                         return true;
                     }
                     if (!reopen) {
@@ -767,15 +763,14 @@ public final class CloudConfigScreen extends CustomModularScreen {
                     if (dirty) {
                         save();
                     }
-                    reopening = true;
-                    open();
+                    this.reopen = true;
                     return true;
                 });
     }
 
     private ButtonWidget<?> button(String label, int width, Runnable action) {
         return new ButtonWidget<>().size(width, 14).overlay(IKey.str(label)).onMousePressed(mouseButton -> {
-            if (reopening) {
+            if (reopen) {
                 return true;
             }
             status = null;
@@ -783,8 +778,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
             if (dirty) {
                 save();
             }
-            reopening = true;
-            open();
+            reopen = true;
             return true;
         });
     }
@@ -901,7 +895,6 @@ public final class CloudConfigScreen extends CustomModularScreen {
         super.onUpdate();
         if (reopen) {
             reopen = false;
-            reopening = true;
             open();
             return;
         }
