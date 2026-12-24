@@ -115,8 +115,11 @@ final class CloudHalfResolution {
         GL11.glEnable(GL11.GL_CULL_FACE);
     }
 
-    /** The internal format of the scene framebuffer's depth attachment, 0 if it has none. */
-    private static int sceneDepthFormat() {
+    /**
+     * The internal format of the bound draw framebuffer's depth attachment, 0 if it has none; also for
+     * {@link CloudOcclusion}.
+     */
+    static int sceneDepthFormat() {
         int type = GL30.glGetFramebufferAttachmentParameteri(
                 GL30.GL_DRAW_FRAMEBUFFER,
                 GL30.GL_DEPTH_ATTACHMENT,

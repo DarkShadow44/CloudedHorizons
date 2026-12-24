@@ -5,9 +5,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -34,15 +38,15 @@ import com.cloudedhorizons.Config;
 
 /**
  * {@code /clouds benchmark}: a reproducible measurement of the renderer. It draws one large standing region of the
- * saved type {@value #TYPE_ID} (its JSON goes into the report) with fixed settings, offscreen at a fixed size, from a
- * fixed camera: at the region's edge, halfway up the cloud, looking straight into it, the worst case for
- * the translucent faces. The world's clouds are not drawn meanwhile. The clouds morph, so meshing runs every tick as
- * in play.
+ * saved type {@value #TYPE_ID} (its JSON goes into the report) with fixed settings, offscreen at a fixed size, from
+ * the fixed cameras in {@link #POSITIONS}, one after the other: first the reference, a worst case for the translucent
+ * faces that no player sees, then places where a player would be. The world's clouds are not drawn meanwhile. The
+ * clouds morph, so meshing runs as in play.
  * <p>
- * The run waits for a tick on the snapshot grid and restarts the morph time there, so every run sees the same clouds.
- * It warms up for {@link #WARMUP_TICKS}, measures with the {@link GpuTimer}s for {@link #MEASURE_TICKS} (whole
- * snapshot intervals), then saves the results and a screenshot into {@code cloudbenchmarks/<run>} in the game
- * directory, numbered by run, and restores the settings. The settings are only changed in memory, never saved.
+ * Every position waits for a tick on the snapshot grid and restarts the morph time there, so every run sees the same
+ * clouds. It warms up, measures with the {@link GpuTimer}s over whole snapshot intervals and saves a screenshot into
+ * {@code cloudbenchmarks/<run>} in the game directory, numbered by run. After the last position, the results are saved
+ * there too and the settings restored. The settings are only changed in memory, never saved.
  */
 final class CloudBenchmark {
 
@@ -51,15 +55,39 @@ final class CloudBenchmark {
         ALIGN,
         WARMUP,
         MEASURE,
-        /** Measured: the next frame collects the results, takes the screenshot and ends the run. */
+        /** Measured: the next frame collects the results, takes the screenshot and goes on to the next position. */
         FINISH
+    }
+
+    /** A camera: its position in world blocks and its direction in degrees, like an entity's rotation. */
+    private static final class Position {
+
+        final String name;
+        final double x;
+        final double y;
+        final double z;
+        final float yaw;
+        final float pitch;
+
+        Position(String name, double x, double y, double z, float yaw, float pitch) {
+            this.name = name;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.yaw = yaw;
+            this.pitch = pitch;
+        }
     }
 
     /** Size of the offscreen image in pixels. */
     private static final int WIDTH = 1920;
     private static final int HEIGHT = 1080;
-    private static final int WARMUP_TICKS = 80;
-    private static final int MEASURE_TICKS = 200;
+    /** Whole snapshot intervals ({@link #INTERPOLATION_TICKS}). */
+    private static final int WARMUP_TICKS = 40;
+    private static final int MEASURE_TICKS = 80;
+    /** The reference keeps the longer times of the runs from before the other positions, to compare with them. */
+    private static final int REFERENCE_WARMUP_TICKS = 80;
+    private static final int REFERENCE_MEASURE_TICKS = 200;
 
     /** The fixed settings, in units (level-0 voxels) where the config uses them. */
     private static final int LOD_SIZE = 32;
@@ -75,14 +103,54 @@ final class CloudBenchmark {
     private static final int REGION_SIZE = 6720;
     private static final String TYPE_ID = "cumulonimbus";
 
+    /** The world Y of the field bottom, whatever {@code Config.cloudHeight} is: its default. */
+    private static final double CLOUD_BOTTOM_Y = 160.0D;
+    /** The region's edges in blocks: at -EDGE and EDGE along X and Z. */
+    private static final double EDGE = REGION_SIZE / 2.0D * CloudLodLevel.VOXEL_SIZE;
+    private static final float EAST = -90.0F;
+    private static final float SOUTH = 0.0F;
+    private static final float NORTH = 180.0F;
+    private static final float SOUTH_EAST = -45.0F;
+
     /**
-     * The camera in blocks: 16 units outside the region's west edge, halfway up the type's highest band, looking east
-     * (yaw -90) at the horizon.
+     * 16 voxels outside the region's west edge, 128 voxels above the field bottom (halfway up the type), looking
+     * straight into the cloud.
      */
-    static final double CAMERA_X = -(REGION_SIZE / 2.0D + 16.0D) * CloudLodLevel.VOXEL_SIZE;
-    static final double CAMERA_Z = 0.0D;
-    private static final float CAMERA_YAW = -90.0F;
-    private static final float CAMERA_PITCH = 0.0F;
+    private static final Position REFERENCE = new Position(
+            "reference",
+            -EDGE - 16.0D * CloudLodLevel.VOXEL_SIZE,
+            CLOUD_BOTTOM_Y + 128.0D * CloudLodLevel.VOXEL_SIZE,
+            0.0D,
+            EAST,
+            0.0F);
+    /** The reference, then 20 places a player would be, at world Y 100 to 250. Negative pitches look up. */
+    private static final List<Position> POSITIONS = Arrays.asList(
+            REFERENCE,
+            // Outside the west edge, by the number of blocks in the name.
+            new Position("outside-2000", -EDGE - 2000.0D, 100.0D, 0.0D, EAST, 0.0F),
+            new Position("outside-6000", -EDGE - 6000.0D, 100.0D, 0.0D, EAST, 0.0F),
+            new Position("outside-12000", -EDGE - 12000.0D, 100.0D, 0.0D, EAST, 0.0F),
+            new Position("outside-2000-high", -EDGE - 2000.0D, 250.0D, 0.0D, EAST, 0.0F),
+            new Position("outside-6000-high", -EDGE - 6000.0D, 250.0D, 0.0D, EAST, 0.0F),
+            new Position("outside-4000-up-10", -EDGE - 4000.0D, 100.0D, 0.0D, EAST, -10.0F),
+            new Position("outside-4000-up-25", -EDGE - 4000.0D, 100.0D, 0.0D, EAST, -25.0F),
+            // Just outside and just inside the west edge.
+            new Position("edge", -EDGE - 200.0D, 150.0D, 0.0D, EAST, 0.0F),
+            new Position("edge-up-20", -EDGE - 200.0D, 150.0D, 0.0D, EAST, -20.0F),
+            new Position("under-edge-up-15", -EDGE + 200.0D, 100.0D, 0.0D, EAST, -15.0F),
+            // Under the clouds.
+            new Position("under-up-10", -EDGE + 5000.0D, 100.0D, 0.0D, EAST, -10.0F),
+            new Position("under-up-35", -EDGE + 5000.0D, 100.0D, 0.0D, EAST, -35.0F),
+            new Position("centre", 0.0D, 100.0D, 0.0D, EAST, 0.0F),
+            new Position("centre-up-60", 0.0D, 100.0D, 0.0D, EAST, -60.0F),
+            new Position("centre-up-90", 0.0D, 100.0D, 0.0D, EAST, -90.0F),
+            // Inside the lowest voxels of the clouds.
+            new Position("inside", 0.0D, 230.0D, 0.0D, EAST, 0.0F),
+            new Position("inside-up-30", 0.0D, 230.0D, 0.0D, EAST, -30.0F),
+            // Other directions: the translucent rows run along X.
+            new Position("north-west-corner", -30000.0D, 150.0D, -30000.0D, SOUTH_EAST, -10.0F),
+            new Position("north-edge", 0.0D, 120.0D, -EDGE - 3000.0D, SOUTH, -10.0F),
+            new Position("south-edge", 0.0D, 200.0D, EDGE + 3000.0D, NORTH, 0.0F));
     private static final float FOV = 70.0F;
 
     /** The current phase; null while no benchmark runs. */
@@ -90,8 +158,13 @@ final class CloudBenchmark {
     private static int phaseTicks;
     private static CloudState state;
     private static CloudType type;
-    /** The camera's height above the field bottom in blocks. */
-    private static double cameraFieldY;
+    /** The positions of this run, and the index of the current one. */
+    private static List<Position> positions;
+    private static int positionIndex;
+    /** This run's directory, and the results so far: a block of lines per position and its line in the summary. */
+    private static File runDir;
+    private static List<String> results;
+    private static List<String> summary;
     /** The settings before the run, restored after it. */
     private static Map<String, Object> saved;
     private static boolean savedProfiling;
@@ -108,9 +181,26 @@ final class CloudBenchmark {
         return phase != null;
     }
 
-    /** The camera's height above the field bottom in blocks. */
+    /** The current camera's position in blocks, Y above the field bottom. */
+    static double cameraX() {
+        return positions.get(positionIndex).x;
+    }
+
     static double cameraFieldY() {
-        return cameraFieldY;
+        return positions.get(positionIndex).y - CLOUD_BOTTOM_Y;
+    }
+
+    static double cameraZ() {
+        return positions.get(positionIndex).z;
+    }
+
+    /** The names of all positions, for the command. */
+    static String[] positionNames() {
+        String[] names = new String[POSITIONS.size()];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = POSITIONS.get(i).name;
+        }
+        return names;
     }
 
     /** The clouds of the benchmark: one standing region of the benchmark's type. */
@@ -118,8 +208,10 @@ final class CloudBenchmark {
         return state;
     }
 
-    /** Starts a run. Returns an error message, or null if it started. */
-    static String start() {
+    /**
+     * Starts a run of the position of that name, or of all with null. Returns an error message, or null if it started.
+     */
+    static String start(String positionName) {
         if (phase != null) {
             return "A cloud benchmark is already running";
         }
@@ -127,6 +219,15 @@ final class CloudBenchmark {
         if (!Config.enabled || mc.theWorld == null || !mc.theWorld.provider.isSurfaceWorld()
                 || !mc.gameSettings.shouldRenderClouds()) {
             return "The clouds must be drawn for the benchmark: enable them and stand in a surface world";
+        }
+        List<Position> selected = new ArrayList<>();
+        for (Position position : POSITIONS) {
+            if (positionName == null || position.name.equalsIgnoreCase(positionName)) {
+                selected.add(position);
+            }
+        }
+        if (selected.isEmpty()) {
+            return "No benchmark position " + positionName + ". Positions: " + String.join(", ", positionNames());
         }
         type = CloudTypes.get(TYPE_ID);
         if (type == null) {
@@ -136,7 +237,11 @@ final class CloudBenchmark {
         types.put(TYPE_ID, type);
         CloudRegion region = CloudRegion.centred(TYPE_ID, REGION_SIZE, REGION_SIZE);
         state = new CloudState(Collections.singletonList(region), types, SEED, SOFTNESS, DROP_OFF);
-        cameraFieldY = type.top() / 2.0D * CloudLodLevel.VOXEL_SIZE;
+        positions = selected;
+        positionIndex = 0;
+        runDir = nextRunDir();
+        results = new ArrayList<>();
+        summary = new ArrayList<>();
         saveSettings();
         savedProfiling = GpuTimer.enabled;
         GpuTimer.enabled = true;
@@ -144,7 +249,43 @@ final class CloudBenchmark {
         phase = Phase.ALIGN;
         phaseTicks = 0;
         startMs = System.currentTimeMillis();
+        Path level = varyingClockLevel();
+        if (level != null) {
+            say("Warning: the GPU clock is not fixed (auto), results can vary by 10 to 20 %. To fix it:");
+            say("echo high | sudo tee " + level);
+            say("Afterwards, the same with auto instead of high");
+        }
         return null;
+    }
+
+    /**
+     * The file with the GPU's performance level, if the GPU changes its clock with the load, which makes light scenes
+     * look slower than they are. Known only for amdgpu on Linux; null elsewhere, and with several cards when any of
+     * them is fixed, since which one draws is not known here (if none is, the file of one of them).
+     */
+    private static Path varyingClockLevel() {
+        Path cards = Paths.get("/sys/class/drm");
+        if (!Files.isDirectory(cards)) {
+            return null;
+        }
+        Path varying = null;
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(cards, "card*")) {
+            for (Path card : entries) {
+                // The monitor outputs (card1-DP-1) match too, but do not have the file.
+                Path level = card.resolve("device/power_dpm_force_performance_level");
+                if (!Files.isReadable(level)) {
+                    continue;
+                }
+                if (!"auto".equals(new String(Files.readAllBytes(level), StandardCharsets.UTF_8).trim())) {
+                    return null;
+                }
+                varying = level;
+            }
+        } catch (IOException e) {
+            CloudedHorizons.LOG.warn("Could not read the GPU's performance level", e);
+            return null;
+        }
+        return varying;
     }
 
     /** Called once per unpaused client tick, after the renderer's ticks advanced to {@code tick}. */
@@ -158,22 +299,31 @@ final class CloudBenchmark {
             }
         } else if (phase == Phase.WARMUP) {
             phaseTicks++;
-            if (phaseTicks >= WARMUP_TICKS) {
+            if (phaseTicks >= warmupTicks()) {
                 GpuTimer.startRun();
                 phase = Phase.MEASURE;
                 phaseTicks = 0;
             }
         } else if (phase == Phase.MEASURE) {
             phaseTicks++;
-            if (phaseTicks >= MEASURE_TICKS) {
+            if (phaseTicks >= measureTicks()) {
                 phase = Phase.FINISH;
             }
         }
     }
 
+    private static int warmupTicks() {
+        return positions.get(positionIndex) == REFERENCE ? REFERENCE_WARMUP_TICKS : WARMUP_TICKS;
+    }
+
+    private static int measureTicks() {
+        return positions.get(positionIndex) == REFERENCE ? REFERENCE_MEASURE_TICKS : MEASURE_TICKS;
+    }
+
     /**
-     * Draws a frame of the benchmark offscreen, in place of the world's clouds (the renderer is prepared). After the
-     * measurement, collects the results first, then saves them with this frame as the screenshot and ends the run.
+     * Draws a frame of the benchmark offscreen, in place of the world's clouds (the renderer is prepared). After a
+     * position's measurement, collects its results first, then saves this frame as its screenshot and goes on to the
+     * next position, or ends the run.
      */
     static void frame(double frameTick) {
         List<String> timings = null;
@@ -182,19 +332,20 @@ final class CloudBenchmark {
             GL11.glFinish();
             timings = GpuTimer.finishRun();
         }
+        Position position = positions.get(positionIndex);
         CloudRenderer.renderOffscreen(
                 framebuffer,
                 WIDTH,
                 HEIGHT,
                 FOV,
-                CAMERA_X,
-                cameraFieldY,
-                CAMERA_Z,
-                CAMERA_YAW,
-                CAMERA_PITCH,
+                position.x,
+                position.y - CLOUD_BOTTOM_Y,
+                position.z,
+                position.yaw,
+                position.pitch,
                 frameTick);
         if (timings != null) {
-            finish(timings);
+            finishPosition(position, timings);
         }
     }
 
@@ -214,26 +365,61 @@ final class CloudBenchmark {
         CloudedHorizons.LOG.info("Cloud benchmark cancelled: the world was left");
     }
 
-    /** Saves the results and the screenshot, restores the settings and frees the framebuffer. */
-    private static void finish(List<String> timings) {
-        BufferedImage image = readImage();
+    /** Saves the position's screenshot, notes its results and goes on to the next position, or ends the run. */
+    private static void finishPosition(Position position, List<String> timings) {
+        // Numbered as in POSITIONS, also when only one position runs.
+        String name = String.format("%02d-%s", POSITIONS.indexOf(position), position.name);
+        try {
+            Files.createDirectories(runDir.toPath());
+            ImageIO.write(readImage(), "png", new File(runDir, name + ".png"));
+        } catch (IOException e) {
+            CloudedHorizons.LOG.error("Could not save the cloud benchmark's screenshot " + name, e);
+        }
+        double voxel = CloudLodLevel.VOXEL_SIZE;
+        results.add("== " + name + " ==");
+        results.add("Camera in voxels: x " + position.x / voxel + ", z " + position.z / voxel + ", "
+                + (position.y - CLOUD_BOTTOM_Y) / voxel + " above the field bottom (world Y " + position.y + "), yaw "
+                + position.yaw + ", pitch " + position.pitch);
+        results.add("Ticks: " + warmupTicks() + " warm-up, " + measureTicks() + " measured");
+        results.add(CloudRenderer.faceLine());
+        results.addAll(timings);
+        results.add("");
+        String line = String.format(
+                "%-22s %6.1f M faces %8.3f ms per frame %8.3f ms per tick",
+                name,
+                CloudRenderer.faces() / 1e6D,
+                GpuTimer.runFrameMs(),
+                GpuTimer.runTickMs());
+        summary.add(line);
+        say("Cloud benchmark " + (positionIndex + 1) + "/" + positions.size() + ": " + line.replaceAll(" +", " "));
+        if (positionIndex + 1 < positions.size()) {
+            positionIndex++;
+            phase = Phase.ALIGN;
+            phaseTicks = 0;
+        } else {
+            finish();
+        }
+    }
+
+    /** Ends the run: restores the settings, frees the framebuffer and saves the results. */
+    private static void finish() {
         phase = null;
         restoreSettings();
         GpuTimer.enabled = savedProfiling;
         deleteFramebuffer();
         CloudRenderer.benchmarkEnded();
-        File dir = nextRunDir();
-        String message;
         try {
-            Files.createDirectories(dir.toPath());
-            Files.write(new File(dir, "profile.txt").toPath(), report(timings), StandardCharsets.UTF_8);
-            ImageIO.write(image, "png", new File(dir, "screenshot.png"));
-            String totals = timings.get(timings.size() - 1);
-            message = "Cloud benchmark saved to cloudbenchmarks/" + dir.getName() + ": " + totals;
+            Files.createDirectories(runDir.toPath());
+            Files.write(new File(runDir, "profile.txt").toPath(), report(), StandardCharsets.UTF_8);
+            say("Cloud benchmark saved to cloudbenchmarks/" + runDir.getName());
         } catch (IOException e) {
-            CloudedHorizons.LOG.error("Could not save the cloud benchmark to " + dir, e);
-            message = "Could not save the cloud benchmark, see the log";
+            CloudedHorizons.LOG.error("Could not save the cloud benchmark to " + runDir, e);
+            say("Could not save the cloud benchmark, see the log");
         }
+    }
+
+    /** Logs a message and shows it in chat. */
+    private static void say(String message) {
         CloudedHorizons.LOG.info(message);
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.thePlayer != null) {
@@ -241,8 +427,8 @@ final class CloudBenchmark {
         }
     }
 
-    /** The report: when and on what it ran, the settings and the camera, memory, faces and the GPU times. */
-    private static List<String> report(List<String> timings) {
+    /** The report: when and on what it ran, the settings, memory, the summary, then every position's results. */
+    private static List<String> report() {
         List<String> lines = new ArrayList<>();
         lines.add("Clouded Horizons cloud benchmark");
         lines.add("Date: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(startMs)));
@@ -252,21 +438,19 @@ final class CloudBenchmark {
         lines.add("");
         lines.add("Image: " + WIDTH + " x " + HEIGHT + ", FOV " + FOV);
         lines.add("Translucent at half resolution: " + (Config.halfResolutionTranslucent ? "yes" : "no"));
-        double voxel = CloudLodLevel.VOXEL_SIZE;
-        lines.add("Camera in voxels: x " + CAMERA_X / voxel + ", z " + CAMERA_Z / voxel + ", " + cameraFieldY / voxel
-                + " above the field bottom, yaw " + CAMERA_YAW + ", pitch " + CAMERA_PITCH);
+        lines.add("Occlusion culling: " + (Config.occlusionCulling ? "yes" : "no"));
         lines.add("Settings: lodSize " + LOD_SIZE + ", renderDistance " + RENDER_DISTANCE + ", lodBlend " + LOD_BLEND
                 + ", distanceFade " + DISTANCE_FADE + ", interpolationTicks " + INTERPOLATION_TICKS
                 + ", ticksBetweenMeshes " + CloudRenderer.ticksBetweenMeshes() + ", softness " + SOFTNESS + ", dropOff "
                 + DROP_OFF + ", seed " + SEED + ", morphSpeed " + MORPH_SPEED + ", frustumCulling true");
-        lines.add("Region: " + REGION_SIZE + " x " + REGION_SIZE + " units, centred on the origin, standing");
-        lines.add("Ticks: " + WARMUP_TICKS + " warm-up, " + MEASURE_TICKS + " measured");
+        lines.add("Region: " + REGION_SIZE + " x " + REGION_SIZE + " voxels, centred on the origin, standing");
         lines.add("");
         lines.addAll(CloudRenderer.memoryLines());
-        lines.add(CloudRenderer.faceLine());
         lines.add("");
-        lines.addAll(timings);
+        lines.add("Summary:");
+        lines.addAll(summary);
         lines.add("");
+        lines.addAll(results);
         lines.add("Type:");
         lines.add(type.toJson());
         return lines;

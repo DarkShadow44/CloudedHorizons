@@ -83,6 +83,11 @@ public final class Config {
      * directly, to compare.
      */
     public static boolean halfResolutionTranslucent = true;
+    /**
+     * Debug: skip the translucent faces hidden behind the opaque faces and the terrain (occlusion culling, see
+     * CloudOcclusion); off draws them, to compare.
+     */
+    public static boolean occlusionCulling = true;
     /** Seed of the clouds: the same seed, morph time and position always give the same clouds. */
     public static int seed = 0;
     /** Id of the cloud type the clouds use ({@link CloudTypes}). */
@@ -123,6 +128,7 @@ public final class Config {
             lodCentreOrigin = lodCentreOriginProperty().getBoolean();
             frustumCulling = frustumCullingProperty().getBoolean();
             halfResolutionTranslucent = halfResolutionTranslucentProperty().getBoolean();
+            occlusionCulling = occlusionCullingProperty().getBoolean();
             seed = seedProperty().getInt();
             // The game directory is the config directory's parent.
             CloudTypes.load(new File(configFile.getParentFile().getParentFile(), "cloudtypes"));
@@ -179,6 +185,7 @@ public final class Config {
         lodCentreOriginProperty().set(lodCentreOrigin);
         frustumCullingProperty().set(frustumCulling);
         halfResolutionTranslucentProperty().set(halfResolutionTranslucent);
+        occlusionCullingProperty().set(occlusionCulling);
         seedProperty().set(seed);
         cloudTypeProperty().set(cloudTypeId);
         configuration.save();
@@ -313,6 +320,14 @@ public final class Config {
                 "frustumCulling",
                 true,
                 "Debug: skip the clouds outside the view. False draws everything, to compare.");
+    }
+
+    private static Property occlusionCullingProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "occlusionCulling",
+                true,
+                "Debug: skip the translucent clouds hidden behind opaque ones and the terrain. False draws them.");
     }
 
     private static Property halfResolutionTranslucentProperty() {

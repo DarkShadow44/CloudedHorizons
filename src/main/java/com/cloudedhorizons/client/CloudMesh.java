@@ -355,6 +355,11 @@ final class CloudMesh {
         }
     }
 
+    /** The number of faces the last reported build asked for; -1 before the first. */
+    long faces() {
+        return lastFaces;
+    }
+
     /** The faces the last reported build asked for, for the benchmark's report. */
     String faceLine() {
         if (lastFaces < 0L) {
@@ -490,8 +495,12 @@ final class CloudMesh {
 
         // Translucent faces: back to front (see order.comp), alpha blending, tested against the terrain and the opaque
         // faces but not writing depth.
+        // The depth pyramid for occlusion culling, from the terrain and the opaque faces now in the depth buffer.
+        CloudRenderer.OCCLUSION_TIMER.begin();
+        boolean occlusion = CloudOcclusion.build();
+        CloudRenderer.OCCLUSION_TIMER.end();
         CloudRenderer.ORDER_TIMER.begin();
-        writeOrderedCommands(cameraX, fieldY, cameraZ);
+        writeOrderedCommands(cameraX, fieldY, cameraZ, occlusion);
         CloudRenderer.ORDER_TIMER.end();
         GL20.glUseProgram(drawProgram);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
@@ -624,9 +633,14 @@ final class CloudMesh {
 
     /**
      * Writes the translucent draw commands in back-to-front order for the camera (see order.comp), level by level,
-     * the coarsest level's at the start.
+     * the coarsest level's at the start; with {@code occlusion}, trimmed by the depth pyramid ({@link CloudOcclusion}).
      */
-    private void writeOrderedCommands(double cameraX, double fieldY, double cameraZ) {
+    private void writeOrderedCommands(double cameraX, double fieldY, double cameraZ, boolean occlusion) {
+        if (occlusion) {
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + CloudOcclusion.TEXTURE_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, CloudOcclusion.pyramidTexture());
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        }
         // The faces stay bound at 0 from {@link #draw}.
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, drawBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, orderedBuffer);
@@ -648,6 +662,12 @@ final class CloudMesh {
                     MathHelper.floor_double(fieldY / level.voxelSize),
                     MathHelper.floor_double((cameraZ - level.originZ) / level.voxelSize));
             GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uCull"), Config.frustumCulling ? 1 : 0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uOcclusion"), occlusion ? 1 : 0);
+            GL20.glUniform1i(GL20.glGetUniformLocation(orderProgram, "uHiZLevels"), CloudOcclusion.levels());
+            GL20.glUniform2i(
+                    GL20.glGetUniformLocation(orderProgram, "uHiZViewport"),
+                    CloudOcclusion.width(),
+                    CloudOcclusion.height());
             GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(orderProgram, "uProj"), false, PROJECTION);
             GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(orderProgram, "uView"), false, MODELVIEW);
             GL20.glUniform3f(
@@ -662,6 +682,11 @@ final class CloudMesh {
         }
         if (compact) {
             compactOrderedCommands();
+        }
+        if (occlusion) {
+            GL13.glActiveTexture(GL13.GL_TEXTURE0 + CloudOcclusion.TEXTURE_UNIT);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
         }
         // The commands are read by the indirect draw, the mirror values as a vertex attribute.
         GL42.glMemoryBarrier(GL42.GL_COMMAND_BARRIER_BIT | GL42.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);

@@ -421,6 +421,7 @@ public final class CloudConfigScreen extends CustomModularScreen {
         addCentreRow(global);
         addCullingRow(global);
         addHalfResolutionRow(global);
+        addOcclusionRow(global);
         return panel;
     }
 
@@ -1000,6 +1001,17 @@ public final class CloudConfigScreen extends CustomModularScreen {
         String label = Config.frustumCulling ? "on" : "off";
         column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
             Config.frustumCulling = !Config.frustumCulling;
+            dirty = true;
+        }).top(top).left(FIELD_LEFT));
+    }
+
+    /** Debug switch: occlusion culling of the clouds ({@link Config#occlusionCulling}), to compare with it off. */
+    private void addOcclusionRow(Column column) {
+        int top = column.nextRow();
+        column.widget.child(IKey.str("Occlusion").asWidget().top(top + 4).left(LABEL_LEFT));
+        String label = Config.occlusionCulling ? "on" : "off";
+        column.widget.child(button(label, NOISE_BUTTON_WIDTH, () -> {
+            Config.occlusionCulling = !Config.occlusionCulling;
             dirty = true;
         }).top(top).left(FIELD_LEFT));
     }

@@ -89,18 +89,26 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     recreated, and replies with the total. Per level: the voxel texture, the noise snapshots and the two
     region maps; for the mesh: the face buffer and the commands and order. Computed from the sizes,
     not queried from the driver.
-  - `benchmark` runs `client/CloudBenchmark`, a reproducible measurement, about 15 seconds.
+  - `benchmark` runs `client/CloudBenchmark`, a reproducible measurement, about 3 minutes.
+    `benchmark <position>` measures only one camera position.
     - One standing 6720 x 6720 unit region of the saved type `cumulonimbus`; the report holds its JSON, so a changed
       type shows when comparing runs.
     - Fixed settings, changed in memory only and restored after the run: LOD size 32, render distance 1680, softness
       0.1, drop-off 32, interpolation ticks 40, morph speed 1, seed 0, frustum culling on.
-    - Drawn offscreen at 1920 x 1080 (`CloudRenderer.renderOffscreen`) from a fixed camera: 16 units outside the
-      region's west edge, halfway up the type, looking east into it. The levels follow that camera, and the world's
-      clouds are not drawn meanwhile.
-    - It waits for a tick on the snapshot grid and restarts the morph time there, so every run sees the same clouds.
-      80 ticks of warm-up, then 200 measured ticks (whole snapshot intervals) with the `GpuTimer`s' run totals.
-    - Saves `profile.txt` (GPU, settings, camera, memory, faces, every section's average and maximum, the totals) and
-      `screenshot.png` into `cloudbenchmarks/<run>` in the game directory, numbered 001, 002, ...
+    - Drawn offscreen at 1920 x 1080 (`CloudRenderer.renderOffscreen`) from 21 fixed cameras in turn. The levels
+      follow the current one, and the world's clouds are not drawn meanwhile.
+    - The first camera, `reference`, is a worst case no player sees: 16 voxels outside the region's west edge, 128
+      voxels up, looking east into it. It is the only camera of the results before the others were added.
+    - The other 20 are where a player would be, at world Y 100 to 250 with the field bottom at 160: outside the
+      region, at its edge, under it and in the lowest voxels, in several directions and pitches.
+    - Each position waits for a tick on the snapshot grid and restarts the morph time there, so every run sees the
+      same clouds. Then 40 ticks of warm-up and 80 measured ticks (whole snapshot intervals) with the `GpuTimer`s' run
+      totals. The reference keeps its earlier 80 and 200 ticks.
+    - Warns in chat when the GPU clock is not fixed, with the command to fix it (amdgpu on Linux only, from its
+      performance level in `/sys`).
+    - Saves `profile.txt` (GPU, settings, memory, a summary line per position, then per position the camera, faces,
+      every section's average and maximum, the totals) and a screenshot per position (`NN-name.png`)
+      into `cloudbenchmarks/<run>` in the game directory, numbered 001, 002, ...
 - `mixin/MixinEntityPlayerSP` is a development hack. It scales the creative flight rise/sink impulse (vanilla 0.15
   per tick) by `flySpeed / 0.05`, so flight speed also affects vertical motion.
 
@@ -133,6 +141,8 @@ Global settings:
   region a client draws on a server without the mod (32..8192, default 1024). See Rendering.
 - `clouds.lodCentreOrigin`: debug setting that fixes the LOD levels at the world origin (default false).
 - `clouds.frustumCulling`: debug setting for frustum culling (default true). False draws everything, to compare.
+- `clouds.occlusionCulling`: debug setting for occlusion culling of the translucent faces (default true). False
+  draws them all, to compare. See Rendering.
 - `clouds.halfResolutionTranslucent`: debug setting, the translucent faces at half resolution (default true). False
   draws them at full resolution, to compare. See Rendering.
 - `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
@@ -510,7 +520,7 @@ Back faces are not meshed (`uCullBackFaces`, about half the faces):
 - Faces whose plane is within a margin of the camera are kept on both sides: a level-0 voxel (the rebuild distance),
   4 blocks for the third-person camera, twice a tick's motion, and the moving regions' displacement margin.
 - `CloudRenderer` rebuilds when that camera moves a level-0 voxel along any axis (`meshCullCamera`). The benchmark
-  uses its fixed camera. The config preview orbits without remeshing, so it keeps all faces.
+  uses its current camera. The config preview orbits without remeshing, so it keeps all faces.
 
 The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage has two kinds of lists:
 
@@ -575,6 +585,16 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   a straight line of voxels and the frustum is convex, so that is one interval of X. A binary search of the row's
   faces gives the faces at its ends; both of the row's commands are only trimmed, so the order stays the same.
 - Both tests are conservative: a box is only dropped when it is entirely behind one plane.
+- Occlusion (`Config.occlusionCulling`, on by default): after the opaque draw, `client/CloudOcclusion` blits the
+  scene's depth (terrain and opaque faces) into a texture of the same format and `hiz.comp` reduces it into a depth
+  pyramid: level 0 is half the viewport, each texel the farthest depth of the texels below it.
+  - `order.comp` then trims each half of a row from its far end (away from the camera's X) by the longest stretch
+    whose box, widened like for the frustum, lies behind the pyramid: the level where the box covers at most 2 x 2
+    texels, nearest box depth against their farthest depth. A binary search, to within 4 voxels.
+  - Only the far ends can go, not a hole in the middle: each half is one contiguous command. Whole rows go when both
+    halves are hidden.
+  - The GPU pays per submitted triangle even when the depth test rejects all its pixels (Measurements), so the faces
+    must be dropped from the commands. Its own timer: "occlusion depth".
 - Both widen the boxes along X and Z by how far moving regions can displace their faces
   (`CloudLodLevel.displacementMargin`: half a voxel plus two ticks of the fastest region's motion; `uMargin`).
 
@@ -792,6 +812,19 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
     but every section, the draws included, took about 9 % longer (likely the GPU clocking down with less load), so
     the GPU time per second only fell from 766 to 671 ms. For comparable runs, fix the GPU clock while measuring
     (amdgpu: `power_dpm_force_performance_level` set to `high`).
+  - Occlusion culling on against off, the same build on top of 46358e9: translucent faces 7.63 to 6.62 ms, for
+    0.04 ms of depth copy and pyramid; the order pass stays at 0.52 ms. Most of the benchmark's translucent faces lie
+    in the shell in front of the opaque core, and translucent layers do not occlude. Meshing varied by 20 % between
+    the two runs without being touched: fix the GPU clock for such comparisons.
+  - Occlusion culling on against off from all 21 cameras, GPU clock fixed, on top of 46358e9:
+    - The average of the 20 player cameras: 6.92 to 4.35 ms per frame. The reference: 10.54 to 8.51 ms.
+    - Under and inside the clouds it saves most: `under-up-10` 12.57 to 4.96 ms, `inside-up-30` 11.48 to 1.35 ms.
+    - At the edge about a fifth: `edge-up-20` 11.95 to 9.37 ms. From outside at most 8 %.
+    - The slowest camera is `under-up-35`: 15.36 to 10.11 ms.
+    - The screenshots are identical, pixel for pixel. Before the pyramid's texels were looked up by halving the pixel
+      (`hiZTexel` in `order.comp`), silhouettes lost their soft edge in places: the levels' sizes round down.
+    - Under the clouds the mesh takes about 14 ms per tick with `ticksBetweenMeshes` 1, so about 28 ms per mesh run:
+      longer than a frame at 60 frames per second.
 
 ## Code conventions
 

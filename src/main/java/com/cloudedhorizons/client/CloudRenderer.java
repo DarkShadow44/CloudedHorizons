@@ -161,6 +161,7 @@ public final class CloudRenderer {
     static final GpuTimer MESH_SCAN_TIMER = new GpuTimer("mesh scan", false);
     static final GpuTimer MESH_WRITE_TIMER = new GpuTimer("mesh write", false);
     static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces", true);
+    static final GpuTimer OCCLUSION_TIMER = new GpuTimer("occlusion depth", true);
     static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order", true);
     static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces", true);
 
@@ -248,6 +249,11 @@ public final class CloudRenderer {
     /** The faces the last mesh build asked for (see {@link CloudMesh#faceLine}). */
     static String faceLine() {
         return mesh == null ? "Cloud faces: no mesh yet" : mesh.faceLine();
+    }
+
+    /** The number of faces the last mesh build asked for; -1 if none was reported yet. */
+    static long faces() {
+        return mesh == null ? -1L : mesh.faces();
     }
 
     static String megabytes(long bytes) {
@@ -360,8 +366,8 @@ public final class CloudRenderer {
         double followX = centred ? 0.0D : camera.posX;
         double followZ = centred ? 0.0D : camera.posZ;
         if (CloudBenchmark.active()) {
-            followX = CloudBenchmark.CAMERA_X;
-            followZ = CloudBenchmark.CAMERA_Z;
+            followX = CloudBenchmark.cameraX();
+            followZ = CloudBenchmark.cameraZ();
         }
         boolean voxelsChanged = false;
         setBlendBands();
@@ -374,8 +380,8 @@ public final class CloudRenderer {
         double[] cullCamera = null;
         double cullMargin = CloudLodLevel.VOXEL_SIZE;
         if (CloudBenchmark.active()) {
-            cullCamera = new double[] { CloudBenchmark.CAMERA_X, CloudBenchmark.cameraFieldY(),
-                    CloudBenchmark.CAMERA_Z };
+            cullCamera = new double[] { CloudBenchmark.cameraX(), CloudBenchmark.cameraFieldY(),
+                    CloudBenchmark.cameraZ() };
         } else if (!previewing() && mc.theWorld != null && camera != null) {
             cullCamera = new double[] { camera.posX, camera.posY - Config.cloudHeight, camera.posZ };
             // Until the next build the tick position moves up to a voxel, and the drawn camera lags it by up to a

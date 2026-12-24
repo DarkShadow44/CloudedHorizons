@@ -22,6 +22,13 @@
 // boxes and the frustum is convex, so that stretch is one interval: each plane (as in CloudMesh.frustumPlanes,
 // without the far plane) keeps the voxels on one side of an X. A binary search of the row's faces gives the faces at
 // the interval's ends, so both of the row's commands are only trimmed; the order inside stays the same.
+//
+// Occlusion culling (uOcclusion): each half of a row is also trimmed from its far end by the longest stretch that is
+// hidden behind the opaque faces and the terrain, by the depth pyramid CloudOcclusion builds after the opaque draw
+// (each texel the farthest depth of the ones below it). A stretch is hidden when its box, widened like for the
+// frustum, lies behind the pyramid's texels it covers on screen. Only the far ends can go, a hole in the middle
+// cannot: each half is one contiguous command. The GPU pays per submitted triangle even when the depth test rejects
+// all its pixels, so this is what saves the time.
 
 layout(local_size_x = 64) in;
 
@@ -58,6 +65,77 @@ uniform mat4 uView;
 uniform vec3 uOrigin;       // the level's minimum corner relative to the camera, in blocks (like mesh.vsh's positions)
 uniform float uVoxelSize;   // the level's voxel size in blocks
 uniform float uMargin;      // how far moving regions displace their faces, in the level's voxels (see mesh.vsh)
+uniform bool uOcclusion;    // occlusion culling (Config.occlusionCulling)
+layout(binding = 3) uniform sampler2D uHiZ; // the depth pyramid (CloudOcclusion), level 0 half the viewport
+uniform int uHiZLevels;
+uniform ivec2 uHiZViewport; // the viewport's size in pixels the pyramid was built from
+
+// The pyramid's texel that covers a pixel. Halved per level like hiz.comp builds it, the last texel taking the rest of
+// an odd size: scaling the position to the level's size instead would hit a neighbour, since sizes round down.
+ivec2 hiZTexel(ivec2 pixel, int level) {
+    return min(pixel >> (level + 1), textureSize(uHiZ, level) - 1);
+}
+
+// Whether the voxels [x0, x1) of the row at layer y and z lie behind the depth pyramid.
+bool stretchHidden(int x0, int x1, int y, int z, mat4 viewProj) {
+    vec3 low = uOrigin + vec3(float(x0) - uMargin, float(y), float(z) - uMargin) * uVoxelSize;
+    vec3 high = uOrigin + vec3(float(x1) + uMargin, float(y + 1), float(z + 1) + uMargin) * uVoxelSize;
+    vec2 uvMin = vec2(1.0);
+    vec2 uvMax = vec2(0.0);
+    float nearest = 1.0;
+    for (int i = 0; i < 8; i++) {
+        vec3 corner = mix(low, high, vec3(i & 1, (i >> 1) & 1, (i >> 2) & 1));
+        vec4 clip = viewProj * vec4(corner, 1.0);
+        // A box reaching behind the camera covers the whole view.
+        if (clip.w <= 0.0) return false;
+        vec3 ndc = clip.xyz / clip.w;
+        uvMin = min(uvMin, ndc.xy * 0.5 + 0.5);
+        uvMax = max(uvMax, ndc.xy * 0.5 + 0.5);
+        nearest = min(nearest, ndc.z * 0.5 + 0.5);
+    }
+    uvMin = clamp(uvMin, 0.0, 1.0);
+    uvMax = clamp(uvMax, 0.0, 1.0);
+    // The level where the box covers at most 2 x 2 texels.
+    vec2 size = (uvMax - uvMin) * vec2(textureSize(uHiZ, 0));
+    int level = clamp(int(ceil(log2(max(max(size.x, size.y), 1.0)))), 0, uHiZLevels - 1);
+    ivec2 pixelMin = min(ivec2(uvMin * vec2(uHiZViewport)), uHiZViewport - 1);
+    ivec2 pixelMax = min(ivec2(uvMax * vec2(uHiZViewport)), uHiZViewport - 1);
+    ivec2 a = hiZTexel(pixelMin, level);
+    ivec2 b = hiZTexel(pixelMax, level);
+    while ((b.x - a.x > 1 || b.y - a.y > 1) && level < uHiZLevels - 1) {
+        level++;
+        a = hiZTexel(pixelMin, level);
+        b = hiZTexel(pixelMax, level);
+    }
+    float farthest = 0.0;
+    for (int ty = a.y; ty <= b.y; ty++) {
+        for (int tx = a.x; tx <= b.x; tx++) {
+            farthest = max(farthest, texelFetch(uHiZ, ivec2(tx, ty), level).r);
+        }
+    }
+    return nearest > farthest;
+}
+
+// How many voxels of [x0, x1) are hidden from its far end on (low X if lowFar, else high X): a binary search for the
+// longest hidden stretch, to within 4 voxels.
+int hiddenFromFarEnd(int x0, int x1, int y, int z, bool lowFar, mat4 viewProj) {
+    int voxels = x1 - x0;
+    if (voxels <= 0) return 0;
+    if (stretchHidden(x0, x1, y, z, viewProj)) return voxels;
+    int hidden = 0;       // known hidden
+    int visible = voxels; // known not hidden
+    while (visible - hidden > 4) {
+        int middle = (hidden + visible) / 2;
+        bool middleHidden = lowFar ? stretchHidden(x0, x0 + middle, y, z, viewProj)
+                                   : stretchHidden(x1 - middle, x1, y, z, viewProj);
+        if (middleHidden) {
+            hidden = middle;
+        } else {
+            visible = middle;
+        }
+    }
+    return hidden;
+}
 
 // The voxels [x0, x1) of the row at layer y and z that can be in the view frustum; may be empty (x0 >= x1). Each voxel
 // counts as uMargin voxels wider along X and Z, since moving regions displace their faces by up to that.
@@ -133,19 +211,28 @@ void main() {
     Command list = commands[uRowCommandBase + row];
     uint first = list.first / 6u;
     uint count = list.count / 6u;
-    // The faces to draw: those of the visible voxels, [start, end) in the row's list.
-    uint start = 0u;
-    uint end = count;
+    // The visible voxels [low, high), split at the camera's X into the half drawn forward and the one drawn reversed.
+    int low = 0;
+    int high = SIZE;
     if (uCull && count > 0u) {
         ivec2 range = visibleRange(y, z);
-        if (range.x >= range.y) {
-            end = 0u;
-        } else {
-            start = facesBefore(first, count, range.x);
-            end = facesBefore(first, count, range.y);
-        }
+        low = range.x;
+        high = range.y;
     }
-    // Faces of the voxels before the camera's X.
+    int cameraX = clamp(uCameraVoxel.x, low, max(low, high));
+    if (uOcclusion && count > 0u && low < high) {
+        // Each half's far end is away from the camera's X.
+        mat4 viewProj = uProj * uView;
+        low += hiddenFromFarEnd(low, cameraX, y, z, true, viewProj);
+        high -= hiddenFromFarEnd(cameraX, high, y, z, false, viewProj);
+    }
+    // The faces to draw, [start, end) in the row's list, and those of the voxels before the camera's X.
+    uint start = 0u;
+    uint end = 0u;
+    if (low < high) {
+        start = facesBefore(first, count, low);
+        end = facesBefore(first, count, high);
+    }
     uint split = clamp(facesBefore(first, count, uCameraVoxel.x), start, end);
 
     ordered[slot] = Command((split - start) * 6u, 1u, (first + start) * 6u, uint(slot + 1));

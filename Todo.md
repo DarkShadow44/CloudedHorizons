@@ -96,12 +96,6 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
   benchmark at half its size (960 x 540): the draw should fall to about a quarter. Then:
   - Fewer translucent layers (below) means less overdraw.
   - Draw the translucent faces into a smaller buffer and scale it up when compositing: softer edges.
-- [ ] Occlusion: drop the translucent row stretches hidden behind opaque faces and terrain before the draw.
-  - A depth pyramid (Hi-Z, the farthest depth of 2 x 2 texels per level) after the opaque draw, from a sampleable
-    copy of the scene's depth (the half-resolution pass already blits it).
-  - `order.comp` tests row stretches against it: whole rows and the far end of a row can go, a hole in the middle
-    cannot (two contiguous commands per row).
-  - Depends on the scene: much with a large opaque core, little for thin translucent clouds.
 - [ ] Count and write share their neighbour tests (mesh write 9.0 + count 3.4 ms per tick, every tick while the
   clouds morph). The write pass repeats the count pass's voxel and neighbour reads.
   - The count pass stores each voxel's face mask (1 byte per voxel), the write pass reads it instead.

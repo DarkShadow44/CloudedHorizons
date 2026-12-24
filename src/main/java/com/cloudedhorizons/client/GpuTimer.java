@@ -42,6 +42,9 @@ final class GpuTimer {
     private static int runFrames;
     private static int runTicks;
     private static long runStartMs;
+    /** The totals of the last finished run, in milliseconds. */
+    private static double runFrameMs;
+    private static double runTickMs;
 
     private final String name;
     /** Whether the section runs per frame (drawing) or per tick (the field and meshing), for the totals. */
@@ -131,11 +134,13 @@ final class GpuTimer {
             }
         }
         runActive = false;
+        runFrameMs = runFrames > 0 ? frameNanos / 1e6 / runFrames : 0.0D;
+        runTickMs = runTicks > 0 ? tickNanos / 1e6 / runTicks : 0.0D;
         lines.add(
-                String.format("%.3f", runFrames > 0 ? frameNanos / 1e6 / runFrames : 0.0D) + " ms per frame ("
+                String.format("%.3f", runFrameMs) + " ms per frame ("
                         + runFrames
                         + " frames), "
-                        + String.format("%.3f", runTicks > 0 ? tickNanos / 1e6 / runTicks : 0.0D)
+                        + String.format("%.3f", runTickMs)
                         + " ms per tick ("
                         + runTicks
                         + " ticks), "
@@ -144,6 +149,16 @@ final class GpuTimer {
                         + String.format("%.1f", seconds)
                         + " s");
         return lines;
+    }
+
+    /** The last finished run's drawing time per frame in milliseconds. */
+    static double runFrameMs() {
+        return runFrameMs;
+    }
+
+    /** The last finished run's field and meshing time per tick in milliseconds. */
+    static double runTickMs() {
+        return runTickMs;
     }
 
     /**

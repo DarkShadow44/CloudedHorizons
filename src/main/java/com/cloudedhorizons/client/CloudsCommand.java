@@ -23,8 +23,8 @@ import com.cloudedhorizons.Config;
  */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | profile | preview | benchmark | spawn | info | remove | morph | speed | seed>";
-    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile | preview | benchmark>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | profile | preview | benchmark [position] | spawn | info | remove | morph | speed | seed>";
+    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile | preview | benchmark [position]>";
 
     @Override
     public String getCommandName() {
@@ -109,10 +109,14 @@ public final class CloudsCommand extends CommandBase {
             } else {
                 reply(sender, "Preview off");
             }
-        } else if ("benchmark".equalsIgnoreCase(args[0]) && args.length == 1) {
-            // Measures a fixed scene offscreen and saves the results and a screenshot (see CloudBenchmark).
-            String error = CloudBenchmark.start();
-            reply(sender, error != null ? error : "Cloud benchmark started, about 15 seconds: keep the game unpaused");
+        } else if ("benchmark".equalsIgnoreCase(args[0])) {
+            // Measures a fixed scene offscreen, from all camera positions or the given one, and saves the results and
+            // screenshots (see CloudBenchmark).
+            String error = CloudBenchmark.start(args.length == 2 ? args[1] : null);
+            String duration = args.length == 2 ? "up to 20 seconds" : "about 3 minutes";
+            reply(
+                    sender,
+                    error != null ? error : "Cloud benchmark started, " + duration + ": keep the game unpaused");
         } else {
             throw new WrongUsageException(LOCAL_USAGE);
         }
@@ -143,6 +147,9 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
+        if (args.length == 2 && "benchmark".equalsIgnoreCase(args[0])) {
+            return getListOfStringsMatchingLastWord(args, CloudBenchmark.positionNames());
+        }
         if (args.length != 1) {
             return null;
         }
