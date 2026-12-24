@@ -433,6 +433,7 @@ final class CloudBenchmark {
         lines.add("Image: " + WIDTH + " x " + HEIGHT + ", FOV " + FOV);
         lines.add("Translucent at half resolution: " + (Config.halfResolutionTranslucent ? "yes" : "no"));
         lines.add("Occlusion culling: " + (Config.occlusionCulling ? "yes" : "no"));
+        lines.add("Shell thickness: " + Config.shellThickness + " voxels (0 = no limit)");
         lines.add("Settings: lodSize " + LOD_SIZE + ", renderDistance " + RENDER_DISTANCE + ", lodBlend " + LOD_BLEND
                 + ", distanceFade " + DISTANCE_FADE + ", ticksBetweenMeshes " + CloudRenderer.ticksBetweenMeshes()
                 + ", softness " + SOFTNESS + ", dropOff " + DROP_OFF + ", seed " + SEED

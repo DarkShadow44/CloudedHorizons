@@ -54,6 +54,8 @@ public final class CloudConfigScreen extends CustomModularScreen {
     private static final double MIN_SOFTNESS = 0.0D;
     private static final double MAX_SOFTNESS = 1.0D;
     private static final double SLIDER_MAX_SOFTNESS = 0.5D;
+    /** The text field accepts up to {@link Config#MAX_SHELL_THICKNESS}. */
+    private static final double SLIDER_MAX_SHELL_THICKNESS = 16.0D;
     /** Cloud height limits in world Y. */
     private static final double MIN_HEIGHT = -64.0D;
     private static final double MAX_HEIGHT = 1000.0D;
@@ -299,6 +301,19 @@ public final class CloudConfigScreen extends CustomModularScreen {
                 "Softness",
                 doubleField(() -> Config.softness, this::setSoftness, MIN_SOFTNESS, MAX_SOFTNESS),
                 slider(MIN_SOFTNESS, SLIDER_MAX_SOFTNESS, () -> Config.softness, v -> setSoftness(round2(v))));
+        addRow(
+                global,
+                "Shell",
+                doubleField(
+                        () -> Config.shellThickness,
+                        this::setShellThickness,
+                        Config.MIN_SHELL_THICKNESS,
+                        Config.MAX_SHELL_THICKNESS),
+                slider(
+                        Config.MIN_SHELL_THICKNESS,
+                        SLIDER_MAX_SHELL_THICKNESS,
+                        () -> Config.shellThickness,
+                        this::setShellThickness));
         addRow(
                 global,
                 "Distance",
@@ -880,6 +895,12 @@ public final class CloudConfigScreen extends CustomModularScreen {
 
     private void setSoftness(double softness) {
         Config.softness = softness;
+        CloudRenderer.fieldChanged();
+        dirty = true;
+    }
+
+    private void setShellThickness(double shellThickness) {
+        Config.shellThickness = (int) Math.round(shellThickness);
         CloudRenderer.fieldChanged();
         dirty = true;
     }

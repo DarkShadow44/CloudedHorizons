@@ -119,7 +119,9 @@ settings and cloud type back to disk.
 Global settings:
 
 - `clouds.height`: world Y of the cloud field's bottom.
-- `clouds.softness`: width of the translucent shell.
+- `clouds.softness`: width of the translucent shell, in noise.
+- `clouds.shellThickness`: about the thickest that shell gets, in whole voxels (0..64, default 3), a client setting.
+  Zero means no limit. See Generation.
 - `clouds.morphSpeed`: morph rate. Speed 1 means 0.05 noise-time units per second of game time; 0 stops morphing.
   Default: 1. `/clouds morph` also sets it.
 - `clouds.regionSpeed`: how fast the cloud regions move and age. 1 means at their own speed and lifetime; 0 keeps them
@@ -227,7 +229,7 @@ The cloud settings column:
 
 The global settings column has three groups, each under a title:
 
-- Base: height ("Cloud Y"), softness, and render distance ("Distance").
+- Base: height ("Cloud Y"), softness, shell thickness ("Shell"), and render distance ("Distance").
 - Expert: remesh ticks ("Mesh skip"), LOD size, LOD blend, distance fade ("Dist. fade"), and
   drop-off.
 - Debug: region size ("Size X", "Size Z", and a temporary "Radius" control that sets both to twice its value; the
@@ -244,6 +246,9 @@ from the GUI transform. It shows a noon plains sky (0x78A7FF), white clouds, and
 coordinates, the centre of the part of its field the coarsest level covers. Only cloud settings affect the
 preview; world colours do not, and global cloud height does not move it. Drag to orbit and scroll to zoom from 8 to
 8192 voxels. The camera position survives screen reopenings.
+
+The preview turns off the scissor test after its clear, and MUI2's stencil test. Both are meant for the screen, but
+would also apply to the framebuffers of `CloudOcclusion` and `CloudHalfResolution`.
 
 The preview shows its own field, which stays put whatever the regions and the player do:
 
@@ -426,6 +431,12 @@ The voxels are made in three steps, per level (`CloudLodLevel.combine`):
    fade to 0 across `uSoftness` below it, and 0 elsewhere.
    - One invocation per column finds the column's tile once, then walks its layers.
    - Per voxel it adds up the tile's coefficients at the morph time, the bias, and the thinning of the column.
+   - The shell is also limited to about `Config.shellThickness` voxels (`shellSoftness`). Large features have a
+     shallow noise slope, so softness alone makes their shell very thick, and every layer of it costs faces.
+     - The slope comes from the six neighbours, without the thinning. The thickness times the slope replaces
+       `uSoftness` where it is smaller, but at least a tenth of it stays.
+     - It never makes a shell thicker, so small clouds with steep noise hardly change.
+     - Coarser levels use fewer voxels for the same thickness, but at least one.
 
 The cloud types come from two storage buffers (`client/CloudTypeBuffers`): the noise layers of all types one after the
 other, and the types, each with its range of layers. They are uploaded only when a type changes
@@ -829,6 +840,17 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
       (`hiZTexel` in `order.comp`), silhouettes lost their soft edge in places: the levels' sizes round down.
     - Under the clouds the mesh takes about 14 ms per tick with `ticksBetweenMeshes` 1, so about 28 ms per mesh run:
       longer than a frame at 60 frames per second.
+  - Noise tiles instead of snapshots, 5eca64f against 00f33e4, all 21 cameras, GPU clock fixed: noise memory 2642 to
+    1728 MB, all cloud memory 4169 to 3244 MB. The average of the 20 player cameras: 17.2 to 15.9 ms per mesh run
+    (under the clouds 2 to 2.6 ms less), 4.35 to 4.39 ms per frame (unchanged within the noise).
+  - Shell limit of 3 voxels on top of d68325a, against 5eca64f, all 21 cameras, GPU clock fixed:
+    - The average of the 20 player cameras: 4.39 to 2.72 ms per frame. The reference: 8.52 to 4.56 ms.
+    - The slowest camera, `under-up-35`: 10.19 to 5.66 ms. `edge-up-20`: 9.36 to 5.08 ms.
+    - Faces under the clouds: 82.2 to 36.2 million (29.8 million translucent), 276 MB of the 1 GB face buffer.
+    - Mesh runs hardly gain: 15.9 to 15.4 ms on average. Combine takes about 0.4 ms more, count up to 1 ms less (up to
+      3 ms at the two steepest cameras), write 0.2 to 0.3 ms less: its cost is the voxel and neighbour reads.
+    - From under the clouds the image is the same (at most 3 of 255). From the side, edges are crisper, and gaps
+      between clouds open where only shell was.
 
 ## Code conventions
 

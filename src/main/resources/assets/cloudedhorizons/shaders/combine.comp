@@ -2,8 +2,9 @@
 // Writes the voxel field as opacity, one invocation per column, from the top layer down: 0 = empty, 1 = opaque,
 // between = translucent. The noise at the morph time comes from the noise tiles' two coefficients (generate.comp), plus
 // the bias of the cloud type at that height, which includes the cutoff: a voxel is opaque where the sum is above 0, and
-// a translucent shell whose opacity falls to 0 over uSoftness below 0 rounds off the cloud surfaces. Only runs over the
-// columns around the cloud regions, from uOffset on.
+// a translucent shell whose opacity falls to 0 over uSoftness below 0 rounds off the cloud surfaces. Where the noise
+// changes slowly that would be many voxels, so the shell is also limited to about uShellVoxels (see shellSoftness).
+// Only runs over the columns around the cloud regions, from uOffset on.
 //
 // The regions move, each in its own direction: a column takes its region from the region map (resolve.comp, run right
 // before), and finds its tile from its position in that region's own coordinates (Region.type), which move with the
@@ -37,6 +38,7 @@ const int TILES_PER_ROW = 32;
 
 uniform vec2 uRotation;  // cosine and sine of the morph time
 uniform float uSoftness; // noise range below the cutoff over which the shell fades out; 0 = no shell
+uniform float uShellVoxels; // about the thickest the shell gets, in the level's voxels; 0 = no limit
 uniform ivec2 uOffset;   // first column (x, z) of this dispatch, in the level's voxels
 uniform ivec2 uWrap;     // texel of the level's voxel 0: textures are addressed by world voxel modulo the level size
 uniform int uSize;       // the level's size in voxels along X and Z
@@ -49,6 +51,13 @@ uniform float uThinning;  // noise subtracted at the end of a fade, linearly (Cl
 // Extra noise subtracted at the end of a fade, growing with the fourth power of the way through it: it also breaks up
 // layers with a big offset, which the linear thinning leaves solid up to the end.
 const float END_THINNING = 4.0;
+
+// Stands for the noise of a neighbour that has none: outside the level or its tiles.
+const float NO_NOISE = -1000.0;
+// Below this there is no noise either: outside the cloud type's height the bias is as low as NO_NOISE.
+const float NOISE_LIMIT = -900.0;
+// The least the limit leaves of uSoftness: where the noise is nearly flat, its slope says little about the distance.
+const float MIN_SOFTNESS_SHARE = 0.1;
 
 // The noise to subtract at a share (0 to 1) of the way through a fade. The clouds get holes that grow outwards until
 // only scattered bits are left, instead of a solid edge that only turns see-through.
@@ -66,6 +75,36 @@ ivec2 poolColumn(Region region, ivec2 column) {
     int slot = tileSlots[region.tiles.w + tile.y * count.x + tile.x];
     if (slot < 0) return ivec2(-1);
     return ivec2(slot % TILES_PER_ROW, slot / TILES_PER_ROW) * TILE_SIZE + (own & (TILE_SIZE - 1));
+}
+
+// The noise without the thinning in a layer of a pool column (-1 = no tile).
+float noiseAt(ivec2 pool, int firstBias, int y) {
+    if (pool.x < 0 || y < 0 || y >= uLayers) return NO_NOISE;
+    return dot(imageLoad(uNoise, ivec3(pool, y)).rg, uRotation) + biases[firstBias + y];
+}
+
+// The change of the noise per voxel along one axis, from the neighbours that have noise.
+float slope(float before, float here, float after) {
+    bool hasBefore = before > NOISE_LIMIT;
+    bool hasAfter = after > NOISE_LIMIT;
+    if (hasBefore && hasAfter) return 0.5 * (after - before);
+    if (hasAfter) return after - here;
+    if (hasBefore) return here - before;
+    return 0.0;
+}
+
+// The noise range over which the shell fades out at a voxel. The distance to the surface is about the noise divided by
+// its slope, so uShellVoxels times the slope is the range that many voxels cover. Never more than uSoftness: the limit
+// only makes shells thinner. The slope leaves out the thinning, which must not count as the cloud's own shape.
+float shellSoftness(Region region, ivec2 column, ivec2 pool, int firstBias, int y) {
+    float here = noiseAt(pool, firstBias, y);
+    vec3 slopes = vec3(
+            slope(noiseAt(poolColumn(region, column - ivec2(1, 0)), firstBias, y), here,
+                    noiseAt(poolColumn(region, column + ivec2(1, 0)), firstBias, y)),
+            slope(noiseAt(pool, firstBias, y - 1), here, noiseAt(pool, firstBias, y + 1)),
+            slope(noiseAt(poolColumn(region, column - ivec2(0, 1)), firstBias, y), here,
+                    noiseAt(poolColumn(region, column + ivec2(0, 1)), firstBias, y)));
+    return clamp(uShellVoxels * length(slopes), MIN_SOFTNESS_SHARE * uSoftness, uSoftness);
 }
 
 void main() {
@@ -98,7 +137,11 @@ void main() {
         if (noise > 0.0) {
             opacity = 1.0;
         } else if (noise > -uSoftness) {
-            opacity = (noise + uSoftness) / uSoftness;
+            float softness = uSoftness;
+            if (uShellVoxels > 0.0) {
+                softness = shellSoftness(regions[primary], column, pool, firstBias, y);
+            }
+            opacity = max(0.0, (noise + softness) / softness);
         }
         imageStore(uVoxels, ivec3(texel, y), vec4(opacity));
     }

@@ -15,6 +15,13 @@ public final class Config {
     public static double cloudHeight = 160.0D;
     /** Noise range below the cutoff over which the translucent shell around the clouds fades out; 0 = no shell. */
     public static double softness = 0.1D;
+    /**
+     * About the thickest the translucent shell gets, in voxels: where the noise changes slowly, {@link #softness} alone
+     * makes it many voxels thick, which costs a lot of faces. 0 = no limit.
+     */
+    public static int shellThickness = 3;
+    public static final int MIN_SHELL_THICKNESS = 0;
+    public static final int MAX_SHELL_THICKNESS = 64;
     /** How fast the clouds morph; 1 = 0.05 noise time units per second of game time, 0 = still. */
     public static double morphSpeed = 1.0D;
     /** How fast the cloud regions move and age: 1 = at their own speed and lifetime, 0 = still. */
@@ -110,6 +117,7 @@ public final class Config {
                     "Whether Clouded Horizons features are enabled.");
             cloudHeight = cloudHeightProperty().getDouble();
             softness = softnessProperty().getDouble();
+            shellThickness = shellThicknessProperty().getInt();
             morphSpeed = morphSpeedProperty().getDouble();
             regionSpeed = regionSpeedProperty().getDouble();
             ticksBetweenMeshes = ticksBetweenMeshesProperty().getInt();
@@ -166,6 +174,7 @@ public final class Config {
         }
         cloudHeightProperty().set(cloudHeight);
         softnessProperty().set(softness);
+        shellThicknessProperty().set(shellThickness);
         morphSpeedProperty().set(morphSpeed);
         regionSpeedProperty().set(regionSpeed);
         ticksBetweenMeshesProperty().set(ticksBetweenMeshes);
@@ -196,6 +205,17 @@ public final class Config {
                 0.1D,
                 "Noise range below the cutoff over which the translucent shell around the clouds fades out. "
                         + "0 means no shell.");
+    }
+
+    private static Property shellThicknessProperty() {
+        return configuration.get(
+                CATEGORY_CLOUDS,
+                "shellThickness",
+                3,
+                "About the thickest the translucent shell around the clouds gets, in voxels. Thinner is faster. "
+                        + "0 means no limit.",
+                MIN_SHELL_THICKNESS,
+                MAX_SHELL_THICKNESS);
     }
 
     private static Property morphSpeedProperty() {

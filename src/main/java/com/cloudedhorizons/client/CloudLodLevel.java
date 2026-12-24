@@ -550,6 +550,7 @@ final class CloudLodLevel {
                 (float) Math.cos(noiseTime),
                 (float) Math.sin(noiseTime));
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uSoftness"), (float) CloudRenderer.state.softness);
+        GL20.glUniform1f(GL20.glGetUniformLocation(program, "uShellVoxels"), shellVoxels());
         GL20.glUniform2i(GL20.glGetUniformLocation(program, "uWrap"), wrapX(), wrapZ());
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uSize"), size);
         GL20.glUniform1i(GL20.glGetUniformLocation(program, "uLayers"), layers);
@@ -573,6 +574,14 @@ final class CloudLodLevel {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BIAS_BINDING, 0);
         CloudRenderer.regionBuffer.unbind();
         CloudRenderer.COMBINE_TIMER.end();
+    }
+
+    /** {@link Config#shellThickness} in the level's voxels: at least one, or 0 for no limit. */
+    private float shellVoxels() {
+        if (Config.shellThickness == 0) {
+            return 0.0F;
+        }
+        return Math.max(1.0F, (float) Config.shellThickness / voxelUnits);
     }
 
     /** Writes the region map (see resolve.comp) for the given rectangles, with the regions as bound. */
