@@ -84,6 +84,7 @@ public final class CloudRenderer {
      */
     static int[] meshPrograms;
     static int[] orderPrograms;
+    static int[] meshSelectPrograms;
     /** What shapes the clouds, once per frame (see {@link #currentState}). Null before the first. */
     static CloudState state;
     /** The last cloud state from the server, of the player's dimension; null without one (a server without the mod). */
@@ -155,6 +156,7 @@ public final class CloudRenderer {
     static final GpuTimer GENERATE_TIMER = new GpuTimer("field generate", false);
     static final GpuTimer COMBINE_TIMER = new GpuTimer("field combine", false);
     static final GpuTimer MESH_CLEAR_TIMER = new GpuTimer("mesh clear", false);
+    static final GpuTimer MESH_SELECT_TIMER = new GpuTimer("mesh select", false);
     static final GpuTimer MESH_COUNT_TIMER = new GpuTimer("mesh count", false);
     static final GpuTimer MESH_SCAN_TIMER = new GpuTimer("mesh scan", false);
     static final GpuTimer MESH_WRITE_TIMER = new GpuTimer("mesh write", false);
@@ -595,7 +597,7 @@ public final class CloudRenderer {
 
     /**
      * (Re)creates the levels ({@link #levelChunks}) and the mesh, with the programs that are compiled for the levels'
-     * sizes (mesh.comp, order.comp).
+     * sizes (mesh.comp, mesh_select.comp, order.comp).
      */
     private static void createLevels(int height) {
         if (levels != null) {
@@ -608,6 +610,7 @@ public final class CloudRenderer {
                 if (i == 0 || meshPrograms[i] != meshPrograms[i - 1]) {
                     GL20.glDeleteProgram(meshPrograms[i]);
                     GL20.glDeleteProgram(orderPrograms[i]);
+                    GL20.glDeleteProgram(meshSelectPrograms[i]);
                 }
             }
         }
@@ -618,16 +621,19 @@ public final class CloudRenderer {
         levels = new CloudLodLevel[chunks.length];
         meshPrograms = new int[chunks.length];
         orderPrograms = new int[chunks.length];
+        meshSelectPrograms = new int[chunks.length];
         for (int i = 0; i < chunks.length; i++) {
             int size = chunks[i] * CloudLodLevel.CHUNK_SIZE;
             levels[i] = new CloudLodLevel(i, size, height);
             if (i > 0 && chunks[i] == chunks[i - 1]) {
                 meshPrograms[i] = meshPrograms[i - 1];
                 orderPrograms[i] = orderPrograms[i - 1];
+                meshSelectPrograms[i] = meshSelectPrograms[i - 1];
             } else {
                 String defines = "#define SIZE " + size + "\n";
                 meshPrograms[i] = Shaders.createComputeProgramWithDefines(defines, "mesh.comp");
                 orderPrograms[i] = Shaders.createComputeProgramWithDefines(defines, "order.comp");
+                meshSelectPrograms[i] = Shaders.createComputeProgramWithDefines(defines, "mesh_select.comp");
             }
         }
         mesh = new CloudMesh(levels);

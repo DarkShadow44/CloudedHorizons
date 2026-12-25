@@ -58,6 +58,10 @@ final class CloudLodLevel {
     static final int FACE_REGION_FLOATS = 6;
     /** Storage buffer binding of {@link #biasBuffer} in combine.comp. */
     private static final int BIAS_BINDING = 4;
+    /** Storage buffer binding of {@link #cellBuffer} in combine.comp. */
+    private static final int CELL_BINDING = 5;
+    /** Voxel columns per side of a cell in {@link #cellBuffer}; must match combine.comp and mesh_select.comp. */
+    static final int CELL = 8;
 
     /** The level: its voxels are 2^level level-0 voxels. */
     final int level;
@@ -135,6 +139,11 @@ final class CloudLodLevel {
      * before combine.comp reads it.
      */
     private int regionMapTexture;
+    /**
+     * Which layers of each cell of {@link #CELL} x {@link #CELL} columns have any cloud, and which are all opaque;
+     * written by combine.comp with the voxels, for mesh_select.comp.
+     */
+    private final int cellBuffer = GL15.glGenBuffers();
     /** The noise the voxels are combined from. */
     private final CloudNoiseTiles tiles;
     /** Per uploaded cloud type and voxel layer what combine.comp adds to the noise (see {@link #uploadBias}). */
@@ -168,6 +177,9 @@ final class CloudLodLevel {
         originZ = -size * voxelSize / 2;
         voxelTexture = createVoxelTexture();
         regionMapTexture = createRegionMapTexture();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cellBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, cellBytes(), GL15.GL_DYNAMIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         tiles = new CloudNoiseTiles(layers, voxelUnits);
         chunks = createChunks();
     }
@@ -493,9 +505,20 @@ final class CloudLodLevel {
         return chunks;
     }
 
-    /** GPU memory of the voxel texture (R8), in bytes. */
+    /** The marks of the level's cells, for mesh_select.comp. */
+    int cellBuffer() {
+        return cellBuffer;
+    }
+
+    /** Two bits per cell and layer, in whole words of 32 layers. */
+    private long cellBytes() {
+        int cells = size / CELL;
+        return (long) cells * cells * ((layers + 31) / 32) * 8L;
+    }
+
+    /** GPU memory of the voxel texture (R8) and its cells, in bytes. */
     long voxelBytes() {
-        return (long) size * size * layers;
+        return (long) size * size * layers + cellBytes();
     }
 
     /** GPU memory of the region map (R32UI), in bytes. */
@@ -513,6 +536,7 @@ final class CloudLodLevel {
         GL11.glDeleteTextures(voxelTexture);
         GL11.glDeleteTextures(regionMapTexture);
         GL15.glDeleteBuffers(biasBuffer);
+        GL15.glDeleteBuffers(cellBuffer);
         tiles.delete();
     }
 
@@ -543,6 +567,7 @@ final class CloudLodLevel {
         GL42.glBindImageTexture(2, voxelTexture, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(4, regionMapTexture, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32UI);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BIAS_BINDING, biasBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, CELL_BINDING, cellBuffer);
         GL20.glUseProgram(program);
         double noiseTime = CloudRenderer.noiseTime();
         GL20.glUniform2f(
@@ -566,12 +591,13 @@ final class CloudLodLevel {
                 Math.max(1e-6F, (float) Config.distanceFade / voxelUnits));
         GL20.glUniform1f(GL20.glGetUniformLocation(program, "uThinning"), THINNING);
         dispatchColumns(program, pieces);
-        // The voxels are read by the mesher through texelFetch.
-        GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT);
+        // The voxels are read by the mesher through texelFetch, the cells by mesh_select.comp.
+        GL42.glMemoryBarrier(GL42.GL_TEXTURE_FETCH_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
         tiles.unbind(0);
         GL42.glBindImageTexture(2, 0, 0, true, 0, GL15.GL_WRITE_ONLY, GL30.GL_R8);
         GL42.glBindImageTexture(4, 0, 0, false, 0, GL15.GL_READ_ONLY, GL30.GL_R32UI);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, BIAS_BINDING, 0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, CELL_BINDING, 0);
         CloudRenderer.regionBuffer.unbind();
         CloudRenderer.COMBINE_TIMER.end();
     }

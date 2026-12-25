@@ -1,0 +1,110 @@
+#version 430 core
+// Runs before the count pass of mesh.comp, once per LOD level: lists the blocks that can have faces, so the count pass
+// only visits those. A block is BLOCK_X x 8 voxel columns in one layer, 8 of mesh.comp's groups. Left out are the
+// blocks without cloud, those inside a cloud (opaque, with only opaque voxels around them), and those that are not
+// drawn at all: outside the region, beyond the render distance, or where another level draws alone.
+//
+// Works on the marks of combine.comp, a bit per layer for each cell of 8 x 8 columns, so 32 layers at a time. It never
+// leaves out a block with faces, but lists some without: a cell counts as a whole.
+//
+// One invocation per column of blocks and 32 layers. A second pass (uSizeDispatch) then sizes the count pass's
+// dispatch.
+
+layout(local_size_x = 8, local_size_y = 8) in; // workgroups: (block x / 8, block z / 8, layer / 32)
+
+// SIZE: voxels per side of a level (along X and Z), a #define from CloudRenderer, as for mesh.comp.
+const int CELL = 8;     // voxel columns per side of a cell; must match combine.comp
+const int BLOCK_X = 64; // voxels of a block along X; must match GROUP in mesh.comp
+const int CELLS = SIZE / CELL;
+const int BLOCKS_X = (SIZE + BLOCK_X - 1) / BLOCK_X; // the last one may reach past the level
+
+uniform bool uSizeDispatch;
+uniform int uLevel;       // the level's index
+uniform int uBlockBase;   // index of the level's first block among all levels' blocks
+// As in mesh.comp:
+uniform int uLayers;
+uniform ivec4 uRegion;
+uniform ivec2 uWrap;
+uniform vec2 uFadeCentre;
+uniform float uFadeEnd;
+uniform vec2 uBlendOut;
+uniform vec2 uBlendIn;
+
+layout(std430, binding = 0) readonly buffer Cells { uvec2 cells[]; }; // the level's marks; see combine.comp
+// The listed blocks, in any order: each level's from its block base on, as (y * CELLS + z) * BLOCKS_X + x.
+layout(std430, binding = 3) writeonly buffer BlockList { uint blockList[]; };
+// Two per level: the count pass's dispatch, then the write pass's; see mesh.comp.
+struct Dispatch {
+    uint x;
+    uint y;
+    uint z;
+    uint listed;
+};
+layout(std430, binding = 7) buffer Dispatches { Dispatch dispatches[]; };
+const uint DISPATCH_WIDTH = 65535u; // the most workgroups per axis that GL guarantees; must match mesh.comp
+
+// A cell's marks for 32 layers: any cloud (x), all opaque (y). None outside the level.
+uvec2 marks(ivec2 cell, int word) {
+    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, ivec2(CELLS)))) return uvec2(0u);
+    // The level moves by whole cells.
+    ivec2 texel = (cell + uWrap / CELL) % CELLS;
+    int words = (uLayers + 31) / 32;
+    return cells[(texel.y * CELLS + texel.x) * words + word];
+}
+
+// The layers in which the cell can have faces.
+uint layersWithFaces(ivec2 cell, int word) {
+    ivec2 low = max(cell * CELL, uRegion.xy);
+    ivec2 high = min(cell * CELL + CELL, uRegion.zw);
+    if (any(greaterThanEqual(low, high))) return 0u;
+    // How near and far the cell's voxel centres are from the camera, per axis; the tests are those of weight() in
+    // mesh.comp.
+    vec2 toLow = vec2(low) + 0.5 - uFadeCentre;
+    vec2 toHigh = vec2(high) - 0.5 - uFadeCentre;
+    vec2 near = max(max(toLow, -toHigh), vec2(0.0));
+    vec2 far = max(abs(toLow), abs(toHigh));
+    if (max(far.x, far.y) <= uBlendIn.x || max(near.x, near.y) >= uBlendOut.x || length(near) >= uFadeEnd) return 0u;
+    uvec2 own = marks(cell, word);
+    if (own.y == 0u) return own.x;
+    // Voxels that are not drawn hide no faces: next to them, an opaque cell has faces too.
+    near = max(near - 1.0, vec2(0.0));
+    far += 1.0;
+    bool drawnAround = max(near.x, near.y) > uBlendIn.x && max(far.x, far.y) < uBlendOut.x && length(far) < uFadeEnd
+            && all(greaterThan(cell * CELL, uRegion.xy)) && all(lessThan(cell * CELL + CELL, uRegion.zw));
+    if (!drawnAround) return own.x;
+    uint below = word > 0 ? marks(cell, word - 1).y >> 31 : 0u;
+    uint above = word < (uLayers + 31) / 32 - 1 ? marks(cell, word + 1).y << 31 : 0u;
+    uint inside = own.y & ((own.y << 1) | below) & ((own.y >> 1) | above)
+            & marks(cell + ivec2(1, 0), word).y & marks(cell - ivec2(1, 0), word).y
+            & marks(cell + ivec2(0, 1), word).y & marks(cell - ivec2(0, 1), word).y;
+    return own.x & ~inside;
+}
+
+void main() {
+    int index = uLevel * 2;
+    if (uSizeDispatch) {
+        if (gl_LocalInvocationIndex == 0u) {
+            // One workgroup per group of the block along X; the blocks along Y and Z.
+            uint listed = dispatches[index].listed;
+            dispatches[index].x = uint(CELL);
+            dispatches[index].y = min(listed, DISPATCH_WIDTH);
+            dispatches[index].z = (listed + DISPATCH_WIDTH - 1u) / DISPATCH_WIDTH;
+        }
+        return;
+    }
+    ivec2 block = ivec2(gl_GlobalInvocationID.xy);
+    int word = int(gl_WorkGroupID.z);
+    if (block.x >= BLOCKS_X || block.y >= CELLS) return;
+    uint found = 0u;
+    for (int i = 0; i < BLOCK_X / CELL; i++) {
+        found |= layersWithFaces(ivec2(block.x * (BLOCK_X / CELL) + i, block.y), word);
+    }
+    if (found == 0u) return;
+    uint entry = uint(uBlockBase) + atomicAdd(dispatches[index].listed, uint(bitCount(found)));
+    while (found != 0u) {
+        int layer = word * 32 + findLSB(found);
+        blockList[entry] = uint((layer * CELLS + block.y) * BLOCKS_X + block.x);
+        entry++;
+        found &= found - 1u;
+    }
+}

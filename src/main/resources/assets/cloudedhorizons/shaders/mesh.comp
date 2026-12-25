@@ -2,9 +2,9 @@
 // Voxel mesher: one invocation per voxel, one workgroup per GROUP voxels along X. Voxels hold an opacity (0 = empty,
 // 1 = opaque, between = translucent). Every non-empty voxel gets a face on each side whose neighbour is not opaque:
 // an opaque voxel shows through translucent neighbours, and translucent voxels are full cubes, so the opacity adds up
-// through translucent regions. Outside the level and outside the cloud region counts as empty; only the rows that
-// cross the region are dispatched. Towards the render distance around the camera the opacity fades to 0, so the
-// clouds end at the same distance whatever the level layout (the level edges and their snapping are beyond it).
+// through translucent regions. Outside the level and outside the cloud region counts as empty. Towards the render
+// distance around the camera the opacity fades to 0, so the clouds end at the same distance whatever the level layout
+// (the level edges and their snapping are beyond it).
 //
 // Back faces are left out (uCullBackFaces): an axis-aligned face faces the camera exactly when the camera is on its
 // outer side of its plane, whatever the view direction. The GPU pays per submitted triangle, even for the ones it
@@ -20,10 +20,11 @@
 // buffer is a budget: mesh_scan.comp cuts the lists past it, and the write pass drops the faces past their list's (cut)
 // count.
 //
-// Most groups have no faces: they are all air or all inside a cloud. So the count pass lists the groups that have some,
-// and the write pass only runs for those (an indirect dispatch, sized by mesh_scan.comp). The count pass also notes
-// each group's translucent faces: the write pass places a group's after those of the groups before it in the row,
-// whatever order the groups run in.
+// Most groups have no faces: they are all air or all inside a cloud. The count pass only runs for the blocks of 8
+// groups that mesh_select.comp listed. It lists the groups that do have faces, and the write pass only runs for those
+// (both are indirect dispatches, the second sized by mesh_scan.comp). The count pass also notes each group's
+// translucent faces: the write pass places a group's after those of the groups before it in the row, whatever order
+// the groups run in.
 //
 // Face encoding (uvec2): x = voxel x | z << 5 | y << 10 | chunk << 18, with x and z inside the chunk (0..31), y the
 // layer (0..255) and up to 16384 chunks, y = direction (0..5: +X, -X, +Y, -Y, +Z, -Z) | opacity (0..255) << 8
@@ -36,9 +37,9 @@
 // Whether a neighbour is opaque is decided before the fades (blend bands, distance fade): a faded cloud is drawn as
 // its see-through surface, without the faces inside it, which would show through darkened by the cloud above.
 
-// Voxels per workgroup, a part of a row along X; must match CloudMesh.GROUP. Small enough for one hardware thread group
-// (64 on AMD), so waiting for each other costs little. Workgroups: (group, z - uRegion.y, y) in the count pass, the
-// entries of the group list in the write pass.
+// Voxels per workgroup, a part of a row along X; must match CloudMesh.GROUP. Small enough for one hardware thread
+// group (64 on AMD), so waiting for each other costs little. Workgroups: (row of the block, entry of the block list)
+// in the count pass, the entries of the group list in the write pass.
 const int GROUP = 64;
 layout(local_size_x = 64) in;
 
@@ -56,6 +57,7 @@ uniform int uChunkBase;      // index of the level's first chunk (and its opaque
 uniform int uRowCommandBase; // index of the command of the level's first row
 uniform int uLevel;          // the level's index
 uniform int uGroupBase;      // index of the level's first group among all levels' groups
+uniform int uBlockBase;      // index of the level's first block among all levels' blocks
 uniform ivec4 uRegion;       // the voxels inside the cloud region (x0, z0, x1, z1); the rest counts as empty
 uniform ivec2 uWrap;         // texel of the level's voxel 0: the textures are addressed by world voxel modulo SIZE
 uniform vec2 uFadeCentre;    // the camera (x, z) in this level's voxels
@@ -85,11 +87,15 @@ struct Command {
 // y * SIZE + z).
 layout(std430, binding = 1) buffer Commands { Command commands[]; };
 layout(std430, binding = 2) buffer Cursors { uint cursors[]; }; // faces written per command, reset by mesh_scan.comp
-// Translucent faces per group (group base + row * GROUPS_X + group), written for every group the count pass runs for.
+// The blocks the count pass runs for; see mesh_select.comp.
+const int BLOCK_ROWS = 8; // a block's groups, along Z; must match CELL in mesh_select.comp
+layout(std430, binding = 3) readonly buffer BlockList { uint blockList[]; };
+// Translucent faces per group (group base + row * GROUPS_X + group): 0 for those the count pass did not run for.
 layout(std430, binding = 5) buffer GroupFaces { uint groupFaces[]; };
 // The groups with faces, in any order: each level's from its group base on, as indices from that base.
 layout(std430, binding = 6) buffer GroupList { uint groupList[]; };
-// Per level the write pass's DispatchIndirectCommand (mesh_scan.comp) and the number of listed groups (count pass).
+// Two per level, a DispatchIndirectCommand and the length of the list it runs over: the count pass over the block list
+// (mesh_select.comp), then the write pass over the group list (size by mesh_scan.comp, length by the count pass).
 struct Dispatch {
     uint x;
     uint y;
@@ -97,7 +103,8 @@ struct Dispatch {
     uint listed;
 };
 layout(std430, binding = 7) buffer Dispatches { Dispatch dispatches[]; };
-const uint DISPATCH_WIDTH = 65535u; // workgroups per row of the write pass's dispatch; must match mesh_scan.comp
+// List entries per row of workgroups; must match mesh_select.comp and mesh_scan.comp.
+const uint DISPATCH_WIDTH = 65535u;
 
 uniform bool uCount; // count pass: only count the faces
 
@@ -184,12 +191,18 @@ void writeFaces(uint index, uint end, ivec3 voxel, int chunk, uint mask, float a
 
 void main() {
     ivec3 group; // (group along X, y, z)
+    // Both dispatches are rounded up to whole rows of workgroups.
     if (uCount) {
-        group = ivec3(gl_WorkGroupID.x, gl_WorkGroupID.z, gl_WorkGroupID.y + uRegion.y);
+        uint entry = gl_WorkGroupID.z * DISPATCH_WIDTH + gl_WorkGroupID.y;
+        if (entry >= dispatches[uLevel * 2].listed) return;
+        int block = int(blockList[uBlockBase + int(entry)]);
+        int blockRow = block / GROUPS_X;
+        int blocksZ = SIZE / BLOCK_ROWS;
+        int z = blockRow % blocksZ * BLOCK_ROWS + int(gl_WorkGroupID.x);
+        group = ivec3(block % GROUPS_X, blockRow / blocksZ, z);
     } else {
-        // The dispatch is rounded up to whole rows of workgroups.
         uint entry = gl_WorkGroupID.y * DISPATCH_WIDTH + gl_WorkGroupID.x;
-        if (entry >= dispatches[uLevel].listed) return;
+        if (entry >= dispatches[uLevel * 2 + 1].listed) return;
         int listed = int(groupList[uGroupBase + int(entry)]);
         int listedRow = listed / GROUPS_X;
         group = ivec3(listed % GROUPS_X, listedRow / SIZE, listedRow % SIZE);
@@ -234,7 +247,7 @@ void main() {
             groupFaces[groupIndex] = sum;
             if (sum > 0u) atomicAdd(commands[uRowCommandBase + row].count, sum * 6u);
             if (groupAny != 0u) {
-                uint entry = atomicAdd(dispatches[uLevel].listed, 1u);
+                uint entry = atomicAdd(dispatches[uLevel * 2 + 1].listed, 1u);
                 groupList[uGroupBase + int(entry)] = uint(groupIndex - uGroupBase);
             }
         }

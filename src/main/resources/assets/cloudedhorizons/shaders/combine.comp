@@ -13,6 +13,9 @@
 //
 // Towards the region's edge and the render distance the noise is thinned (see thinning), so this depends on the camera
 // too: CloudLodLevel combines again when the camera moves a voxel of the level.
+//
+// Also marks per cell of 8 x 8 columns (a workgroup) which layers have any cloud and which are opaque throughout, so
+// mesh_select.comp can leave out the parts of the field without faces.
 
 layout(local_size_x = 8, local_size_y = 8) in; // (x, z), one invocation per column
 layout(binding = 0, rg16f) uniform readonly image3D uNoise; // the tile pool, layout (x, z, y)
@@ -107,10 +110,15 @@ float shellSoftness(Region region, ivec2 column, ivec2 pool, int firstBias, int 
     return clamp(uShellVoxels * length(slopes), MIN_SOFTNESS_SHARE * uSoftness, uSoftness);
 }
 
-void main() {
-    ivec2 column = ivec2(gl_GlobalInvocationID.xy) + uOffset; // (x, z) in the level
-    ivec2 texel = (column + uWrap) % uSize;
-    uint entry = imageLoad(uRegionMap, texel).r;
+// Per cell (z * cells per side + x, by texel) and 32 layers, a bit per layer: any cloud (x), all opaque (y).
+layout(std430, binding = 5) writeonly buffer Cells { uvec2 cells[]; };
+
+const int MAX_WORDS = 8; // 256 layers
+shared uint anyCloud[MAX_WORDS];
+shared uint notOpaque[MAX_WORDS];
+
+// Writes the column's voxels and marks them for its cell.
+void writeColumn(ivec2 column, ivec2 texel, uint entry) {
     uint primary = entry & 0xFFu;
     ivec2 pool = ivec2(-1);
     int firstBias = 0;
@@ -122,6 +130,7 @@ void main() {
     if (pool.x < 0) {
         for (int y = 0; y < uLayers; y++) {
             imageStore(uVoxels, ivec3(texel, y), vec4(0.0));
+            if ((y & 31) == 0) atomicOr(notOpaque[y >> 5], 0xFFFFFFFFu);
         }
         return;
     }
@@ -131,6 +140,8 @@ void main() {
     float distance = length(vec2(column) + 0.5 - uFadeCentre);
     float distanceShare = 1.0 - clamp((uFadeEnd - distance) / uFadeWidth, 0.0, 1.0);
     float thinned = thinning(edgeShare) + thinning(distanceShare);
+    uint cloud = 0u;
+    uint open = 0u;
     for (int y = uLayers - 1; y >= 0; y--) {
         float noise = dot(imageLoad(uNoise, ivec3(pool, y)).rg, uRotation) + biases[firstBias + y] - thinned;
         float opacity = 0.0;
@@ -144,5 +155,36 @@ void main() {
             opacity = max(0.0, (noise + softness) / softness);
         }
         imageStore(uVoxels, ivec3(texel, y), vec4(opacity));
+        uint bit = 1u << (y & 31);
+        if (opacity > 0.0) cloud |= bit;
+        if (opacity < 1.0) open |= bit;
+        if ((y & 31) == 0) {
+            if (cloud != 0u) atomicOr(anyCloud[y >> 5], cloud);
+            if (open != 0u) atomicOr(notOpaque[y >> 5], open);
+            cloud = 0u;
+            open = 0u;
+        }
+    }
+}
+
+void main() {
+    ivec2 column = ivec2(gl_GlobalInvocationID.xy) + uOffset; // (x, z) in the level
+    ivec2 texel = (column + uWrap) % uSize;
+    uint word = gl_LocalInvocationIndex;
+    if (word < uint(MAX_WORDS)) {
+        anyCloud[word] = 0u;
+        notOpaque[word] = 0u;
+    }
+    memoryBarrierShared();
+    barrier();
+    writeColumn(column, texel, imageLoad(uRegionMap, texel).r);
+    memoryBarrierShared();
+    barrier();
+    uint words = uint(uLayers + 31) / 32u;
+    if (word < words) {
+        ivec2 cell = texel / 8;
+        // Opaque only where there is cloud: not in the bits above the top layer.
+        uint opaque = anyCloud[word] & ~notOpaque[word];
+        cells[uint(cell.y * (uSize / 8) + cell.x) * words + word] = uvec2(anyCloud[word], opaque);
     }
 }

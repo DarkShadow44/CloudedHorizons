@@ -36,7 +36,7 @@ layout(std430, binding = 4) writeonly buffer Stats {
     uint opaqueVertices;
 };
 
-// Per level the write pass's dispatch and the number of groups it runs for (see mesh.comp).
+// Two per level: the count pass's dispatch, then the write pass's with the number of groups it runs for (mesh.comp).
 struct Dispatch {
     uint x;
     uint y;
@@ -84,11 +84,12 @@ void main() {
             requestedVertices = placed;
             if (uOpaqueCommands >= total) opaqueVertices = placed;
         }
-        if (id < uint(dispatches.length())) {
-            uint listed = dispatches[id].listed;
-            dispatches[id].x = min(listed, DISPATCH_WIDTH);
-            dispatches[id].y = (listed + DISPATCH_WIDTH - 1u) / DISPATCH_WIDTH;
-            dispatches[id].z = 1u;
+        uint index = id * 2u + 1u; // the write pass's dispatch of level id
+        if (index < uint(dispatches.length())) {
+            uint listed = dispatches[index].listed;
+            dispatches[index].x = min(listed, DISPATCH_WIDTH);
+            dispatches[index].y = (listed + DISPATCH_WIDTH - 1u) / DISPATCH_WIDTH;
+            dispatches[index].z = 1u;
         }
         return;
     }

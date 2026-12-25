@@ -81,7 +81,7 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   - On a server without the mod, `morph [speed]` shows or changes and saves `Config.morphSpeed`; `seed [seed]` does
     the same for `Config.seed`.
   - `profile` toggles `client/GpuTimer`, off by default. It places `GL_TIME_ELAPSED` queries around noise generation,
-    combining, mesh clear/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
+    combining, mesh clear/select/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
     ring of queries is read a few frames later without a stall. Every 2 seconds, it logs each section's average and
     maximum per run (a section can run once per level, or only while the clouds morph), then the totals: drawing per
     frame, field and meshing per tick, and all of it per second.
@@ -366,9 +366,10 @@ cannot exceed 32 chunks per side. Another level is added if needed; beyond level
 With defaults, levels 0 through 2 are 256, 512, and 1280 voxels wide.
 
 Because the last level may differ in size, `CloudMesh` stores per-level bases for chunks and rows.
-`mesh.comp` and `order.comp` are compiled per size (`CloudRenderer.meshPrograms`/`orderPrograms`), with one pair
-shared by levels of the usual LOD size. `Shaders.createComputeProgramWithDefines` passes the size as `#define SIZE`.
-The mesher uses one row per workgroup, so a level can have at most 1024 columns (32 chunks). Layer count, origin,
+`mesh_select.comp`, `mesh.comp` and `order.comp` are compiled per size
+(`CloudRenderer.meshSelectPrograms`/`meshPrograms`/`orderPrograms`), with one set shared by levels of
+the usual LOD size. `Shaders.createComputeProgramWithDefines` passes the size as `#define SIZE`.
+A level has at most 1024 columns per side (32 chunks). Layer count, origin,
 and voxel size are uniforms: `uLayers`, `uOriginUnits`, and `uVoxelUnits`.
 
 The region does not change level sizes. Clouds end at render distance because meshing fades opacity towards it (see
@@ -441,6 +442,8 @@ The voxels are made in three steps, per level (`CloudLodLevel.combine`):
        `uSoftness` where it is smaller, but at least a tenth of it stays.
      - It never makes a shell thicker, so small clouds with steep noise hardly change.
      - Coarser levels use fewer voxels for the same thickness, but at least one.
+   - It also marks per cell of 8 x 8 columns which layers have any cloud and which are all opaque
+     (`CloudLodLevel.cellBuffer`, a bit per layer each, 2 MB at LOD size 32). The mesher skips by these.
 
 The cloud types come from two storage buffers (`client/CloudTypeBuffers`): the noise layers of all types one after the
 other, and the types, each with its range of layers. They are uploaded only when a type changes
@@ -574,18 +577,27 @@ The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 
 - Over the budget, it logs a warning (at most every 10 seconds). While profiling (`/clouds profile`), it logs the face
   count too. Both give the opaque and translucent faces apart.
 
-Meshing has three passes and no readback of the faces:
+Meshing has four passes and no readback of the faces:
 
 `mesh.comp` works in groups of 64 voxels along X (`GROUP`), several per row. Most groups have no faces, being all air
 or all inside a cloud.
 
-1. **Count:** `mesh.comp` with `uCount` adds vertices to each list's command. It visits every voxel. Each group notes
-   its number of translucent faces, and the groups with any faces go into a list, per level.
-2. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
+1. **Select:** `mesh_select.comp` lists the blocks that can have faces, per level, and sizes the count pass's indirect
+   dispatch. A block is 64 x 8 columns in one layer: 8 groups.
+   - It works on the cells' marks, 32 layers at a time, so it takes almost no time.
+   - It leaves out blocks without cloud, and blocks inside a cloud: opaque, with opaque cells on all six sides.
+   - It leaves out what is not drawn: outside the region, beyond the render distance, or where another level draws
+     alone.
+   - Next to voxels that are not drawn, opaque blocks stay: they have faces there.
+   - It may list blocks without faces, but never misses one that has some.
+2. **Count:** `mesh.comp` with `uCount` runs for the listed blocks and adds vertices to each list's command. Each group
+   notes its number of translucent faces (cleared before, for the groups it does not run for), and the groups with any
+   faces go into a list, per level.
+3. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
    prefix sum in three passes, one invocation per command (like `compact.comp`): block sums, a scan of the blocks in
    one workgroup, then the first vertices within each block. It then cuts the lists to the budget (above). It also
    sizes the write pass's indirect dispatches, one per level, by the number of listed groups.
-3. **Write:** `mesh.comp` without `uCount` runs only for the listed groups and writes their faces into the reserved
+4. **Write:** `mesh.comp` without `uCount` runs only for the listed groups and writes their faces into the reserved
    ranges.
    - Opaque voxels use one `atomicAdd` on their list's cursor.
    - Translucent faces go in X order within each row, so `order.comp` can binary-search a row's faces by X. A group
@@ -593,8 +605,8 @@ or all inside a cloud.
      voxels.
    - Faces past their list's cut count are dropped.
 
-The groups' face counts and the list take 8 bytes per group: 55 MB at LOD size 32 and 256 voxels of height, 15 MB at
-LOD size 16. `experiments/mesh-bench` times the mesher and compares its faces without Minecraft.
+The groups' face counts and the two lists take 8.5 bytes per group: 58 MB at LOD size 32 and 256 voxels of height,
+16 MB at LOD size 16. `experiments/mesh-bench` times the mesher and compares its faces without Minecraft.
 
 ### Drawing and translucent order
 
@@ -884,6 +896,15 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
       count 1.6 to 3.0 ms. Starting many small groups costs more than whole rows where the sky is empty.
     - Counting in whole rows instead (with the same list) was faster in the emptier scenes, but slower at `centre`
       (count 7.2 ms).
+    - The same faces in the same order (opaque ones as a set).
+  - Groups of 64 voxels, f832c28 against 1d341f0, all 21 cameras, GPU clock fixed:
+    - The average of the 20 player cameras: 13.8 to 9.3 ms per mesh run (write 7.90 to 2.16, count 3.46 to 4.68 ms).
+    - `centre`: 21.4 to 14.6 ms. `edge`: 15.9 to 9.9 ms. The slowest is `centre-up-60` with 16.0 ms.
+    - The same faces and identical screenshots.
+  - The count pass only for the blocks that `mesh_select.comp` lists, on top of f832c28, `experiments/mesh-bench`:
+    - `centre` (41 % of the blocks listed): count 5.9 to 3.9 ms. At LOD size 16 (47 %): 1.50 to 1.14 ms.
+    - `edge` (20 %): count 5.0 to 1.9 ms. `outside-12000` (almost none): 3.0 to 0.01 ms.
+    - Selecting takes at most 0.04 ms, and marking the cells in `combine.comp` nothing measurable.
     - The same faces in the same order (opaque ones as a set).
 
 ## Code conventions
