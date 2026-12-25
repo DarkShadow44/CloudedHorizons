@@ -161,8 +161,9 @@ void main() {
     uint mask = 0u;
     if (alpha > 0.0) {
         for (int d = 0; d < 6; d++) {
-            // Only an opaque neighbour hides the face, opaque before the fades; back faces are left out.
-            if (!hidesFaces(voxel + DIRS[d]) && facesCamera(voxel, d)) mask |= 1u << d;
+            // Only an opaque neighbour hides the face, opaque before the fades; back faces are left out. They are
+            // tested first: that is cheap and saves reading about half of the neighbours.
+            if (facesCamera(voxel, d) && !hidesFaces(voxel + DIRS[d])) mask |= 1u << d;
         }
     }
     uint faceCount = uint(bitCount(mask));
