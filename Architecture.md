@@ -564,18 +564,23 @@ The field is split into 32 x 32 voxel-column chunks (`CHUNK_SIZE`). Face storage
 Each list has a `DrawArraysIndirectCommand`. The draw buffer holds all opaque chunk commands, then all translucent
 row commands. The face buffer holds the corresponding contiguous lists in the same order.
 
-The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 1 GB: 128 million faces):
+The face buffer follows the need (`CloudMesh.checkFaces`), up to a budget (`FACE_BUDGET_BYTES`, 1 GB: 128 million
+faces):
 
 - It is one buffer for all levels together.
 - The worst case is six faces per voxel: about 190 MB at a field of 32 voxels, 1.5 GB at 256. Real clouds have faces
   only on their surfaces and translucent shells.
-- Lists past the budget are cut: the scan clamps their counts to what still fits. That goes in command order, so the
-  translucent shells go first, the coarsest level's first.
 - The scan writes what the lists asked for into a stats buffer: all of them, and the opaque lists alone. `CloudMesh`
-  reads it at the next build, behind a fence, so it never stalls; a build the GPU is not done with yet is not
-  reported.
+  looks for it every frame, behind a fence, so it never stalls.
+- It starts at 256 MB. Its size is the need plus a quarter, in steps of 32 MB.
+  - It grows when a build asks for more than 90 % of it, so usually before faces are missing.
+  - It shrinks at most every 10 seconds, to what the most faces in that time need, and only by a quarter or more. So it
+    does not go back and forth.
+  - A new size takes a new build, which writes all faces again, so nothing is copied. Without one due, it starts one.
+- Lists past its end are cut: the scan clamps their counts to what still fits. That goes in command order, so the
+  translucent shells go first, the coarsest level's first. After a sudden jump, that lasts a few frames.
 - Over the budget, it logs a warning (at most every 10 seconds). While profiling (`/clouds profile`), it logs the face
-  count too. Both give the opaque and translucent faces apart.
+  count too. Both give the opaque and translucent faces apart. The memory report also has its largest size so far.
 
 Meshing has four passes and no readback of the faces:
 
@@ -595,7 +600,7 @@ or all inside a cloud.
    faces go into a list, per level.
 3. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
    prefix sum in three passes, one invocation per command (like `face_list.comp`): block sums, a scan of the blocks in
-   one workgroup, then the first vertices within each block. It then cuts the lists to the budget (above). It also
+   one workgroup, then the first vertices within each block. It then cuts the lists to the face buffer (above). It also
    sizes the write pass's indirect dispatches, one per level, by the number of listed groups.
 4. **Write:** `mesh.comp` without `uCount` runs only for the listed groups and writes their faces into the reserved
    ranges.

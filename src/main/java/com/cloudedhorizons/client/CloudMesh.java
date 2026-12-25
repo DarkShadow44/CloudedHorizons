@@ -34,8 +34,8 @@ import com.cloudedhorizons.Config;
  * <li>Meshing ({@link #build}): a compute shader turns the voxels into faces, one quad per cloud voxel side that is not
  * covered by an opaque neighbour, in an opaque list per chunk and a translucent list per row of voxels (in X order),
  * with an indirect draw command each. It counts the faces first, places the lists after each other, then writes
- * them. The face buffer is a budget ({@link #FACE_BUDGET_BYTES}), not the worst case: the lists past it are cut
- * (see mesh_scan.comp), and {@link #build} reports it.</li>
+ * them. The face buffer follows the need ({@link #checkFaces}) up to a budget ({@link #FACE_BUDGET_BYTES}), not the
+ * worst case: the lists past its end are cut (see mesh_scan.comp).</li>
  * <li>Drawing ({@link #draw}): the opaque faces, then the translucent ones back to front with alpha blending: compute
  * shaders list the visible ones in an order that follows from the camera's voxel (see order.comp and
  * face_list.comp).</li>
@@ -48,11 +48,23 @@ final class CloudMesh {
     private static final ByteBuffer ZERO = GLAllocation.createDirectByteBuffer(4);
     private static final FloatBuffer PROJECTION = GLAllocation.createDirectFloatBuffer(16);
     /**
-     * Size of the face buffer, for all levels together: 128 million faces of 8 bytes. The worst case, 6 faces per
+     * The largest face buffer, for all levels together: 128 million faces of 8 bytes. The worst case, 6 faces per
      * voxel, is about 190 MB at a field of 32 voxels and grows with its height, but real clouds have faces only on
      * their surfaces and translucent shells.
      */
     private static final long FACE_BUDGET_BYTES = 1024L << 20;
+    /** The size of the face buffer: whole steps of 32 MB, at first 256 MB. */
+    private static final long FACE_BUFFER_STEP = (32L << 20) / 8L;
+    private static final long FIRST_FACE_CAPACITY = 8L * FACE_BUFFER_STEP;
+    /**
+     * It grows when a build asks for more than this share of it, so usually before faces are missing, and shrinks when
+     * that leaves less than the other share of it. Either way to the need and the reserve.
+     */
+    private static final double GROW_ABOVE = 0.9D;
+    private static final double SHRINK_BELOW = 0.75D;
+    private static final double FACE_RESERVE = 1.25D;
+    /** How often the face buffer may shrink, to what the most faces since then need. */
+    private static final long SHRINK_INTERVAL_MS = 10000L;
     private static final long FACE_LOG_INTERVAL_MS = 10000L;
     /**
      * Stretches per workgroup of face_list.comp, the most workgroups it and face_cull.comp can handle, and their draw
@@ -134,8 +146,15 @@ final class CloudMesh {
     /** One entry per block of {@link #SCAN_BLOCK} commands for mesh_scan.comp: its sum, then its first vertex. */
     private int scanBlockBuffer;
     private final int scanBlocks;
-    /** The faces at most in the face buffer: the budget, or the worst case if that is smaller. */
+    /** The most faces the face buffer may grow to: the budget, or the worst case if that is smaller. */
     private final long maxFaces;
+    /** The faces the face buffer has room for, the size the next build gives it, and the largest so far. */
+    private long faceCapacity;
+    private long wantedCapacity;
+    private long largestCapacity;
+    /** The most faces a build asked for since the last look at shrinking, and when that was. */
+    private long recentFaces;
+    private long lastShrinkMs = System.currentTimeMillis();
     /**
      * The vertices all lists and the opaque lists alone asked for in the last build, before the budget cut them
      * (written by mesh_scan.comp), and the fence after that build: read once the GPU has passed it, so reporting never
@@ -180,10 +199,10 @@ final class CloudMesh {
     private int faceRegionBuffer;
     private final FloatBuffer faceRegions;
     /**
-     * GPU memory in bytes, for the profile ({@link CloudRenderer#logMemory}): the face buffer, and everything else
-     * (draw commands, cursors, the mesher's groups, the translucent order and face list, chunk records, stats).
+     * GPU memory in bytes, for the profile ({@link CloudRenderer#logMemory}): everything but the face buffer
+     * ({@link #faceBytes}), so draw commands, cursors, the mesher's groups, the translucent order and face lists, chunk
+     * records and stats.
      */
-    final long faceBytes;
     final long commandBytes;
 
     /** Creates the mesh's GPU objects for the levels' chunks; needs a current GL 4.3 context. */
@@ -217,15 +236,14 @@ final class CloudMesh {
         chunkRecords = GLAllocation.createDirectIntBuffer(chunks * CloudChunk.RECORD_BYTES / 4);
         // Faces in both lists together, 8 bytes each. A voxel has at most 6 faces and is in only one list.
         maxFaces = Math.min((long) voxelCount * 6L, FACE_BUDGET_BYTES / 8L);
+        wantedCapacity = Math.min(maxFaces, FIRST_FACE_CAPACITY);
         commands = GLAllocation.createDirectIntBuffer((chunks + rows) * 4);
         for (int i = 0; i < chunks + rows; i++) {
             commands.put(0).put(1).put(0).put(0);
         }
         commands.flip();
         faceBuffer = GL15.glGenBuffers();
-        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, maxFaces * 8L, GL15.GL_STATIC_DRAW);
-        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+        resizeFaceBuffer();
         // No initial data: mesh_scan.comp resets the cursors before every write pass.
         cursorBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cursorBuffer);
@@ -297,7 +315,6 @@ final class CloudMesh {
         GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, faceRegions.capacity() * 4L, GL15.GL_STREAM_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         faceVao = createFaceVao();
-        faceBytes = maxFaces * 8L;
         commandBytes = (chunks + rows) * (16L + 4L) + 2L * rows * 8L + 2L * listedFaces * 4L
                 + cullMaskBytes + (long) LIST_BLOCK * DRAW_ELEMENTS_BYTES + LIST_BLOCK_BYTES + DRAW_FACES * 6L * 2L
                 + (long) chunks * CloudChunk.RECORD_BYTES + 8L + scanBlocks * 4L
@@ -352,7 +369,15 @@ final class CloudMesh {
     void build(double cameraX, double cameraZ, double[] cullCamera, double cullMargin) {
         this.cullCamera = cullCamera;
         this.cullMargin = cullMargin;
-        reportFaces();
+        checkFaces();
+        // The stats buffer is written again.
+        if (statsFence != 0L) {
+            GL32.glDeleteSync(statsFence);
+            statsFence = 0L;
+        }
+        if (wantedCapacity != faceCapacity) {
+            resizeFaceBuffer();
+        }
         writeChunkBuffer();
         // Start both lists empty again.
         CloudRenderer.MESH_CLEAR_TIMER.begin();
@@ -392,12 +417,12 @@ final class CloudMesh {
         meshLevels(true, cameraX, cameraZ);
         CloudRenderer.MESH_COUNT_TIMER.end();
 
-        // Place the lists after each other, cut them to the budget and reset the cursors.
+        // Place the lists after each other, cut them to the face buffer and reset the cursors.
         CloudRenderer.MESH_SCAN_TIMER.begin();
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, scanBlockBuffer);
         int scanProgram = CloudRenderer.meshScanProgram;
         GL20.glUseProgram(scanProgram);
-        GL30.glUniform1ui(GL20.glGetUniformLocation(scanProgram, "uMaxVertices"), (int) (maxFaces * 6L));
+        GL30.glUniform1ui(GL20.glGetUniformLocation(scanProgram, "uMaxVertices"), (int) (faceCapacity * 6L));
         GL30.glUniform1ui(GL20.glGetUniformLocation(scanProgram, "uOpaqueCommands"), chunks);
         int passLocation = GL20.glGetUniformLocation(scanProgram, "uPass");
         for (int pass = 0; pass < 3; pass++) {
@@ -434,20 +459,60 @@ final class CloudMesh {
         GL11.glBindTexture(GL12.GL_TEXTURE_3D, 0);
     }
 
+    /** Gives the face buffer its wanted size. Its faces are lost, so only before they are all written again. */
+    private void resizeFaceBuffer() {
+        faceCapacity = wantedCapacity;
+        largestCapacity = Math.max(largestCapacity, faceCapacity);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, faceBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, faceCapacity * 8L, GL15.GL_STATIC_DRAW);
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
+    }
+
+    /** The size of a face buffer for this many faces, in faces: with the reserve, whole steps, within the budget. */
+    private long capacityFor(long faces) {
+        long steps = Math.max(1L, (long) Math.ceil(faces * FACE_RESERVE / FACE_BUFFER_STEP));
+        return Math.min(maxFaces, steps * FACE_BUFFER_STEP);
+    }
+
     /**
-     * Reads how many faces the last build asked for, if the GPU is done with it (otherwise that build is not
-     * reported). Warns when they were over the budget, and logs them while profiling ({@code /clouds profile}).
+     * Reads how many faces the last build asked for, once the GPU is done with it, and decides on the face buffer's
+     * size: larger as soon as it gets tight, smaller at most every {@link #SHRINK_INTERVAL_MS}. Returns whether the
+     * size has to change, which takes a new {@link #build}. Cheap enough for every frame.
      */
-    private void reportFaces() {
+    boolean checkFaces() {
+        readFaces();
+        if (lastFaces < 0L) {
+            return false;
+        }
+        if (lastFaces > faceCapacity * GROW_ABOVE) {
+            wantedCapacity = Math.max(faceCapacity, capacityFor(lastFaces));
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastShrinkMs >= SHRINK_INTERVAL_MS) {
+            lastShrinkMs = now;
+            long enough = capacityFor(recentFaces);
+            if (enough <= faceCapacity * SHRINK_BELOW) {
+                wantedCapacity = enough;
+            }
+            recentFaces = lastFaces;
+        }
+        return wantedCapacity != faceCapacity;
+    }
+
+    /**
+     * Reads the last build's stats if they are there. Warns when it asked for more faces than the budget, and logs them
+     * while profiling ({@code /clouds profile}).
+     */
+    private void readFaces() {
         if (statsFence == 0L) {
             return;
         }
         int status = GL32.glClientWaitSync(statsFence, 0, 0L);
-        GL32.glDeleteSync(statsFence);
-        statsFence = 0L;
         if (status != GL32.GL_ALREADY_SIGNALED && status != GL32.GL_CONDITION_SATISFIED) {
             return;
         }
+        GL32.glDeleteSync(statsFence);
+        statsFence = 0L;
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, statsBuffer);
         GL15.glGetBufferSubData(GL43.GL_SHADER_STORAGE_BUFFER, 0L, stats);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
@@ -455,6 +520,7 @@ final class CloudMesh {
         long opaqueFaces = Integer.toUnsignedLong(stats.get(1)) / 6L;
         lastFaces = faces;
         lastOpaqueFaces = opaqueFaces;
+        recentFaces = Math.max(recentFaces, faces);
         long now = System.currentTimeMillis();
         boolean overBudget = faces > maxFaces;
         if ((overBudget || GpuTimer.enabled) && now - lastFaceLogMs >= FACE_LOG_INTERVAL_MS) {
@@ -464,8 +530,8 @@ final class CloudMesh {
                     + opaqueFaces
                     + " opaque, "
                     + (faces - opaqueFaces)
-                    + " translucent) of at most "
-                    + maxFaces;
+                    + " translucent), face buffer "
+                    + CloudRenderer.megabytes(faceBytes());
             if (overBudget) {
                 CloudedHorizons.LOG.warn(message + ", over the face budget: " + (faces - maxFaces) + " not drawn");
             } else {
@@ -489,8 +555,17 @@ final class CloudMesh {
                 + lastOpaqueFaces
                 + " opaque, "
                 + (lastFaces - lastOpaqueFaces)
-                + " translucent) of at most "
-                + maxFaces;
+                + " translucent), face buffer "
+                + CloudRenderer.megabytes(faceBytes());
+    }
+
+    /** GPU memory of the face buffer in bytes, now and at its largest. */
+    long faceBytes() {
+        return faceCapacity * 8L;
+    }
+
+    long largestFaceBytes() {
+        return largestCapacity * 8L;
     }
 
     /** Groups of {@link #GROUP} voxels per row; the last one may reach past the level. */

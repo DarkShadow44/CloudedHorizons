@@ -201,7 +201,7 @@ public final class CloudRenderer {
         if (levels == null) {
             return 0L;
         }
-        long total = mesh.faceBytes + mesh.commandBytes;
+        long total = mesh.faceBytes() + mesh.commandBytes;
         for (CloudLodLevel level : levels) {
             total += level.voxelBytes() + level.noiseBytes() + level.regionMapBytes();
         }
@@ -234,10 +234,13 @@ public final class CloudRenderer {
             total += level.voxelBytes() + level.noiseBytes() + level.regionMapBytes();
         }
         lines.add(
-                "Cloud GPU memory, mesh: faces " + megabytes(mesh.faceBytes)
+                "Cloud GPU memory, mesh: faces " + megabytes(mesh.faceBytes())
+                        + " (at most "
+                        + megabytes(mesh.largestFaceBytes())
+                        + " so far)"
                         + ", commands and order "
                         + megabytes(mesh.commandBytes));
-        total += mesh.faceBytes + mesh.commandBytes;
+        total += mesh.faceBytes() + mesh.commandBytes;
         lines.add("Cloud GPU memory: " + megabytes(total) + " in total");
         return lines;
     }
@@ -395,7 +398,9 @@ public final class CloudRenderer {
         boolean cameraMoved = Math.abs(followX - meshCameraX) >= CloudLodLevel.VOXEL_SIZE
                 || Math.abs(followZ - meshCameraZ) >= CloudLodLevel.VOXEL_SIZE
                 || cullCameraMoved(cullCamera);
-        if (voxelsChanged || cameraMoved || meshDirty) {
+        // Its size only changes with a new build.
+        boolean faceBufferChanges = mesh.checkFaces();
+        if (voxelsChanged || cameraMoved || meshDirty || faceBufferChanges) {
             meshCameraX = followX;
             meshCameraZ = followZ;
             meshCullCamera = cullCamera;

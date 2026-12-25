@@ -4,16 +4,17 @@
 // counts (an exclusive prefix sum), and resets the write cursors. Also sizes the write pass's dispatches by the groups
 // the count pass listed.
 //
-// The face buffer holds only uMaxVertices / 6 faces, a budget rather than the worst case. The lists past the budget
-// are cut: their counts are clamped to what still fits, so the write pass drops their other faces and the draws skip
-// them. In command order, so the translucent shells go first, the coarsest level's first. The vertices the lists asked
-// for go to Stats, all of them and the opaque lists' alone, for CloudMesh to report.
+// The face buffer holds only uMaxVertices / 6 faces, about what the last builds needed rather than the worst case. The
+// lists past its end are cut: their counts are clamped to what still fits, so the write pass drops their other faces
+// and the draws skip them. In command order, so the translucent shells go first, the coarsest level's first. The
+// vertices the lists asked for go to Stats, all of them and the opaque lists' alone: CloudMesh resizes the buffer by
+// them.
 //
 // Three passes (uPass) with barriers in between, each invocation on one command so neighbouring invocations read
 // neighbouring commands (like face_list.comp):
 //   0: each workgroup sums its block's counts into blockOffsets.
 //   1: one workgroup turns the block sums into each block's first vertex, and writes the stats.
-//   2: each workgroup sets its block's first vertices from its block's first vertex on, and cuts them to the budget.
+//   2: each workgroup sets its block's first vertices from its block's first vertex on, and cuts them to the buffer.
 // Pass 1 scans the blocks in one workgroup, so there are at most BLOCK blocks: BLOCK * BLOCK commands
 // (CloudMesh checks it).
 

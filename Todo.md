@@ -112,12 +112,15 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
   - [x] Layers add nothing outside their bands, and below the lowest band and above the highest one there is no
     cloud (`CloudType.bottom()`/`top()`), so a type ends at its highest band top.
   - [x] Face buffer by budget instead of the worst case (6 faces per voxel: about 190 MB at 32 voxels, 1.5 GB at
-    256): 1 GB for now (the benchmark asked for 85 million faces), lists past it are cut and the overflow is logged.
-    Set the default from real types.
+    256): at most 1 GB, sized by the need (`Architecture.md`, Meshing). Lists past it are cut and the overflow is
+    logged.
   - [ ] Reduce memory for tall fields (5 bytes per voxel today: voxel texture 1, noise tiles 4; level 0 at
     LOD size 32 and 256 voxels is 268 million voxels, about 1.3 GB):
     - [x] Coefficients in tiles per region instead of snapshots (`Architecture.md`, Noise tiles).
-    - [ ] Coefficients in 8 bits (2 bytes less): errors about 65 times larger, check how it looks.
+    - [ ] Coefficients only for every second column, interpolated with cubic weights, where the type's finest noise is
+      at least about 14 of the level's voxels wide. For `cumulonimbus` levels 0 and 1, about 1000 MB less. Measured:
+      0.04 and 0.23 % of the cloud voxels change between air, shell and solid; with 8 bits per coefficient 3.1 and 2.0
+      %. Finer noise needs every column (`cumulus`: up to 58 %). The time is still to be measured.
     - [ ] Leave out tiles beyond the render distance (the coarsest level's corners).
   - [ ] Keep the tiles when only the region list changes (a spawn or a removal): `CloudRenderer.fieldChanged()` drops
     them all, though they only depend on the types and the seed.
