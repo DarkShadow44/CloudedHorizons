@@ -594,7 +594,7 @@ or all inside a cloud.
    notes its number of translucent faces (cleared before, for the groups it does not run for), and the groups with any
    faces go into a list, per level.
 3. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
-   prefix sum in three passes, one invocation per command (like `compact.comp`): block sums, a scan of the blocks in
+   prefix sum in three passes, one invocation per command (like `face_list.comp`): block sums, a scan of the blocks in
    one workgroup, then the first vertices within each block. It then cuts the lists to the budget (above). It also
    sizes the write pass's indirect dispatches, one per level, by the number of listed groups.
 4. **Write:** `mesh.comp` without `uCount` runs only for the listed groups and writes their faces into the reserved
@@ -610,11 +610,11 @@ The groups' face counts and the two lists take 8.5 bytes per group: 58 MB at LOD
 
 ### Drawing and translucent order
 
-`mesh.vsh` and `mesh.fsh` use vertex pulling. `gl_VertexID`, including the command's first vertex, selects a face
-and a corner of its two triangles. The only vertex attribute is instanced `aMirror`, read at the command's
-`baseInstance`. It controls the order of that command's faces: 0 draws forward, while any other value draws face
-`f` as `aMirror - 1 - f`. Reversing a range supports back-to-front drawing with GL 4.2, without a draw-parameters
-extension. Mirror-buffer entry 0 is always 0, so opaque commands with `baseInstance` 0 draw forward.
+`mesh.vsh` and `mesh.fsh` use vertex pulling, without vertex attributes. `gl_VertexID` selects a face and its corner:
+
+- Opaque faces: 6 vertices each. `gl_VertexID` includes the command's first vertex.
+- Translucent faces (`uListed`): 4 vertices each, in the order of the face list (below). A fixed index buffer makes the
+  two triangles, and `gl_VertexID` includes the command's base vertex.
 
 A chunk buffer provides one `ivec4` per `CloudChunk`: origin and voxel size in world coordinates. `CloudMesh` rewrites
 it on each mesh build as levels move. Vertex positions are relative to the camera in field coordinates, with Y measured
@@ -622,8 +622,8 @@ from the field bottom. Moving the field therefore changes only camera uniforms. 
 integer position from chunk origins using integers, then handles the fractional position using floats. This preserves
 precision far from the world origin.
 
-`glMultiDrawArraysIndirect` draws all opaque faces with depth writes, then all translucent faces back to
-front with alpha blending and no depth writes. Back-face culling makes the cloud invisible from inside it.
+All opaque faces are drawn with depth writes, then all translucent faces back to front with alpha blending and no depth
+writes. Back-face culling makes the cloud invisible from inside it.
 
 Frustum culling (`Config.frustumCulling`, on by default) skips what is outside the view, every frame:
 
@@ -635,7 +635,7 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   The commands' counts are only on the GPU, so the CPU cannot drop a chunk from a single multi-draw.
 - Translucent: rows span the whole level, so `order.comp` cuts each row to the voxels that can be in view. A row is
   a straight line of voxels and the frustum is convex, so that is one interval of X. A binary search of the row's
-  faces gives the faces at its ends; both of the row's commands are only trimmed, so the order stays the same.
+  faces gives the faces at its ends; both of the row's stretches are only trimmed, so the order stays the same.
 - Both tests are conservative: a box is only dropped when it is entirely behind one plane.
 - Occlusion (`Config.occlusionCulling`, on by default): after the opaque draw, `client/CloudOcclusion` blits the
   scene's depth (terrain and opaque faces) into a texture of the same format and `hiz.comp` reduces it into a depth
@@ -643,10 +643,10 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   - `order.comp` then trims each half of a row from its far end (away from the camera's X) by the longest stretch
     whose box, widened like for the frustum, lies behind the pyramid: the level where the box covers at most 2 x 2
     texels, nearest box depth against their farthest depth. A binary search, to within 4 voxels.
-  - Only the far ends can go, not a hole in the middle: each half is one contiguous command. Whole rows go when both
+  - Only the far ends can go, not a hole in the middle: each half is one contiguous stretch. Whole rows go when both
     halves are hidden.
   - The GPU pays per submitted triangle even when the depth test rejects all its pixels (Measurements), so the faces
-    must be dropped from the commands. Its own timer: "occlusion depth".
+    must be dropped from the list. Its own timer: "occlusion depth".
 - Both widen the boxes along X and Z by how far moving regions can displace their faces
   (`CloudLodLevel.displacementMargin`: half a voxel plus two ticks of the fastest region's motion; `uMargin`).
 
@@ -657,15 +657,26 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   camera's own index comes last.
 - Drawing by layer rank, then Z rank, then X rank is back to front. Plain alpha blending is therefore exact even
   with different lighting on each face.
-- One invocation per row places two commands at that row's rank in the ordered buffer: faces before the camera's X
-  position forward, then the rest reversed. A binary search of the row's faces for the camera's X gives the split:
-  the faces are in X order and hold their X (chunk and X inside it), so no per-voxel offsets are stored. Rows outside
-  the region were not meshed and have a count of 0. The reversed command gets its mirror value.
-- There are two commands per row (29696 with default settings, about 910k with a tall field), most of them empty.
-  Command `i` uses `baseInstance = i + 1`, after the reserved mirror entry.
-- `compact.comp` then copies the non-empty commands to the front of a second buffer, in order, and counts them. The
-  draw is `glMultiDrawArraysIndirectCount` with that count (OpenGL 4.6 or `ARB_indirect_parameters`). The commands
-  keep their `baseInstance`, so they still read their own mirror value.
+- One invocation per row places two stretches of faces at that row's rank: faces before the camera's X position forward,
+  then the rest reversed. A binary search of the row's faces for the camera's X gives the split: the faces are in X
+  order and hold their X (chunk and X inside it), so no per-voxel offsets are stored. Rows outside the region were not
+  meshed and have a count of 0.
+- There are two stretches per row (about 910k at LOD size 32 with a tall field), most of them empty.
+
+`face_list.comp` then writes the visible faces one by one into a list, in that order:
+
+- Drawing the stretches themselves took one draw command each, and every command costs about 12 ns on AMD, whatever it
+  draws (Measurements). With 200,000 to 260,000 of them, the commands took longer than the faces.
+- An exclusive prefix sum over the stretches' face counts gives each its place: block sums, a scan of the blocks in one
+  workgroup, then the faces. At most 1024 blocks of 1024 stretches.
+- The list holds indices into the face buffer (4 bytes). Copying the faces took 0.3 to 0.8 ms longer to write and was
+  not faster to draw.
+- The draw is one `glMultiDrawElementsIndirect` with 1024 commands of up to 16384 faces: as many as 16-bit indices
+  reach with 4 vertices per face. The commands past the list's end are empty.
+- The list has room for 16 million faces (64 MB). If more are visible, the farthest are left out.
+
+Half resolution:
+
 - With `Config.halfResolutionTranslucent` (default on), `client/CloudHalfResolution` draws the translucent faces into
   a half-size framebuffer and composites them onto the scene. It saved 1.4 of 10.9 ms in the benchmark. It
   leaves thin cracks along the edge of opaque cores (see Todo).
@@ -674,9 +685,6 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
   - They blend as usual from transparent black, which leaves premultiplied colour and coverage; a full-screen
     triangle (`composite.vsh`/`composite.fsh`) draws that over the scene with (ONE, ONE_MINUS_SRC_ALPHA) and linear
     filtering. Both are part of the translucent timer, and the benchmark report says whether it was on.
-  - An exclusive prefix sum over the non-empty flags gives each command its place: block counts, a scan of the
-    blocks in one workgroup, then the copy. One invocation per command, so the reads are coalesced.
-  - At most 1024 blocks of 1024 commands. Without the extension, or beyond that, the draw takes all commands.
 
 ### Updates and morphing
 
@@ -757,17 +765,10 @@ Why things are the way they are, and what was tried and dropped, so it is not tr
   generated on every rendered frame.
 - **Vertex pulling:** Pre-built triangles would save about 0.26 ms of the translucent draw at twelve times the
   memory cost.
-- **6 vertices per face:** 4 vertices per face through a fixed index buffer was built on top of 9c17295 and dropped:
-  the translucent draw is limited by its pixels in the worst case, not by vertices. To rebuild it if the vertices
-  matter again (for example with fewer translucent layers):
-  - `DrawElementsIndirectCommand`s (count, instanceCount, firstIndex, baseVertex, baseInstance), 20 bytes instead of
-    16, in the mesher's commands, `order.comp`, `compact.comp` and every draw (`glMultiDrawElementsIndirect`, and
-    `glMultiDrawElementsIndirectCount`, which the Angelica patch also covers).
-  - Count stays 6 indices per face; `firstIndex` is always 0 and `baseVertex` = 4 * the list's first face, set by
-    `mesh_scan.comp` and read back as `baseVertex / 4` by `mesh.comp` and `order.comp`.
-  - The index buffer (0, 1, 2, 0, 2, 3, then 4 higher per face) only covers the longest list, an opaque chunk full of
-    faces or a translucent row: about 38 MB at 256 layers, instead of 3 GB for the whole face budget. It lives in the
-    face VAO.
+- **6 vertices per opaque face:** only the translucent faces use 4 vertices and an index buffer. Their list is cut into
+  equal commands, so a small fixed index buffer covers them. For the opaque lists it would have to cover the longest
+  one, a chunk full of faces: about 38 MB at 256 layers. The opaque draw got faster with it (0.82 to 0.60 ms on top of
+  9c17295), so it is an option if that matters.
   - `mesh.vsh`: face `gl_VertexID / 4` (the index plus the base vertex), corner `% 4` of 4 corners. The mirrored
     ranges still count faces and stay unchanged.
 - **Opacity:** Rounding to 8–16 levels does not help. It would only help if faces could be merged, and merged faces
@@ -807,7 +808,8 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
 - The translucent draw is limited by vertices rather than filled pixels. Full and half window sizes take about the
   same time. Before LOD, with one level, it still took about 0.87 of 1.13 ms when `mesh.vsh` read nothing and
   collapsed every triangle. Mostly empty indirect commands account for about 0.23 ms, measured with softness 0.
-  Fewer faces and commands help: LOD and frustum culling are done, and `compact.comp` skips the empty commands.
+  Fewer faces and commands help: LOD and frustum culling are done, and `face_list.comp` puts all visible faces into a
+  few commands.
 - Tall field, measured 2026-12-23: levels 1024 x 1024 x 256, 1024 x 1024 x 128 and 960 x 960 x 64, about 46
   million faces (43 million translucent).
   - Row offsets replaced by the binary search in `order.comp`: translucent order 0.56 to 0.30 ms per frame, mesh
@@ -906,6 +908,20 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
     - `edge` (20 %): count 5.0 to 1.9 ms. `outside-12000` (almost none): 3.0 to 0.01 ms.
     - Selecting takes at most 0.04 ms, and marking the cells in `combine.comp` nothing measurable.
     - The same faces in the same order (opaque ones as a set).
+  - The count pass only for the listed blocks, 71300b2 against f832c28, all 21 cameras, GPU clock fixed: the average of
+    the 20 player cameras 9.3 to 6.9 ms per mesh run (count 4.68 to 2.08 ms). The same faces and identical screenshots.
+  - What limits the translucent draw at 71300b2, `experiments/mesh-bench`, camera `under-up-35` (4.05 ms) and
+    `outside-2000` (3.37 ms):
+    - Not the pixels: drawn at 8 x 8 pixels, 3.11 and 3.17 ms. Shading and blending do not show at all.
+    - Not the faces: the same commands with one triangle each, 3.04 and 3.16 ms.
+    - The commands: the same faces cut into 100,000 to 800,000 commands take 12.2 ns per command, a straight line.
+      Below about 100,000, the faces take longer than the commands.
+  - All visible translucent faces in one list (`face_list.comp`), on top of 71300b2, `experiments/mesh-bench`, order and
+    translucent draw together:
+    - `under-up-35`: 4.41 to 2.77 ms. `outside-2000`: 3.55 to 1.63 ms. `edge-up-20`: 3.49 to 1.93 ms. `centre`: 3.28 to
+      1.78 ms. `under-up-35` at LOD size 16: 1.64 to 1.02 ms.
+    - Of the draw at `under-up-35`, few commands save 1.1 ms and 4 instead of 6 vertices per face 0.7 ms more.
+    - Identical images.
 
 ## Code conventions
 

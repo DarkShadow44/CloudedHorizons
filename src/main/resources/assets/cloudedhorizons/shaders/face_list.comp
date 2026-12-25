@@ -1,0 +1,95 @@
+#version 430 core
+// Runs every frame after order.comp: writes the visible translucent faces into one list, back to front, so they are
+// drawn with a few large commands. Each draw command costs the GPU time of its own (about 12 ns on AMD), whatever it
+// draws, and there are up to a few hundred thousand stretches of rows, most of them short.
+//
+// The list holds indices into the face buffer; mesh.vsh reads its faces through it. If more faces are visible than fit,
+// the first ones are left out: the farthest.
+//
+// An exclusive prefix sum over the stretches' face counts gives each stretch its place, in three passes (uPass) with
+// barriers in between, each invocation on one stretch so neighbouring invocations read neighbouring stretches:
+//   0: each workgroup adds up its block's faces into blockOffsets.
+//   1: one workgroup turns the sums into each block's first place, and writes the draw commands.
+//   2: each workgroup writes the faces of its block's stretches from its block's first place on.
+// Pass 1 scans the blocks in one workgroup, so there are at most BLOCK blocks: BLOCK * BLOCK stretches
+// (CloudMesh checks it).
+
+layout(local_size_x = 1024) in; // must match BLOCK
+
+const uint BLOCK = 1024u;
+
+// See order.comp.
+const uint REVERSED = 1u << 31;
+layout(std430, binding = 3) readonly buffer Stretches { uvec2 stretches[]; };
+// DrawElementsIndirectCommand, BLOCK of them; the ones past the list's end draw nothing.
+struct Command {
+    uint count;
+    uint instanceCount;
+    uint firstIndex;
+    uint baseVertex;
+    uint baseInstance;
+};
+const uint DRAW_FACES = 16384u; // faces per command; must match CloudMesh.DRAW_FACES
+layout(std430, binding = 4) writeonly buffer Commands { Command commands[]; };
+layout(std430, binding = 5) writeonly buffer FaceList { uint faceList[]; };
+layout(std430, binding = 6) buffer Blocks {
+    uint visibleFaces;
+    uint blockOffsets[];
+};
+
+uniform int uPass;
+uniform uint uStretches; // two per row
+uniform uint uMaxFaces;  // the most the list holds, at most BLOCK * DRAW_FACES
+
+shared uint sums[BLOCK];
+
+// Inclusive prefix sum of value over the workgroup (Hillis-Steele). Every invocation must call it, so the barriers are
+// in uniform control flow.
+uint scan(uint value) {
+    uint id = gl_LocalInvocationID.x;
+    sums[id] = value;
+    memoryBarrierShared();
+    barrier();
+    for (uint offset = 1u; offset < BLOCK; offset <<= 1) {
+        uint add = id >= offset ? sums[id - offset] : 0u;
+        memoryBarrierShared();
+        barrier();
+        sums[id] += add;
+        memoryBarrierShared();
+        barrier();
+    }
+    return sums[id];
+}
+
+void main() {
+    uint id = gl_LocalInvocationID.x;
+    uint block = gl_WorkGroupID.x;
+    uint index = gl_GlobalInvocationID.x;
+    if (uPass == 1) {
+        uint blocks = (uStretches + BLOCK - 1u) / BLOCK;
+        uint sum = id < blocks ? blockOffsets[id] : 0u;
+        uint placed = scan(sum);
+        if (id < blocks) blockOffsets[id] = placed - sum;
+        uint total = sums[BLOCK - 1u];
+        if (id == 0u) visibleFaces = total;
+        uint start = id * DRAW_FACES;
+        uint listed = min(total, uMaxFaces);
+        uint drawn = listed > start ? min(listed - start, DRAW_FACES) : 0u;
+        commands[id] = Command(drawn * 6u, 1u, 0u, start * 4u, 0u);
+        return;
+    }
+    uvec2 stretch = index < uStretches ? stretches[index] : uvec2(0u);
+    uint count = stretch.y & ~REVERSED;
+    uint placed = scan(count);
+    if (uPass == 0) {
+        if (id == BLOCK - 1u) blockOffsets[block] = placed;
+        return;
+    }
+    // Among all visible faces, of which the first ones may not fit.
+    uint place = blockOffsets[block] + placed - count;
+    uint left = visibleFaces > uMaxFaces ? visibleFaces - uMaxFaces : 0u;
+    bool reversed = (stretch.y & REVERSED) != 0u;
+    for (uint i = left > place ? left - place : 0u; i < count; i++) {
+        faceList[place + i - left] = stretch.x + (reversed ? count - 1u - i : i);
+    }
+}

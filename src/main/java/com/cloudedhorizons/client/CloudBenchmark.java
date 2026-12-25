@@ -589,7 +589,6 @@ final class CloudBenchmark {
         lines.add("Date: " + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new Date(startMs)));
         lines.add("GPU: " + GL11.glGetString(GL11.GL_RENDERER) + " (" + GL11.glGetString(GL11.GL_VENDOR) + ")");
         lines.add("OpenGL: " + GL11.glGetString(GL11.GL_VERSION));
-        lines.add("Indirect count draws: " + (CloudRenderer.indirectCount ? "yes" : "no"));
         lines.add("");
         lines.add("Image: " + Setting.WIDTH + " x " + Setting.HEIGHT + ", FOV " + Setting.FOV);
         lines.add("Translucent at half resolution: " + (Config.halfResolutionTranslucent ? "yes" : "no"));

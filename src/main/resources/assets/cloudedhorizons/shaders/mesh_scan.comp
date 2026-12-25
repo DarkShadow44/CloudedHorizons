@@ -10,7 +10,7 @@
 // for go to Stats, all of them and the opaque lists' alone, for CloudMesh to report.
 //
 // Three passes (uPass) with barriers in between, each invocation on one command so neighbouring invocations read
-// neighbouring commands (like compact.comp):
+// neighbouring commands (like face_list.comp):
 //   0: each workgroup sums its block's counts into blockOffsets.
 //   1: one workgroup turns the block sums into each block's first vertex, and writes the stats.
 //   2: each workgroup sets its block's first vertices from its block's first vertex on, and cuts them to the budget.

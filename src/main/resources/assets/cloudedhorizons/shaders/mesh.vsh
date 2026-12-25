@@ -1,12 +1,11 @@
 #version 430 core
-// Builds the cloud quads directly from the face buffer written by mesh.comp. Each face is 6 vertices (two triangles),
-// and gl_VertexID selects the face and the corner. gl_VertexID includes the draw command's first vertex, so it also
-// selects the command's range of the buffer. The face's chunk record gives its world position and voxel size.
+// Builds the cloud quads directly from the face buffer written by mesh.comp, without vertex attributes: gl_VertexID
+// selects the face and the corner. The face's chunk record gives its world position and voxel size.
 //
-// The back-to-front order of the translucent faces (see Todo.md) needs some ranges drawn in reverse. The only vertex
-// attribute, aMirror, is instanced and read at the command's baseInstance, so it is a value per command: 0 draws the
-// range forward, otherwise face f is drawn as aMirror - 1 - f. Entry 0 of the mirror buffer is always 0, so commands
-// with baseInstance 0 are drawn forward.
+// Opaque faces are 6 vertices (two triangles) each. gl_VertexID includes the draw command's first vertex, so it also
+// selects the command's range of the buffer. Translucent faces (uListed) are drawn in the order of the face list
+// (face_list.comp), with 4 vertices each: an index buffer makes the two triangles, and gl_VertexID includes the
+// command's base vertex.
 //
 // Positions are computed relative to the camera in field coordinates (world X and Z, Y from the bottom of the cloud
 // field). The chunk origin and the camera's whole blocks are subtracted as integers, so the result stays exact far
@@ -28,8 +27,10 @@ struct Region {
 };
 layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
 
-layout(location = 0) in uint aMirror;
+// The visible translucent faces, back to front, as indices into the faces.
+layout(std430, binding = 3) readonly buffer FaceList { uint faceList[]; };
 
+uniform bool uListed; // draw the faces of the list
 uniform mat4 uProj;
 uniform mat4 uView;
 uniform ivec3 uCameraBlock;   // camera position in field coordinates, whole blocks (floor)
@@ -44,13 +45,13 @@ flat out vec3 vShade;  // the region's extent (x, y) and storminess (z)
 const vec3 N[6] = vec3[6](vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0), vec3(0, -1, 0), vec3(0, 0, 1), vec3(0, 0, -1));
 const vec3 U[6] = vec3[6](vec3(0, 1, 0), vec3(0, 0, 1), vec3(0, 0, 1), vec3(1, 0, 0), vec3(1, 0, 0), vec3(0, 1, 0));
 const vec3 W[6] = vec3[6](vec3(0, 0, 1), vec3(0, 1, 0), vec3(1, 0, 0), vec3(0, 0, 1), vec3(0, 1, 0), vec3(1, 0, 0));
-// Corners of the two triangles (0, 1, 2) and (0, 2, 3) as (u, w).
-const vec2 CORNERS[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), vec2(1, 1), vec2(0, 1));
+// Corners as (u, w), and which of them the two triangles take; like CloudMesh.createIndices.
+const vec2 CORNERS[4] = vec2[4](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1));
+const uint TRIANGLES[6] = uint[6](0u, 1u, 2u, 0u, 2u, 3u);
 
 void main() {
     uint vertex = uint(gl_VertexID);
-    uint index = vertex / 6u;
-    if (aMirror != 0u) index = aMirror - 1u - index;
+    uint index = uListed ? faceList[vertex / 4u] : vertex / 6u;
     uvec2 face = faces[index];
     vec3 voxel = vec3(float(face.x & 31u), float((face.x >> 10) & 255u), float((face.x >> 5) & 31u));
     ivec4 chunk = chunks[face.x >> 18];
@@ -62,7 +63,7 @@ void main() {
     Region region = regions[level * 256 + int(regionIndex)];
     vShade = vec3(region.extent, region.storm.x);
 
-    vec2 corner = CORNERS[vertex % 6u];
+    vec2 corner = CORNERS[uListed ? vertex % 4u : TRIANGLES[vertex % 6u]];
     // Faces on the positive side lie on the voxel's far plane.
     vec3 p = voxel + max(N[d], vec3(0.0)) + U[d] * corner.x + W[d] * corner.y;
 

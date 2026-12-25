@@ -70,14 +70,8 @@ public final class CloudRenderer {
     static int generateProgram;
     static int combineProgram;
     static int meshScanProgram;
-    static int compactProgram;
+    static int faceListProgram;
     static int drawProgram;
-    /**
-     * Whether the translucent draw can take its command count from a buffer (glMultiDrawArraysIndirectCount, OpenGL 4.6
-     * or ARB_indirect_parameters), so compact.comp can drop the empty commands; and whether that is the core function.
-     */
-    static boolean indirectCount;
-    static boolean indirectCountCore;
     /**
      * mesh.comp and order.comp per level (index = level), compiled for the level's size (#define SIZE): the levels
      * share one pair, except a last level of another size.
@@ -583,13 +577,7 @@ public final class CloudRenderer {
         generateProgram = Shaders.createComputeProgram("generate.comp", "noise.glsl");
         combineProgram = Shaders.createComputeProgram("combine.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
-        indirectCountCore = GL.getCapabilities().OpenGL46;
-        indirectCount = indirectCountCore || GL.getCapabilities().GL_ARB_indirect_parameters;
-        if (indirectCount) {
-            compactProgram = Shaders.createComputeProgram("compact.comp");
-        } else {
-            CloudedHorizons.LOG.info("No glMultiDrawArraysIndirectCount: empty translucent commands are drawn too");
-        }
+        faceListProgram = Shaders.createComputeProgram("face_list.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
         types = new CloudTypeBuffers();
         regionBuffer = new CloudRegionBuffer();

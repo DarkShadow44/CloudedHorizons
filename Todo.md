@@ -91,11 +91,9 @@ Worst case from `/clouds benchmark` at b26fd9e: 12.4 ms per frame (translucent f
 and 15.4 ms per tick (mesh write 9.0, count 3.4, interpolate 0.9), 85 million faces (78 million translucent). The
 GPU no longer holds 60 frames per second there. Measure each step with the benchmark and note it by commit.
 
-- [ ] The translucent draw (10.9 ms) is limited by its pixels in the worst case, not by its vertices: 4 vertices per
-  face saved only 0.08 ms of it (Architecture.md, Design decisions, has how to rebuild that). Confirm with the
-  benchmark at half its size (960 x 540): the draw should fall to about a quarter. Then:
-  - Fewer translucent layers (below) means less overdraw.
-  - Draw the translucent faces into a smaller buffer and scale it up when compositing: softer edges.
+- [ ] Half resolution for the translucent faces (`Config.halfResolutionTranslucent`) hardly saves time any more: at
+  71300b2, full resolution took 0.15 to 0.35 ms longer. Measure it again with the face list. Without it, the cracks
+  along the opaque cores would be gone.
 - [ ] Count and write share their neighbour tests (mesh write 2.2 + count 4.7 ms per mesh run before the
   count pass skipped blocks). The write pass repeats the count pass's voxel and neighbour reads.
   - The count pass stores each voxel's face mask (1 byte per voxel), the write pass reads it instead.
