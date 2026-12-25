@@ -99,7 +99,9 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
 - [ ] Count and write share their neighbour tests (mesh write 9.0 + count 3.4 ms per tick, every tick while the
   clouds morph). The write pass repeats the count pass's voxel and neighbour reads.
   - The count pass stores each voxel's face mask (1 byte per voxel), the write pass reads it instead.
-  - Or the write pass visits only the voxels with faces.
+  - The write pass already runs only for the groups of 64 voxels with faces (`Architecture.md`, Meshing).
+- [ ] The count pass still visits every voxel, though 70 % or more of the groups have no faces, and is now the bigger
+  part of a mesh run. `combine.comp` could mark where the field is all air or all opaque, so the count pass skips it.
 - [ ] If high softness is too slow: fewer translucent layers, e.g. fewer faces between translucent voxels. 78 of the
   85 million faces in the benchmark are translucent; this changes the look.
 

@@ -576,15 +576,25 @@ The face buffer is a budget, not the worst case (`CloudMesh.FACE_BUDGET_BYTES`, 
 
 Meshing has three passes and no readback of the faces:
 
-1. **Count:** `mesh.comp` with `uCount` adds vertices to each list's command. There is one workgroup per row; its
-   size equals the level's X dimension (`SIZE`).
+`mesh.comp` works in groups of 64 voxels along X (`GROUP`), several per row. Most groups have no faces, being all air
+or all inside a cloud.
+
+1. **Count:** `mesh.comp` with `uCount` adds vertices to each list's command. It visits every voxel. Each group notes
+   its number of translucent faces, and the groups with any faces go into a list, per level.
 2. **Scan:** `mesh_scan.comp` gives each list its first vertex and resets the write cursors. It performs an exclusive
    prefix sum in three passes, one invocation per command (like `compact.comp`): block sums, a scan of the blocks in
-   one workgroup, then the first vertices within each block. It then cuts the lists to the budget (above).
-3. **Write:** `mesh.comp` without `uCount` writes faces into the reserved ranges. Opaque voxels use one `atomicAdd`
-   on their list's cursor. A shared-memory prefix sum places translucent voxels in X order within each row, so
-   `order.comp` can binary-search a row's faces by X. Rows without translucent faces skip that prefix sum. Faces past
-   their list's cut count are dropped.
+   one workgroup, then the first vertices within each block. It then cuts the lists to the budget (above). It also
+   sizes the write pass's indirect dispatches, one per level, by the number of listed groups.
+3. **Write:** `mesh.comp` without `uCount` runs only for the listed groups and writes their faces into the reserved
+   ranges.
+   - Opaque voxels use one `atomicAdd` on their list's cursor.
+   - Translucent faces go in X order within each row, so `order.comp` can binary-search a row's faces by X. A group
+     starts after the translucent faces of the groups before it in the row, and a shared-memory prefix sum places its
+     voxels.
+   - Faces past their list's cut count are dropped.
+
+The groups' face counts and the list take 8 bytes per group: 55 MB at LOD size 32 and 256 voxels of height, 15 MB at
+LOD size 16. `experiments/mesh-bench` times the mesher and compares its faces without Minecraft.
 
 ### Drawing and translucent order
 
@@ -855,6 +865,26 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
       3 ms at the two steepest cameras), write 0.2 to 0.3 ms less: its cost is the voxel and neighbour reads.
     - From under the clouds the image is the same (at most 3 of 255). From the side, edges are crisper, and gaps
       between clouds open where only shell was.
+  - Facing the camera tested before the neighbour is read, 1d341f0 against 6abe542, all 21 cameras, GPU clock fixed:
+    the average of the 20 player cameras 15.4 to 13.8 ms per mesh run (count 4.13 to 3.46, write 8.90 to 7.90 ms).
+    The same faces and identical screenshots.
+  - The write pass without its prefix sum (faces placed with an atomic, out of order), on top of 1d341f0, camera
+    `centre`: 11.49 to 7.59 ms.
+  - The prefix sum replaced by bit counts (three barriers per row instead of 20), on top of 1d341f0, not kept. The
+    average of the 20 player cameras: write unchanged (7.90 to 7.86 ms), so the number of barriers is not the cost.
+    Count 3.46 to 4.06 ms, up to half slower (`outside-2000`), though its code did not change: both passes are one
+    program, and the write code affects how the count pass is compiled. Identical screenshots.
+  - Where the write pass's time goes, `experiments/mesh-bench` at 1d341f0 (camera `centre`, 11.7 ms), adding one part
+    at a time: starting the invocations 1.5 ms, fades 0, reading the voxel 2.2, its neighbours 1.3, list lookups and
+    counters 1.5, writing the faces 1.3, one barrier per row 1.6, the row's prefix sum 2.2.
+  - Groups of 64 voxels, and the write pass only for groups with faces, on top of 1d341f0, `experiments/mesh-bench`:
+    - `centre` (30 % of the groups have faces): write 11.7 to 4.4 ms, count 5.7 to 5.9 ms. At LOD size 16: write 2.65
+      to 1.29 ms, count 1.31 to 1.50 ms.
+    - `edge` (15 %): write 9.8 to 2.3 ms, count 3.3 to 5.0 ms. `outside-12000` (almost none): write 2.0 to 0.01 ms,
+      count 1.6 to 3.0 ms. Starting many small groups costs more than whole rows where the sky is empty.
+    - Counting in whole rows instead (with the same list) was faster in the emptier scenes, but slower at `centre`
+      (count 7.2 ms).
+    - The same faces in the same order (opaque ones as a set).
 
 ## Code conventions
 

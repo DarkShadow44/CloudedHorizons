@@ -1,0 +1,21 @@
+# Mesher benchmark without Minecraft
+
+Runs the mod's real shaders offscreen on the GPU (surfaceless EGL, bindings from `../render-compare/gl.py`) in the
+scene of `/clouds benchmark`: all LOD levels of the benchmark's region with translucent shells, then `mesh.comp` and
+`mesh_scan.comp` as `CloudMesh.build` runs them, with a timer around each pass. Takes a few seconds, so mesher ideas can
+be tried without building the mod. At 1d341f0 it was within 2 % of the game's times (camera `centre`).
+
+`python3 bench.py [key=value ...]`:
+
+- `lod` (32), `reps` (15).
+- `camx`, `camy`: the camera in level-0 voxels, from the region's centre and above the field bottom. The default is
+  `centre`; `camx=-3385 camy=-1.25` is `edge`, `camx=-4860` is `outside-12000`.
+- `shaders`: a folder with other versions of `mesh.comp` and `mesh_scan.comp`, with the same inputs.
+- `save=file.npz` and `compare=file.npz`: keep the faces and commands, and check that another version gives the same.
+  Opaque faces are in any order inside their lists, so they are compared as a set.
+
+Fix the GPU clock first (`Architecture.md`, Measurements) and close other programs that use the GPU. Needs Python 3
+with numpy, Mesa's libEGL and `run/client/cloudtypes/cumulonimbus.json`.
+
+Limits: the uniform setup is a copy of the Java code in Python, keep it in step. No drawing, no morphing, and other
+noise seeds than in the game, so the face counts differ by a few percent.

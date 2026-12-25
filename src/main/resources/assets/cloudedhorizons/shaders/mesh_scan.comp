@@ -1,7 +1,8 @@
 #version 430 core
 // Runs between the count and write passes of mesh.comp. Places the face lists one after the other in the face buffer,
 // in command order (all opaque lists, then all translucent lists), by setting the commands' first vertices from the
-// counts (an exclusive prefix sum), and resets the write cursors.
+// counts (an exclusive prefix sum), and resets the write cursors. Also sizes the write pass's dispatches by the groups
+// the count pass listed.
 //
 // The face buffer holds only uMaxVertices / 6 faces, a budget rather than the worst case. The lists past the budget
 // are cut: their counts are clamped to what still fits, so the write pass drops their other faces and the draws skip
@@ -34,6 +35,16 @@ layout(std430, binding = 4) writeonly buffer Stats {
     uint requestedVertices;
     uint opaqueVertices;
 };
+
+// Per level the write pass's dispatch and the number of groups it runs for (see mesh.comp).
+struct Dispatch {
+    uint x;
+    uint y;
+    uint z;
+    uint listed;
+};
+layout(std430, binding = 7) buffer Dispatches { Dispatch dispatches[]; };
+const uint DISPATCH_WIDTH = 65535u; // the most workgroups along X that GL guarantees; must match mesh.comp
 
 uniform int uPass;
 uniform uint uMaxVertices;     // the face buffer's size in vertices (6 per face)
@@ -72,6 +83,12 @@ void main() {
         if (id == BLOCK - 1u) {
             requestedVertices = placed;
             if (uOpaqueCommands >= total) opaqueVertices = placed;
+        }
+        if (id < uint(dispatches.length())) {
+            uint listed = dispatches[id].listed;
+            dispatches[id].x = min(listed, DISPATCH_WIDTH);
+            dispatches[id].y = (listed + DISPATCH_WIDTH - 1u) / DISPATCH_WIDTH;
+            dispatches[id].z = 1u;
         }
         return;
     }
