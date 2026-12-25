@@ -99,7 +99,7 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
       type shows when comparing runs.
     - Fixed settings by default, changed in memory only and restored after the run: LOD size 32, render distance 1680,
       softness 0.1, drop-off 32, morph speed 1, seed 0, frustum culling on.
-    - Drawn offscreen at 1920 x 1080 (`CloudRenderer.renderOffscreen`) from 21 fixed cameras in turn. The levels
+    - Drawn offscreen at 3840 x 2160 (`CloudRenderer.renderOffscreen`) from 21 fixed cameras in turn. The levels
       follow the current one, and the world's clouds are not drawn meanwhile.
     - The first camera, `reference`, is a worst case no player sees: 16 voxels outside the region's west edge, 128
       voxels up, looking east into it. It is the only camera of the results before the others were added.
@@ -677,9 +677,11 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
 
 Half resolution:
 
-- With `Config.halfResolutionTranslucent` (default on), `client/CloudHalfResolution` draws the translucent faces into
-  a half-size framebuffer and composites them onto the scene. It saved 1.4 of 10.9 ms in the benchmark. It
-  leaves thin cracks along the edge of opaque cores (see Todo).
+- With `Config.halfResolutionTranslucent` (default off), `client/CloudHalfResolution` draws the translucent faces into
+  a half-size framebuffer and composites them onto the scene. It is for GPUs that are slow at blending many pixels.
+  - It once saved 1.4 of 10.9 ms, with thick shells. With the shell limit and the face list it saves 0.08 ms of 2.42
+    at 3840 x 2160 (Measurements).
+  - It leaves thin cracks along the edge of opaque cores (see Todo), and softer edges.
   - The scene's depth is blitted into it first (same depth format), so terrain and opaque faces still hide them.
     Without a scene framebuffer of its own, the format is unknown, and they are drawn directly.
   - They blend as usual from transparent black, which leaves premultiplied colour and coverage; a full-screen
@@ -922,6 +924,15 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
       1.78 ms. `under-up-35` at LOD size 16: 1.64 to 1.02 ms.
     - Of the draw at `under-up-35`, few commands save 1.1 ms and 4 instead of 6 vertices per face 0.7 ms more.
     - Identical images.
+  - The same in `/clouds benchmark`, 358cde7 against 71300b2, all 21 cameras, GPU clock fixed: the average of the 20
+    player cameras 2.83 to 1.89 ms per frame (translucent faces 1.90 to 0.93, order and list 0.29 to 0.33 ms). The
+    slowest, `under-up-35`: 5.73 to 3.77 ms. 40 MB more memory. Identical screenshots.
+  - Translucent faces at half against full resolution, at 358cde7, `experiments/mesh-bench`, six views (LOD sizes 32 and
+    16): full resolution takes 0.02 to 0.57 ms longer at 1920 x 1080, and -0.07 to +0.14 ms at 3840 x 2160.
+  - The same in `/clouds benchmark` at 358cde7, 3840 x 2160, all 21 cameras, GPU clock fixed: the average of the 20
+    player cameras 2.35 ms per frame at half and 2.42 ms at full resolution. Full resolution costs at most 0.32 ms more
+    (`north-edge`), and nothing under the clouds. It has no cracks along the opaque cores.
+  - Benchmarks up to 358cde7 drew 1920 x 1080. Compare with them by `width=1920 height=1080`.
 
 ## Code conventions
 

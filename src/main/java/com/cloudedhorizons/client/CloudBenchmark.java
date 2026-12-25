@@ -99,8 +99,8 @@ final class CloudBenchmark {
         /** The region: a square of this many units, centred on the world origin. */
         REGION_SIZE("region", 6720, Config.MIN_REGION_SIZE, Config.MAX_REGION_SIZE, true),
         /** Size of the offscreen image in pixels, and its vertical field of view in degrees. */
-        WIDTH("width", 1920, 16, 7680, true),
-        HEIGHT("height", 1080, 16, 4320, true),
+        WIDTH("width", 3840, 16, 7680, true),
+        HEIGHT("height", 2160, 16, 4320, true),
         FOV("fov", 70, 1, 170, false),
         /** Ticks per position. The reference has its own defaults, but a given value counts for it too. */
         WARMUP_TICKS("warmup", 40, 1, 10000, true),

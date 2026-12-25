@@ -16,10 +16,10 @@ be tried without building the mod. At 1d341f0 it was within 2 % of the game's ti
 - `save=file.npz` and `compare=file.npz`: keep the faces and commands, and check that another version gives the same.
   Opaque faces are in any order inside their lists, so they are compared as a set.
 
-`python3 draw.py [key=value ...]` then also draws the clouds as `CloudMesh.draw` does, 1920 x 1080 with the translucent
-faces at half resolution, and times each step. It takes the options above, and:
+`python3 draw.py [key=value ...]` then also draws the clouds as `CloudMesh.draw` does and times each step. It takes the options above, and:
 
 - `pitch` (0): the camera's, looking east; negative looks up. `under-up-35` is `camx=-2735 camy=-7.5 pitch=-35`.
+- `width` (3840), `height` (2160), and `half` (1): the translucent faces at half resolution, or 0 for full.
 - `maxfaces`: a smaller face list, to see what happens when it is full.
 - `image=file.npy` and `reference=file.npy`: keep the image, and compare it with that of another version.
 

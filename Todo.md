@@ -91,9 +91,6 @@ Worst case from `/clouds benchmark` at b26fd9e: 12.4 ms per frame (translucent f
 and 15.4 ms per tick (mesh write 9.0, count 3.4, interpolate 0.9), 85 million faces (78 million translucent). The
 GPU no longer holds 60 frames per second there. Measure each step with the benchmark and note it by commit.
 
-- [ ] Half resolution for the translucent faces (`Config.halfResolutionTranslucent`) hardly saves time any more: at
-  71300b2, full resolution took 0.15 to 0.35 ms longer. Measure it again with the face list. Without it, the cracks
-  along the opaque cores would be gone.
 - [ ] Count and write share their neighbour tests (mesh write 2.2 + count 4.7 ms per mesh run before the
   count pass skipped blocks). The write pass repeats the count pass's voxel and neighbour reads.
   - The count pass stores each voxel's face mask (1 byte per voxel), the write pass reads it instead.
@@ -151,7 +148,8 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
   - Measured 2026-12-22 (LOD size 16, render distance about 1024): generating takes about 0.2 ms per tick for 1/40 of
     a snapshot, so about 8 ms for a whole one; interpolating the whole field about 1.1 ms. About 8 times more per
     voxel: possible with round-robin updates, but not cheap.
-- [ ] Thin cracks along the edge of opaque cores with `Config.halfResolutionTranslucent`: half-size pixels hidden by the
+- [ ] Minor, since it is off by default: thin cracks along the edge of opaque cores with
+  `Config.halfResolutionTranslucent`. Half-size pixels hidden by the
   core have no shell, and the linear filter spreads that onto the pixels beside the core. Fix: weight the half-size
   pixels by how close their depth is to the full-size pixel's when compositing.
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far; vanilla's global weather is

@@ -4,7 +4,7 @@ import os, sys, math
 BENCH=os.path.join(os.path.dirname(os.path.abspath(__file__)),'bench.py')
 if not any(a.startswith('reps=') for a in sys.argv): sys.argv.append('reps=1')
 __file__=BENCH; exec(compile(open(BENCH).read(),BENCH,'exec'))
-PITCH=float(opt.get('pitch',0)); W_,H_=1920,1080
+PITCH=float(opt.get('pitch',0)); W_,H_=int(opt.get('width',3840)),int(opt.get('height',2160)); HALF=int(opt.get('half',1))
 def F(n,*a): return fn(n,None,*a)
 glDisable=F('glDisable',u); glDepthMask=F('glDepthMask',C.c_ubyte); glBlendFuncSeparate=F('glBlendFuncSeparate',u,u,u,u)
 glMDI=F('glMultiDrawArraysIndirect',u,vp,i,i); glMDEI=F('glMultiDrawElementsIndirect',u,u,vp,i,i)
@@ -105,7 +105,9 @@ def opaque_ms():
     r=[]
     for _ in range(15): go=opaque_draw(DRAW); r.append(timed(go))
     return float(np.median(r[2:]))
-def full(): trans_begin(DRAW); trans_draw(); composite()
+def full():
+    if HALF: trans_begin(DRAW); trans_draw(); composite()
+    else: trans_begin(DRAW,W_,H_,scene); trans_draw()
 NONE=lambda:None
 o=opaque_ms(); h=med(NONE,hiz); d=med(NONE,order); l=med(NONE,face_list); opaque_draw(DRAW)(); x=med(NONE,full)
 print('draw: opaque %.2f  occlusion depth %.2f  order %.2f  face list %.2f  translucent %.2f  sum %.2f ms'%(o,h,d,l,x,o+h+d+l+x))

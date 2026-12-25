@@ -82,10 +82,10 @@ public final class Config {
     /** Debug: skip the chunks and parts of rows outside the view (frustum culling); off draws everything. */
     public static boolean frustumCulling = true;
     /**
-     * Debug: draw the translucent faces at half resolution and composite them (see CloudHalfResolution); off draws them
-     * directly, to compare.
+     * Draw the translucent faces at half resolution and composite them (see CloudHalfResolution): for GPUs that are slow
+     * at blending many pixels. Leaves thin cracks along the edge of opaque cores. Off draws them directly.
      */
-    public static boolean halfResolutionTranslucent = true;
+    public static boolean halfResolutionTranslucent = false;
     /**
      * Debug: skip the translucent faces hidden behind the opaque faces and the terrain (occlusion culling, see
      * CloudOcclusion); off draws them, to compare.
@@ -337,8 +337,8 @@ public final class Config {
         return configuration.get(
                 CATEGORY_CLOUDS,
                 "halfResolutionTranslucent",
-                true,
-                "Debug: translucent clouds at half resolution. False draws them at full resolution, to compare.");
+                false,
+                "Translucent clouds at half resolution: may be faster on slow GPUs, but leaves thin cracks at edges.");
     }
 
     private static Property lodCentreOriginProperty() {
