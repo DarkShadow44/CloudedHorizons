@@ -91,10 +91,14 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
     the driver.
   - `benchmark` runs `client/CloudBenchmark`, a reproducible measurement, about 3 minutes.
     `benchmark <position>` measures only one camera position.
+    - `name=value` arguments change its fixed values for that run, e.g. `benchmark under-up-35 lod=16 distance=1024`:
+      `lod`, `distance`, `blend`, `fade`, `softness`, `dropoff`, `seed`, `morph`, `frustum` (0 or 1), `region`,
+      `width`, `height`, `fov`, `warmup`, `measure` (ticks) and `type` (a saved type's id). The report lists the changed
+      ones. The cameras keep their distances to the region's edge when `region` changes.
     - One standing 6720 x 6720 unit region of the saved type `cumulonimbus`; the report holds its JSON, so a changed
       type shows when comparing runs.
-    - Fixed settings, changed in memory only and restored after the run: LOD size 32, render distance 1680, softness
-      0.1, drop-off 32, morph speed 1, seed 0, frustum culling on.
+    - Fixed settings by default, changed in memory only and restored after the run: LOD size 32, render distance 1680,
+      softness 0.1, drop-off 32, morph speed 1, seed 0, frustum culling on.
     - Drawn offscreen at 1920 x 1080 (`CloudRenderer.renderOffscreen`) from 21 fixed cameras in turn. The levels
       follow the current one, and the world's clouds are not drawn meanwhile.
     - The first camera, `reference`, is a worst case no player sees: 16 voxels outside the region's west edge, 128
@@ -843,7 +847,7 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
   - Noise tiles instead of snapshots, 5eca64f against 00f33e4, all 21 cameras, GPU clock fixed: noise memory 2642 to
     1728 MB, all cloud memory 4169 to 3244 MB. The average of the 20 player cameras: 17.2 to 15.9 ms per mesh run
     (under the clouds 2 to 2.6 ms less), 4.35 to 4.39 ms per frame (unchanged within the noise).
-  - Shell limit of 3 voxels on top of d68325a, against 5eca64f, all 21 cameras, GPU clock fixed:
+  - Shell limit of 3 voxels, 6abe542 against 5eca64f, all 21 cameras, GPU clock fixed:
     - The average of the 20 player cameras: 4.39 to 2.72 ms per frame. The reference: 8.52 to 4.56 ms.
     - The slowest camera, `under-up-35`: 10.19 to 5.66 ms. `edge-up-20`: 9.36 to 5.08 ms.
     - Faces under the clouds: 82.2 to 36.2 million (29.8 million translucent), 276 MB of the 1 GB face buffer.

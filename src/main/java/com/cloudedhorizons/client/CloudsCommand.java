@@ -1,5 +1,6 @@
 package com.cloudedhorizons.client;
 
+import java.util.Arrays;
 import java.util.List;
 
 import net.minecraft.client.Minecraft;
@@ -23,8 +24,8 @@ import com.cloudedhorizons.Config;
  */
 public final class CloudsCommand extends CommandBase {
 
-    private static final String USAGE = "/clouds <flyspeed [speed] | profile | preview | benchmark [position] | spawn | info | remove | morph | speed | seed>";
-    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile | preview | benchmark [position]>";
+    private static final String USAGE = "/clouds <flyspeed [speed] | profile | preview | benchmark [position] [setting=value ...] | spawn | info | remove | morph | speed | seed>";
+    private static final String LOCAL_USAGE = "/clouds <flyspeed [speed] | morph [speed] | seed [seed] | profile | preview | benchmark [position] [setting=value ...]>";
 
     @Override
     public String getCommandName() {
@@ -55,7 +56,9 @@ public final class CloudsCommand extends CommandBase {
             Minecraft.getMinecraft().thePlayer.sendChatMessage("/clouds " + String.join(" ", args));
             return;
         }
-        if (args.length == 0 || args.length > 2) {
+        // The benchmark takes any number of settings.
+        boolean benchmark = args.length > 0 && "benchmark".equalsIgnoreCase(args[0]);
+        if (args.length == 0 || (args.length > 2 && !benchmark)) {
             throw new WrongUsageException(local || !CloudRenderer.hasServerState() ? LOCAL_USAGE : USAGE);
         }
         // parseDouble and parseInt throw a NumberInvalidException, which Minecraft reports in chat.
@@ -107,14 +110,19 @@ public final class CloudsCommand extends CommandBase {
             } else {
                 reply(sender, "Preview off");
             }
-        } else if ("benchmark".equalsIgnoreCase(args[0])) {
+        } else if (benchmark) {
             // Measures a fixed scene offscreen, from all camera positions or the given one, and saves the results and
-            // screenshots (see CloudBenchmark).
-            String error = CloudBenchmark.start(args.length == 2 ? args[1] : null);
-            String duration = args.length == 2 ? "up to 20 seconds" : "about 3 minutes";
+            // screenshots (see CloudBenchmark). Arguments like lod=16 change its settings for this run.
+            String error = CloudBenchmark.start(Arrays.asList(args).subList(1, args.length));
+            if (error != null) {
+                reply(sender, error);
+                return;
+            }
+            String changes = CloudBenchmark.changes();
             reply(
                     sender,
-                    error != null ? error : "Cloud benchmark started, " + duration + ": keep the game unpaused");
+                    "Cloud benchmark started" + (changes.isEmpty() ? "" : " with " + changes) + ", at least "
+                            + CloudBenchmark.seconds() + " seconds: keep the game unpaused");
         } else {
             throw new WrongUsageException(LOCAL_USAGE);
         }
@@ -145,8 +153,8 @@ public final class CloudsCommand extends CommandBase {
 
     @Override
     public List<String> addTabCompletionOptions(ICommandSender sender, String[] args) {
-        if (args.length == 2 && "benchmark".equalsIgnoreCase(args[0])) {
-            return getListOfStringsMatchingLastWord(args, CloudBenchmark.positionNames());
+        if (args.length >= 2 && "benchmark".equalsIgnoreCase(args[0])) {
+            return getListOfStringsMatchingLastWord(args, CloudBenchmark.completions());
         }
         if (args.length != 1) {
             return null;

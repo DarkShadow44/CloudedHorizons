@@ -881,7 +881,7 @@ public final class CloudRenderer {
     /** The morph speed in effect: the server's while {@link #synced}, else {@link Config#morphSpeed}. */
     static double morphSpeed() {
         if (CloudBenchmark.active()) {
-            return CloudBenchmark.MORPH_SPEED;
+            return CloudBenchmark.morphSpeed();
         }
         return synced ? serverMorphSpeed : Config.morphSpeed;
     }
