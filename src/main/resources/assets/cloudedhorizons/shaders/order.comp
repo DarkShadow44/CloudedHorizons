@@ -27,8 +27,8 @@
 // hidden behind the opaque faces and the terrain, by the depth pyramid CloudOcclusion builds after the opaque draw
 // (each texel the farthest depth of the ones below it). A stretch is hidden when its box, widened like for the
 // frustum, lies behind the pyramid's texels it covers on screen. Only the far ends can go, a hole in the middle
-// cannot: each half is one contiguous stretch. The GPU pays per submitted triangle even when the depth test rejects
-// all its pixels, so this is what saves the time.
+// cannot: each half is one contiguous stretch. face_cull.comp drops those faces afterwards, one by one; trimming the
+// ends first leaves it fewer to test.
 
 layout(local_size_x = 64) in;
 

@@ -21,7 +21,7 @@ DEPTHF=int(opt.get('depth','0x81A6'),0)
 scene=fbo(W_,H_); hw,hh=W_//2,H_//2; halfb=fbo(hw,hh); copy=fbo(W_,H_)
 pyr=tex(TEX2D); PL=max(hw,hh).bit_length(); glTexStorage2D(TEX2D,PL,0x822E,hw,hh); glTexParameteri(TEX2D,0x2801,0x2700); glTexParameteri(TEX2D,0x2800,0x2600)
 # matrices, column-major via transpose
-lw=levels[-1]['SIZE']*8*levels[-1]['U']; near,far=1.,math.sqrt(2*lw*lw+2048**2); fy=1/math.tan(math.radians(70)/2)
+lw=levels[-1]['SIZE']*8*levels[-1]['U']; near,far=float(opt.get('near',1)),math.sqrt(2*lw*lw+2048**2); fy=1/math.tan(math.radians(70)/2)
 proj=np.array([[fy*H_/W_,0,0,0],[0,fy,0,0],[0,0,-(far+near)/(far-near),-2*far*near/(far-near)],[0,0,-1,0]],np.float64)
 def rot(a,ax):
     a=math.radians(a); c,s=math.cos(a),math.sin(a); m=np.eye(4)
@@ -39,21 +39,22 @@ for n,l in enumerate(levels):
 rec=np.array(rec,np.int32); chunkb=buf(rec.tobytes())
 rg=np.zeros((len(levels)*256,6),np.float32); rg[:,2]=bottom; rg[:,3]=top; rg[:,4]=t.get('storminess',.5); regb=buf(rg.tobytes())
 rowsn=rb; LISTED=min(MAXF,int(opt.get('maxfaces',1024*16384))); lblocks=(2*rowsn+1023)//1024  # as in CloudMesh
-stretches=empty(2*rowsn*8); flist=empty(LISTED*4); ldraw=empty(1024*20); lblock=empty(4+lblocks*4)
+stretches=empty(2*rowsn*8); flist=empty(LISTED*4); ldraw=empty(1024*20); lblock=empty((5+1024)*4)
+culled=empty(LISTED*4); masks=empty((LISTED+16383)//16384*256*8); CULLING=int(opt.get('cull',1))
 indices=(np.arange(16384)[:,None]*4+np.array([0,1,2,0,2,3])).astype(np.uint16)
 vao=u(); glGenVertexArrays(1,C.byref(vao)); glBindVertexArray(vao.value); ib=u(); glGenBuffers(1,C.byref(ib)); glBindBuffer(0x8893,ib.value); glBufferData(0x8893,indices.nbytes,indices.ctypes.data,0x88E4)
 evao=u(); glGenVertexArrays(1,C.byref(evao))
 def setup(p,listed):
     P=Prog(p); glUseProgram(p); glUniform1i(P.uListed,listed); glUniformMatrix4fv(P.uProj,1,0,pj.ctypes.data); glUniformMatrix4fv(P.uView,1,0,vw.ctypes.data)
     fl=np.floor(cam).astype(int); fr=cam-fl; glUniform3i(P.uCameraBlock,*map(int,fl)); glUniform3f(P.uCameraFraction,*fr); glUniform3f(P.uColour,1,1,1)
-    for b,x in enumerate((faces,chunkb,regb,flist)): glBindBufferBase(SSBO,b,x)
+    for b,x in enumerate((faces,chunkb,regb,culled if CULLING else flist)): glBindBufferBase(SSBO,b,x)
     glBindVertexArray(vao.value)
-DRAW=program_vf(SH+'/mesh.vsh',SH+'/mesh.fsh'); COMP=program_vf(SH+'/composite.vsh',SH+'/composite.fsh'); HIZ=program(SH+'/hiz.comp'); LIST=program(SH+'/face_list.comp')
+DRAW=program_vf(SH+'/mesh.vsh',SH+'/mesh.fsh'); COMP=program_vf(SH+'/composite.vsh',SH+'/composite.fsh'); HIZ=program(SH+'/hiz.comp'); LIST=program(SH+'/face_list.comp'); CULL=program(SH+'/face_cull.comp')
 ORD=[program(SH+'/order.comp',defines='#define SIZE %d\n'%l['SIZE']) for l in levels]
 # visible chunk runs, CPU like drawVisibleChunks
 planes=[vp4[3]+(1 if p%2==0 else -1)*vp4[p//2] for p in range(5)]
 lo=np.array([rec[:,0]-cam[0],rec[:,1]-cam[1],rec[:,2]-cam[2]],float); marg=.55*rec[:,3]; lo[0]-=marg; lo[2]-=marg
-hi=lo+np.array([32*rec[:,3]+2*marg,np.full(len(rec),256*8.),32*rec[:,3]+2*marg]); vis=np.ones(len(rec),bool)
+hi=lo+np.array([32*rec[:,3]+2*marg,np.full(len(rec),HEIGHT*8.),32*rec[:,3]+2*marg]); vis=np.ones(len(rec),bool)
 for p in planes: vis&=sum(p[a]*(hi[a] if p[a]>0 else lo[a]) for a in range(3))+p[3]>=0
 runs=[]; s0=None
 for k,v in enumerate(list(vis)+[False]):
@@ -86,6 +87,17 @@ def face_list():
     for b,x in ((3,stretches),(4,ldraw),(5,flist),(6,lblock)): glBindBufferBase(SSBO,b,x)
     for k in range(3): glMemoryBarrier(0x2000); glUniform1i(P.uPass,k); glDispatchCompute(1 if k==1 else lblocks,1,1)
     glMemoryBarrier(0xFFFFFFFF)
+def cull():  # CloudMesh.cullFaceList
+    glUseProgram(CULL); P=Prog(CULL); glUniformMatrix4fv(P.uProj,1,0,pj.ctypes.data); glUniformMatrix4fv(P.uView,1,0,vw.ctypes.data)
+    fl=np.floor(cam).astype(int); fr=cam-fl; glUniform3i(P.uCameraBlock,*map(int,fl)); glUniform3f(P.uCameraFraction,*fr)
+    glUniform1i(P.uHiZLevels,PL); glUniform2i(P.uHiZViewport,W_,H_); glUniform1f(P.uWiden,1 if HALF else .01)
+    glActiveTexture(0x84C3); glBindTexture(TEX2D,pyr); glActiveTexture(0x84C0); glBindBuffer(0x90EE,lblock)
+    for b,x in enumerate((faces,chunkb,regb,flist,ldraw,culled,lblock,masks)): glBindBufferBase(SSBO,b,x)
+    for k in range(3):
+        glMemoryBarrier(0x2000); glUniform1i(P.uPass,k)
+        if k==1: glDispatchCompute(1,1,1)
+        else: glDispatchComputeIndirect(4)
+    glMemoryBarrier(0xFFFFFFFF)
 def trans_begin(p,w=hw,h=hh,target=None):
     t_=target or halfb; glBindFramebuffer(0x8CA8,scene[0]); glBindFramebuffer(0x8CA9,t_[0]); glViewport(0,0,w,h)
     if t_ is not scene: glDepthMask(1); glBlit(0,0,W_,H_,0,0,w,h,0x100,0x2600)
@@ -109,9 +121,9 @@ def full():
     if HALF: trans_begin(DRAW); trans_draw(); composite()
     else: trans_begin(DRAW,W_,H_,scene); trans_draw()
 NONE=lambda:None
-o=opaque_ms(); h=med(NONE,hiz); d=med(NONE,order); l=med(NONE,face_list); opaque_draw(DRAW)(); x=med(NONE,full)
-print('draw: opaque %.2f  occlusion depth %.2f  order %.2f  face list %.2f  translucent %.2f  sum %.2f ms'%(o,h,d,l,x,o+h+d+l+x))
-print('visible translucent faces %.2f M'%(read(lblock,1)[0]/1e6))
+o=opaque_ms(); h=med(NONE,hiz); d=med(NONE,order); l=med(NONE,face_list); c=med(face_list,cull) if CULLING else 0.; opaque_draw(DRAW)(); x=med(NONE,full)
+print('draw: opaque %.2f  occlusion depth %.2f  order %.2f  face list %.2f  culling %.2f  translucent %.2f  sum %.2f ms'%(o,h,d,l,c,x,o+h+d+l+c+x))
+print('listed translucent faces %.2f M, drawn %.2f M'%(read(lblock,1)[0]/1e6,read(ldraw,5120)[::5].sum()/6e6))
 opaque_draw(DRAW)(); full()
 a=np.zeros((H_,W_,4),np.uint8); glBindFramebuffer(0x8D40,scene[0]); glPixelStorei(0x0D05,1); glReadPixels(0,0,W_,H_,0x1908,0x1401,a.ctypes.data); a=a[::-1,:,:3]
 if 'image' in opt: np.save(opt['image'],a)

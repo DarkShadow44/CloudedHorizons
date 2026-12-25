@@ -1,0 +1,237 @@
+#version 430 core
+// Runs every frame after face_list.comp, with occlusion culling: copies the faces of its list that can be seen into a
+// second list, which is drawn instead. A face goes when it covers no pixel's centre, or lies behind the opaque faces
+// and the terrain, by the depth pyramid CloudOcclusion builds. The rest keeps its order, so the blending is unchanged.
+//
+// order.comp only trims the rows' far ends. With big clouds, most of what it leaves is still hidden, and the GPU pays
+// per submitted triangle even when none of its pixels are drawn.
+//
+// Before single faces, STRETCH neighbours of the list are tested together by the box around their voxels, if they are
+// in one row: most are hidden, so most faces need no test of their own.
+//
+// Three passes (uPass) with barriers in between. A workgroup handles DRAW_FACES faces, an invocation RUN of them:
+//   0: tests the faces, keeps a bit for each, and adds up the workgroup's visible ones.
+//   1: one workgroup turns the sums into each workgroup's first place, and writes the draw commands.
+//   2: writes the visible faces from there on.
+
+layout(local_size_x = 256) in; // must match INVOCATIONS
+
+const uint INVOCATIONS = 256u;
+const uint RUN = 64u;           // DRAW_FACES / INVOCATIONS, a bit each in a uvec2
+const uint STRETCH = 4u;        // divides RUN
+const uint DRAW_FACES = 16384u; // faces per draw command and per workgroup; must match CloudMesh.DRAW_FACES
+const uint SUMS = 4u;           // workgroups per invocation of pass 1: at most 1024, CloudMesh.LIST_BLOCK
+
+// See mesh.vsh for these three.
+layout(std430, binding = 0) readonly buffer Faces { uvec2 faces[]; };
+layout(std430, binding = 1) readonly buffer Chunks { ivec4 chunks[]; };
+struct Region {
+    vec2 displacement;
+    vec2 extent;
+    vec2 storm;
+};
+layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
+layout(std430, binding = 3) readonly buffer FaceList { uint faceList[]; };
+// See face_list.comp.
+struct Command {
+    uint count;
+    uint instanceCount;
+    uint firstIndex;
+    uint baseVertex;
+    uint baseInstance;
+};
+layout(std430, binding = 4) writeonly buffer Commands { Command commands[]; };
+layout(std430, binding = 5) writeonly buffer VisibleList { uint visibleList[]; };
+// face_list.comp's; its block offsets are no longer needed, so they are reused for the workgroups here.
+layout(std430, binding = 6) buffer Blocks {
+    uint listedFaces;
+    uint cullDispatch[3];
+    uint blockOffsets[];
+};
+// Per invocation of passes 0 and 2, a bit per face: visible.
+layout(std430, binding = 7) buffer Masks { uvec2 masks[]; };
+
+uniform int uPass;
+uniform mat4 uProj;
+uniform mat4 uView;
+uniform ivec3 uCameraBlock;
+uniform vec3 uCameraFraction;
+layout(binding = 3) uniform sampler2D uHiZ; // like order.comp's
+uniform int uHiZLevels;
+uniform ivec2 uHiZViewport;
+uniform float uWiden; // how far beyond its edges a face counts, in pixels: more if drawn at half resolution
+
+// The tests' depths and the rasterizer's are rounded differently, and the depth buffer may hold only 24 bits.
+const float DEPTH_TOLERANCE = 5e-7;
+
+// Like mesh.vsh.
+const vec3 N[6] = vec3[6](vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0), vec3(0, -1, 0), vec3(0, 0, 1), vec3(0, 0, -1));
+const vec3 U[6] = vec3[6](vec3(0, 1, 0), vec3(0, 0, 1), vec3(0, 0, 1), vec3(1, 0, 0), vec3(1, 0, 0), vec3(0, 1, 0));
+const vec3 W[6] = vec3[6](vec3(0, 0, 1), vec3(0, 1, 0), vec3(1, 0, 0), vec3(0, 0, 1), vec3(0, 1, 0), vec3(1, 0, 0));
+
+shared uint sums[INVOCATIONS];
+
+mat4 viewProj;
+
+// The pyramid's texel that covers a pixel; must match order.comp.
+ivec2 hiZTexel(ivec2 pixel, int level) {
+    return min(pixel >> (level + 1), textureSize(uHiZ, level) - 1);
+}
+
+// Whether nothing is drawn in the rectangle [low, high] on screen from the nearest depth on, all in normalized device
+// coordinates: it holds no pixel's centre, or the pyramid is nearer everywhere.
+bool hidden(vec3 low, vec3 high) {
+    vec2 size = vec2(uHiZViewport);
+    // Clamped to just outside the screen, so the conversion to integers cannot overflow.
+    vec2 pixelLow = clamp((low.xy * 0.5 + 0.5) * size - uWiden, vec2(-1.0), size + 1.0);
+    vec2 pixelHigh = clamp((high.xy * 0.5 + 0.5) * size + uWiden, vec2(-1.0), size + 1.0);
+    ivec2 first = max(ivec2(ceil(pixelLow - 0.5)), 0);
+    ivec2 last = min(ivec2(floor(pixelHigh - 0.5)), uHiZViewport - 1);
+    if (any(lessThan(last, first))) return true;
+    // The level whose texels are larger than the distance between the first and the last pixel: at most 2 x 2 texels.
+    ivec2 span = last - first;
+    int level = clamp(findMSB(max(max(span.x, span.y), 1)), 0, uHiZLevels - 1);
+    ivec2 a = hiZTexel(first, level);
+    ivec2 b = hiZTexel(last, level);
+    float farthest = max(
+        max(texelFetch(uHiZ, a, level).r, texelFetch(uHiZ, b, level).r),
+        max(texelFetch(uHiZ, ivec2(a.x, b.y), level).r, texelFetch(uHiZ, ivec2(b.x, a.y), level).r));
+    return low.z * 0.5 + 0.5 > farthest + DEPTH_TOLERANCE;
+}
+
+vec2 displacement(uvec2 face, ivec4 chunk) {
+    return regions[(findLSB(chunk.w) - 3) * 256 + int(face.y >> 24)].displacement;
+}
+
+vec3 voxelIn(uvec2 face) {
+    return vec3(float(face.x & 31u), float((face.x >> 10) & 255u), float((face.x >> 5) & 31u));
+}
+
+// The voxel's minimum corner relative to the camera, before its region's displacement.
+vec3 voxelCorner(uvec2 face, ivec4 chunk) {
+    return vec3(chunk.xyz - uCameraBlock) - uCameraFraction + voxelIn(face) * float(chunk.w);
+}
+
+bool faceHidden(uvec2 face) {
+    ivec4 chunk = chunks[face.x >> 18];
+    uint d = face.y & 7u;
+    float size = float(chunk.w);
+    vec3 position = voxelCorner(face, chunk) + max(N[d], vec3(0.0)) * size;
+    position.xz += displacement(face, chunk);
+    vec4 corner = viewProj * vec4(position, 1.0);
+    vec4 u = viewProj * vec4(U[d] * size, 0.0);
+    vec4 w = viewProj * vec4(W[d] * size, 0.0);
+    vec3 low = vec3(1e9);
+    vec3 high = vec3(-1e9);
+    for (int i = 0; i < 4; i++) {
+        vec4 clip = corner + u * float(i & 1) + w * float(i >> 1);
+        // Reaching behind the camera.
+        if (clip.w <= 0.0) return false;
+        vec3 ndc = clip.xyz / clip.w;
+        low = min(low, ndc);
+        high = max(high, ndc);
+    }
+    return hidden(low, high);
+}
+
+// Whether all faces of the list between these two are hidden, by the box around both voxels. Only if they are in one
+// row (same level, layer, Z and region): the list has a row's faces in X order, so the others are in between.
+bool stretchHidden(uvec2 a, uvec2 b) {
+    ivec4 chunkA = chunks[a.x >> 18];
+    ivec4 chunkB = chunks[b.x >> 18];
+    bool sameRow = ((a.x ^ b.x) & 0x3FFE0u) == 0u && chunkA.yzw == chunkB.yzw;
+    if (!sameRow || (a.y >> 24) != (b.y >> 24)) return false;
+    vec3 cornerA = voxelCorner(a, chunkA);
+    vec3 cornerB = voxelCorner(b, chunkB);
+    vec3 position = min(cornerA, cornerB);
+    vec3 size = abs(cornerA - cornerB) + float(chunkA.w);
+    position.xz += displacement(a, chunkA);
+    vec4 corner = viewProj * vec4(position, 1.0);
+    vec3 low = vec3(1e9);
+    vec3 high = vec3(-1e9);
+    for (int i = 0; i < 8; i++) {
+        vec3 offset = size * vec3(i & 1, (i >> 1) & 1, i >> 2);
+        vec4 clip = corner + viewProj * vec4(offset, 0.0);
+        if (clip.w <= 0.0) return false;
+        vec3 ndc = clip.xyz / clip.w;
+        low = min(low, ndc);
+        high = max(high, ndc);
+    }
+    return hidden(low, high);
+}
+
+// The bits of the visible ones among count faces of the list from first on.
+uvec2 testFaces(uint first, uint count) {
+    uvec2 mask = uvec2(0u);
+    for (uint start = 0u; start < count; start += STRETCH) {
+        uint end = min(start + STRETCH, count);
+        if (stretchHidden(faces[faceList[first + start]], faces[faceList[first + end - 1u]])) continue;
+        for (uint i = start; i < end; i++) {
+            if (!faceHidden(faces[faceList[first + i]])) mask[i >> 5] |= 1u << (i & 31u);
+        }
+    }
+    return mask;
+}
+
+// Pass 1.
+void placeGroups(uint id) {
+    uvec4 own = uvec4(0u);
+    for (uint i = 0u; i < SUMS; i++) {
+        uint group = id * SUMS + i;
+        if (group < cullDispatch[0]) own[i] = blockOffsets[group];
+    }
+    sums[id] = own.x + own.y + own.z + own.w;
+    memoryBarrierShared();
+    barrier();
+    uint place = 0u;
+    uint total = 0u;
+    for (uint i = 0u; i < INVOCATIONS; i++) {
+        if (i < id) place += sums[i];
+        total += sums[i];
+    }
+    for (uint i = 0u; i < SUMS; i++) {
+        uint group = id * SUMS + i;
+        blockOffsets[group] = place;
+        place += own[i];
+        uint start = group * DRAW_FACES;
+        uint drawn = total > start ? min(total - start, DRAW_FACES) : 0u;
+        commands[group] = Command(drawn * 6u, 1u, 0u, start * 4u, 0u);
+    }
+}
+
+void main() {
+    uint id = gl_LocalInvocationID.x;
+    if (uPass == 1) {
+        placeGroups(id);
+        return;
+    }
+    uint run = gl_GlobalInvocationID.x;
+    uint first = run * RUN;
+    uvec2 mask;
+    if (uPass == 0) {
+        viewProj = uProj * uView;
+        mask = testFaces(first, listedFaces > first ? min(listedFaces - first, RUN) : 0u);
+        masks[run] = mask;
+    } else {
+        mask = masks[run];
+    }
+    sums[id] = uint(bitCount(mask.x) + bitCount(mask.y));
+    memoryBarrierShared();
+    barrier();
+    if (uPass == 0) {
+        if (id == 0u) {
+            uint total = 0u;
+            for (uint i = 0u; i < INVOCATIONS; i++) total += sums[i];
+            blockOffsets[gl_WorkGroupID.x] = total;
+        }
+        return;
+    }
+    uint place = blockOffsets[gl_WorkGroupID.x];
+    for (uint i = 0u; i < id; i++) place += sums[i];
+    for (uint half32 = 0u; half32 < 2u; half32++) {
+        for (uint left = mask[half32]; left != 0u; left &= left - 1u) {
+            visibleList[place] = faceList[first + half32 * 32u + uint(findLSB(left))];
+            place += 1u;
+        }
+    }
+}

@@ -54,12 +54,22 @@ final class CloudMesh {
      */
     private static final long FACE_BUDGET_BYTES = 1024L << 20;
     private static final long FACE_LOG_INTERVAL_MS = 10000L;
-    /** Stretches per workgroup of face_list.comp, the most workgroups it can handle, and its draw commands. */
+    /**
+     * Stretches per workgroup of face_list.comp, the most workgroups it and face_cull.comp can handle, and their draw
+     * commands.
+     */
     private static final int LIST_BLOCK = 1024;
     /**
-     * Faces per translucent draw command, 4 vertices each: as many as 16-bit indices reach. Must match face_list.comp.
+     * Faces per translucent draw command, 4 vertices each: as many as 16-bit indices reach. Must match face_list.comp
+     * and face_cull.comp.
      */
     private static final int DRAW_FACES = 16384;
+    /** Invocations per workgroup of face_cull.comp, each with {@link #CULL_MASK_BYTES} for its faces. */
+    private static final int CULL_INVOCATIONS = 256;
+    private static final int CULL_MASK_BYTES = 8;
+    /** Bytes of {@link #listBlockBuffer}, and where face_cull.comp's dispatch is in it; see face_list.comp. */
+    private static final long LIST_BLOCK_BYTES = (5L + LIST_BLOCK) * 4L;
+    private static final long CULL_DISPATCH_OFFSET = 4L;
     /** Bytes per translucent draw command (DrawElementsIndirectCommand). */
     private static final int DRAW_ELEMENTS_BYTES = 20;
     /**
@@ -151,6 +161,12 @@ final class CloudMesh {
     private int faceListBuffer;
     private int listDrawBuffer;
     private int listBlockBuffer;
+    /**
+     * With occlusion culling: the faces of the list that can be seen, drawn instead of it, and a bit per face of the
+     * list (see face_cull.comp).
+     */
+    private int culledListBuffer;
+    private int cullMaskBuffer;
     private final int listBlocks;
     private final int listedFaces;
 
@@ -265,7 +281,15 @@ final class CloudMesh {
         }
         listBlockBuffer = GL15.glGenBuffers();
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, listBlockBuffer);
-        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 4L + listBlocks * 4L, GL15.GL_DYNAMIC_DRAW);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, LIST_BLOCK_BYTES, GL15.GL_DYNAMIC_DRAW);
+        culledListBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, culledListBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, listedFaces * 4L, GL15.GL_DYNAMIC_DRAW);
+        // Whole workgroups.
+        long cullMaskBytes = (long) ((listedFaces + DRAW_FACES - 1) / DRAW_FACES) * CULL_INVOCATIONS * CULL_MASK_BYTES;
+        cullMaskBuffer = GL15.glGenBuffers();
+        GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, cullMaskBuffer);
+        GL15.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, cullMaskBytes, GL15.GL_DYNAMIC_DRAW);
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         faceRegions = GLAllocation.createDirectFloatBuffer(levels.length * 256 * CloudLodLevel.FACE_REGION_FLOATS);
         faceRegionBuffer = GL15.glGenBuffers();
@@ -274,8 +298,8 @@ final class CloudMesh {
         GL15.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
         faceVao = createFaceVao();
         faceBytes = maxFaces * 8L;
-        commandBytes = (chunks + rows) * (16L + 4L) + 2L * rows * 8L + listedFaces * 4L
-                + (long) LIST_BLOCK * DRAW_ELEMENTS_BYTES + 4L + listBlocks * 4L + DRAW_FACES * 6L * 2L
+        commandBytes = (chunks + rows) * (16L + 4L) + 2L * rows * 8L + 2L * listedFaces * 4L
+                + cullMaskBytes + (long) LIST_BLOCK * DRAW_ELEMENTS_BYTES + LIST_BLOCK_BYTES + DRAW_FACES * 6L * 2L
                 + (long) chunks * CloudChunk.RECORD_BYTES + 8L + scanBlocks * 4L
                 + 2L * groups * 4L + blocks * 4L + 2L * levels.length * DISPATCH_BYTES;
     }
@@ -587,16 +611,7 @@ final class CloudMesh {
         GL20.glUniform1i(GL20.glGetUniformLocation(drawProgram, "uListed"), 0);
         GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(drawProgram, "uProj"), false, PROJECTION);
         GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(drawProgram, "uView"), false, MODELVIEW);
-        // The camera, split into whole blocks and the remainder.
-        int blockX = MathHelper.floor_double(cameraX);
-        int blockY = MathHelper.floor_double(fieldY);
-        int blockZ = MathHelper.floor_double(cameraZ);
-        GL20.glUniform3i(GL20.glGetUniformLocation(drawProgram, "uCameraBlock"), blockX, blockY, blockZ);
-        GL20.glUniform3f(
-                GL20.glGetUniformLocation(drawProgram, "uCameraFraction"),
-                (float) (cameraX - blockX),
-                (float) (fieldY - blockY),
-                (float) (cameraZ - blockZ));
+        setCamera(drawProgram, cameraX, fieldY, cameraZ);
         GL20.glUniform3f(
                 GL20.glGetUniformLocation(drawProgram, "uColour"),
                 (float) colour.xCoord,
@@ -625,11 +640,17 @@ final class CloudMesh {
         CloudRenderer.ORDER_TIMER.begin();
         listTranslucentFaces(cameraX, fieldY, cameraZ, occlusion);
         CloudRenderer.ORDER_TIMER.end();
-        GL20.glUseProgram(drawProgram);
-        GL20.glUniform1i(GL20.glGetUniformLocation(drawProgram, "uListed"), 1);
+        // For face_cull.comp and mesh.vsh; the order had other buffers there.
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 1, chunkBuffer);
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 2, faceRegionBuffer);
-        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, faceListBuffer);
+        if (occlusion) {
+            CloudRenderer.CULL_TIMER.begin();
+            cullFaceList(cameraX, fieldY, cameraZ);
+            CloudRenderer.CULL_TIMER.end();
+        }
+        GL20.glUseProgram(drawProgram);
+        GL20.glUniform1i(GL20.glGetUniformLocation(drawProgram, "uListed"), 1);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, occlusion ? culledListBuffer : faceListBuffer);
         GL11.glEnable(GL11.GL_BLEND);
         GL14.glBlendFuncSeparate(
                 GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -832,6 +853,69 @@ final class CloudMesh {
         GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, 0);
     }
 
+    /**
+     * Copies the faces of the list that are not hidden behind the depth pyramid ({@link CloudOcclusion}) into
+     * {@link #culledListBuffer}, and replaces the draw commands (face_cull.comp). The faces, chunks and regions are
+     * bound as for the draw.
+     */
+    private void cullFaceList(double cameraX, double fieldY, double cameraZ) {
+        int program = CloudRenderer.faceCullProgram;
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + CloudOcclusion.TEXTURE_UNIT);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, CloudOcclusion.pyramidTexture());
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 3, faceListBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 4, listDrawBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 5, culledListBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 6, listBlockBuffer);
+        GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, 7, cullMaskBuffer);
+        GL20.glUseProgram(program);
+        GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "uProj"), false, PROJECTION);
+        GL20.glUniformMatrix4fv(GL20.glGetUniformLocation(program, "uView"), false, MODELVIEW);
+        setCamera(program, cameraX, fieldY, cameraZ);
+        GL20.glUniform1i(GL20.glGetUniformLocation(program, "uHiZLevels"), CloudOcclusion.levels());
+        GL20.glUniform2i(
+                GL20.glGetUniformLocation(program, "uHiZViewport"),
+                CloudOcclusion.width(),
+                CloudOcclusion.height());
+        // Half-size pixels have their centres at the corners of the full-size ones, and the depth of one beside it.
+        GL20.glUniform1f(
+                GL20.glGetUniformLocation(program, "uWiden"),
+                Config.halfResolutionTranslucent ? 1.0F : 0.01F);
+        int passLocation = GL20.glGetUniformLocation(program, "uPass");
+        GL15.glBindBuffer(GL43.GL_DISPATCH_INDIRECT_BUFFER, listBlockBuffer);
+        for (int pass = 0; pass < 3; pass++) {
+            GL42.glMemoryBarrier(GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+            GL20.glUniform1i(passLocation, pass);
+            if (pass == 1) {
+                GL43.glDispatchCompute(1, 1, 1);
+            } else {
+                // As many workgroups as the list has faces for; written by face_list.comp.
+                GL43.glDispatchComputeIndirect(CULL_DISPATCH_OFFSET);
+            }
+        }
+        GL15.glBindBuffer(GL43.GL_DISPATCH_INDIRECT_BUFFER, 0);
+        GL42.glMemoryBarrier(GL42.GL_COMMAND_BARRIER_BIT | GL43.GL_SHADER_STORAGE_BARRIER_BIT);
+        for (int binding = 3; binding < 8; binding++) {
+            GL30.glBindBufferBase(GL43.GL_SHADER_STORAGE_BUFFER, binding, 0);
+        }
+        GL13.glActiveTexture(GL13.GL_TEXTURE0 + CloudOcclusion.TEXTURE_UNIT);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+    }
+
+    /** Sets the camera uniforms of mesh.vsh and face_cull.comp: split into whole blocks and the remainder. */
+    private static void setCamera(int program, double cameraX, double fieldY, double cameraZ) {
+        int blockX = MathHelper.floor_double(cameraX);
+        int blockY = MathHelper.floor_double(fieldY);
+        int blockZ = MathHelper.floor_double(cameraZ);
+        GL20.glUniform3i(GL20.glGetUniformLocation(program, "uCameraBlock"), blockX, blockY, blockZ);
+        GL20.glUniform3f(
+                GL20.glGetUniformLocation(program, "uCameraFraction"),
+                (float) (cameraX - blockX),
+                (float) (fieldY - blockY),
+                (float) (cameraZ - blockZ));
+    }
+
     /** Frees the mesh's buffers and vertex array. */
     void delete() {
         if (statsFence != 0L) {
@@ -851,6 +935,8 @@ final class CloudMesh {
         GL15.glDeleteBuffers(faceListBuffer);
         GL15.glDeleteBuffers(listDrawBuffer);
         GL15.glDeleteBuffers(listBlockBuffer);
+        GL15.glDeleteBuffers(culledListBuffer);
+        GL15.glDeleteBuffers(cullMaskBuffer);
         GL15.glDeleteBuffers(indexBuffer);
         GL15.glDeleteBuffers(chunkBuffer);
         GL15.glDeleteBuffers(faceRegionBuffer);

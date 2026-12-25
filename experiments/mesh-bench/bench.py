@@ -24,9 +24,11 @@ q=u(); glGenQueries(1,C.byref(q))
 def timed(f):
     glFinish(); glBeginQuery(0x88BF,q.value); f(); glMemoryBarrier(0xFFFFFFFF); glEndQuery(0x88BF)
     v=C.c_uint64(); glGetQueryObjectui64v(q.value,0x8866,C.byref(v)); return v.value/1e6
-t=json.load(open(REPO+'/run/client/cloudtypes/cumulonimbus.json')); L=t['noiseLayers']
+TYPE=opt.get('type','cumulonimbus')+'.json'  # built-in types first, as CloudTypes
+t=json.load(open(next(p for p in (SH+'/../cloudtypes/'+TYPE,REPO+'/run/client/cloudtypes/'+TYPE) if os.path.exists(p)))); L=t['noiseLayers']
 layers_b=b''.join(struct.pack('12f',l['scaleX'],l['scaleY'],l['scaleZ'],0,l['multiplier'],l['offset'],0,0,l['bottom'],l['height'],l['fadeBottom'],l['fadeTop']) for l in L)
 bottom=min(l['bottom'] for l in L); top=max(l['bottom']+l['height'] for l in L)
+HEIGHT=max(32,int(np.ceil(top/32))*32)  # of the field, as CloudRenderer: whole steps up to the highest band
 type_b=struct.pack('4f4i',t['cutoff'],bottom,top,0,0,len(L),0,0)
 half=3360; DIST=1680; FADE=200; DROP=32; BLEND=16
 def level_chunks():
@@ -50,7 +52,7 @@ def bias(y,U):
         tot+=l['offset']-(1-f_)*(abs(l['multiplier'])+max(l['offset'],0))
     return tot
 for n,ch in enumerate(chunks):
-    U=1<<n; SIZE=ch*32; LAY=256//U; snap=64*U
+    U=1<<n; SIZE=ch*32; LAY=HEIGHT//U; snap=64*U
     first=int(np.floor(CAMX/snap+.5))*64-SIZE//2; firstz=-SIZE//2
     cx=(first+np.arange(SIZE)+.5)*U; cz=(firstz+np.arange(SIZE)+.5)*U
     X,Z=np.meshgrid(cx,cz,indexing='xy')

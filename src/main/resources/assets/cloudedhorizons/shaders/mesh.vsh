@@ -27,7 +27,7 @@ struct Region {
 };
 layout(std430, binding = 2) readonly buffer Regions { Region regions[]; };
 
-// The visible translucent faces, back to front, as indices into the faces.
+// The visible translucent faces, back to front, as indices into the faces (face_list.comp or face_cull.comp).
 layout(std430, binding = 3) readonly buffer FaceList { uint faceList[]; };
 
 uniform bool uListed; // draw the faces of the list

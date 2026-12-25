@@ -149,9 +149,9 @@ GPU no longer holds 60 frames per second there. Measure each step with the bench
     a snapshot, so about 8 ms for a whole one; interpolating the whole field about 1.1 ms. About 8 times more per
     voxel: possible with round-robin updates, but not cheap.
 - [ ] Minor, since it is off by default: thin cracks along the edge of opaque cores with
-  `Config.halfResolutionTranslucent`. Half-size pixels hidden by the
-  core have no shell, and the linear filter spreads that onto the pixels beside the core. Fix: weight the half-size
-  pixels by how close their depth is to the full-size pixel's when compositing.
+  `Config.halfResolutionTranslucent`. Half-size pixels hidden by the core have no shell, and the linear filter spreads
+  that onto the pixels beside the core. Fix: weight the half-size pixels by how close their depth is to the full-size
+  pixel's when compositing.
 - [ ] Rain and thunder from the type's storminess (it only darkens the clouds so far; vanilla's global weather is
   off): how heavily the clouds rain and whether they thunder, weakening towards the cloud's edge; a region may vary it
   later. Wind per cloud as well (from the `rain` branch Todo).

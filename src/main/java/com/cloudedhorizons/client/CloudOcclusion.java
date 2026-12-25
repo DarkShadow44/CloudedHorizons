@@ -26,7 +26,7 @@ import com.cloudedhorizons.Config;
  */
 final class CloudOcclusion {
 
-    /** Texture unit order.comp reads the pyramid from (its {@code uHiZ}). */
+    /** Texture unit order.comp and face_cull.comp read the pyramid from (their {@code uHiZ}). */
     static final int TEXTURE_UNIT = 3;
 
     private static final IntBuffer VIEWPORT = GLAllocation.createDirectIntBuffer(16);

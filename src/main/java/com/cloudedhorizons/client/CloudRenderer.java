@@ -71,6 +71,7 @@ public final class CloudRenderer {
     static int combineProgram;
     static int meshScanProgram;
     static int faceListProgram;
+    static int faceCullProgram;
     static int drawProgram;
     /**
      * mesh.comp and order.comp per level (index = level), compiled for the level's size (#define SIZE): the levels
@@ -157,6 +158,7 @@ public final class CloudRenderer {
     static final GpuTimer OPAQUE_TIMER = new GpuTimer("opaque faces", true);
     static final GpuTimer OCCLUSION_TIMER = new GpuTimer("occlusion depth", true);
     static final GpuTimer ORDER_TIMER = new GpuTimer("translucent order", true);
+    static final GpuTimer CULL_TIMER = new GpuTimer("translucent culling", true);
     static final GpuTimer TRANSLUCENT_TIMER = new GpuTimer("translucent faces", true);
 
     private CloudRenderer() {}
@@ -578,6 +580,7 @@ public final class CloudRenderer {
         combineProgram = Shaders.createComputeProgram("combine.comp");
         meshScanProgram = Shaders.createComputeProgram("mesh_scan.comp");
         faceListProgram = Shaders.createComputeProgram("face_list.comp");
+        faceCullProgram = Shaders.createComputeProgram("face_cull.comp");
         drawProgram = Shaders.createProgram("mesh.vsh", "mesh.fsh");
         types = new CloudTypeBuffers();
         regionBuffer = new CloudRegionBuffer();

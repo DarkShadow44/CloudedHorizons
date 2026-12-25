@@ -82,8 +82,8 @@ public final class Config {
     /** Debug: skip the chunks and parts of rows outside the view (frustum culling); off draws everything. */
     public static boolean frustumCulling = true;
     /**
-     * Draw the translucent faces at half resolution and composite them (see CloudHalfResolution): for GPUs that are slow
-     * at blending many pixels. Leaves thin cracks along the edge of opaque cores. Off draws them directly.
+     * Draw the translucent faces at half resolution and composite them (see CloudHalfResolution): for GPUs that are
+     * slow at blending many pixels. Leaves thin cracks along the edge of opaque cores. Off draws them directly.
      */
     public static boolean halfResolutionTranslucent = false;
     /**

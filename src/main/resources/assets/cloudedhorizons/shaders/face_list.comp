@@ -13,6 +13,8 @@
 //   2: each workgroup writes the faces of its block's stretches from its block's first place on.
 // Pass 1 scans the blocks in one workgroup, so there are at most BLOCK blocks: BLOCK * BLOCK stretches
 // (CloudMesh checks it).
+//
+// With occlusion culling, face_cull.comp then drops the hidden ones.
 
 layout(local_size_x = 1024) in; // must match BLOCK
 
@@ -33,8 +35,10 @@ const uint DRAW_FACES = 16384u; // faces per command; must match CloudMesh.DRAW_
 layout(std430, binding = 4) writeonly buffer Commands { Command commands[]; };
 layout(std430, binding = 5) writeonly buffer FaceList { uint faceList[]; };
 layout(std430, binding = 6) buffer Blocks {
-    uint visibleFaces;
-    uint blockOffsets[];
+    uint listedFaces;     // the visible faces that fit into the list
+    uint cullDispatch[3]; // DispatchIndirectCommand of face_cull.comp: a workgroup per draw command
+    uint blockOffsets[BLOCK];
+    uint visibleFaces;    // all of them
 };
 
 uniform int uPass;
@@ -71,9 +75,13 @@ void main() {
         uint placed = scan(sum);
         if (id < blocks) blockOffsets[id] = placed - sum;
         uint total = sums[BLOCK - 1u];
-        if (id == 0u) visibleFaces = total;
         uint start = id * DRAW_FACES;
         uint listed = min(total, uMaxFaces);
+        if (id == 0u) {
+            visibleFaces = total;
+            listedFaces = listed;
+            cullDispatch = uint[3]((listed + DRAW_FACES - 1u) / DRAW_FACES, 1u, 1u);
+        }
         uint drawn = listed > start ? min(listed - start, DRAW_FACES) : 0u;
         commands[id] = Command(drawn * 6u, 1u, 0u, start * 4u, 0u);
         return;

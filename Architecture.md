@@ -81,10 +81,10 @@ inside one file in that file's comments. Planned work belongs in `Todo.md`.
   - On a server without the mod, `morph [speed]` shows or changes and saves `Config.morphSpeed`; `seed [seed]` does
     the same for `Config.seed`.
   - `profile` toggles `client/GpuTimer`, off by default. It places `GL_TIME_ELAPSED` queries around noise generation,
-    combining, mesh clear/select/count/scan/write, the opaque draw, translucent ordering, and the translucent draw. A
-    ring of queries is read a few frames later without a stall. Every 2 seconds, it logs each section's average and
-    maximum per run (a section can run once per level, or only while the clouds morph), then the totals: drawing per
-    frame, field and meshing per tick, and all of it per second.
+    combining, mesh clear/select/count/scan/write, the opaque draw, translucent ordering and culling, and the
+    translucent draw. A ring of queries is read a few frames later without a stall. Every 2 seconds, it logs each
+    section's average and maximum per run (a section can run once per level, or only while the clouds morph), then the
+    totals: drawing per frame, field and meshing per tick, and all of it per second.
   - It also logs the GPU memory of the clouds (`CloudRenderer.logMemory`), when turned on and whenever the levels are
     recreated, and replies with the total. Per level: the voxel texture, the noise tiles (the pool's current size) and
     the region map; for the mesh: the face buffer and the commands and order. Computed from the sizes, not queried from
@@ -146,8 +146,8 @@ Global settings:
 - `clouds.frustumCulling`: debug setting for frustum culling (default true). False draws everything, to compare.
 - `clouds.occlusionCulling`: debug setting for occlusion culling of the translucent faces (default true). False
   draws them all, to compare. See Rendering.
-- `clouds.halfResolutionTranslucent`: debug setting, the translucent faces at half resolution (default true). False
-  draws them at full resolution, to compare. See Rendering.
+- `clouds.halfResolutionTranslucent`: the translucent faces at half resolution (default false), for GPUs that are slow
+  at blending many pixels. Leaves thin cracks along the edge of opaque cores.
 - `clouds.dropOff`: fade width inside the cloud region's edge in voxels (0..1024, default 32). Zero makes a hard cut.
 - `clouds.seed`: noise seed on a server without the mod (default 0), also set by `/clouds seed` there. With the mod,
   the world's seed is used (`CloudTime`).
@@ -644,7 +644,7 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
     whose box, widened like for the frustum, lies behind the pyramid: the level where the box covers at most 2 x 2
     texels, nearest box depth against their farthest depth. A binary search, to within 4 voxels.
   - Only the far ends can go, not a hole in the middle: each half is one contiguous stretch. Whole rows go when both
-    halves are hidden.
+    halves are hidden. `face_cull.comp` drops the rest, face by face (below).
   - The GPU pays per submitted triangle even when the depth test rejects all its pixels (Measurements), so the faces
     must be dropped from the list. Its own timer: "occlusion depth".
 - Both widen the boxes along X and Z by how far moving regions can displace their faces
@@ -674,6 +674,19 @@ Frustum culling (`Config.frustumCulling`, on by default) skips what is outside t
 - The draw is one `glMultiDrawElementsIndirect` with 1024 commands of up to 16384 faces: as many as 16-bit indices
   reach with 4 vertices per face. The commands past the list's end are empty.
 - The list has room for 16 million faces (64 MB). If more are visible, the farthest are left out.
+
+With occlusion culling, `face_cull.comp` copies the faces that can be seen into a second list, which is drawn instead:
+
+- A face goes when it covers no pixel's centre, or lies behind the depth pyramid. The others keep their order, so holes
+  in the middle of a row do not matter for the blending. With one list they cost no draw commands either.
+- With big clouds this drops most faces: after the trimmed rows, only 2 to 30 % reach a pixel (Measurements).
+- 4 neighbours of the list are tested together first, by the box around their voxels, if they are in one row.
+- The rows are still trimmed first: without it, the test has up to twice as many faces and takes longer than it saves.
+- Three passes: test (a bit per face), prefix sum over workgroups of 16384 faces, copy. `face_list.comp` writes the size
+  of the indirect dispatch.
+- With the translucent faces at half resolution, each face counts a pixel wider: those pixels' centres lie between the
+  full-size ones.
+- 66 MB for the second list and the bits. Its own timer: "translucent culling".
 
 Half resolution:
 
@@ -933,6 +946,20 @@ GPU times from `/clouds profile` on the user's machine, with three LOD levels of
     player cameras 2.35 ms per frame at half and 2.42 ms at full resolution. Full resolution costs at most 0.32 ms more
     (`north-edge`), and nothing under the clouds. It has no cracks along the opaque cores.
   - Benchmarks up to 358cde7 drew 1920 x 1080. Compare with them by `width=1920 height=1080`.
+  - What the listed translucent faces do, on top of 9c626c0, `experiments/mesh-bench`, `cumulonimbus`, 3840 x 2160, LOD
+    size 32:
+    - Few reach any pixel: 3.8 % of 6.2 million at `under-up-35`, 6.0 % at `edge-up-20`, 30 % at `outside-2000`, 2.4 %
+      at `centre`. Nearly all others are behind opaque faces.
+    - Leaving out nearly transparent faces gains nothing: only 3 % have an opacity under 8 of 255.
+  - Culling each face (`face_cull.comp`), the same setup, the whole cloud draw:
+    - `under-up-35`: 4.37 to 2.31 ms. `edge-up-20`: 3.36 to 2.08 ms. `outside-2000`: 3.12 to 2.44 ms. `centre`: 3.14 to
+      2.02 ms. `under-up-35` at LOD size 16: 1.89 to 1.06 ms.
+    - `cumulus_cauliflower` at `edge`: 0.83 to 0.66 ms. Far from the clouds, with few faces, up to 0.16 ms longer.
+    - The test takes 0.4 to 0.7 ms. Testing 4 neighbours first saves up to 0.3 ms of it.
+    - The images differ no more than two runs without it.
+  - Cloud types at 9c626c0, `/clouds benchmark`, 3840 x 2160, all 21 cameras: `cumulus_cauliflower` against
+    `cumulonimbus`, the average of the 20 player cameras 0.64 against 2.42 ms per frame, 1.2 against 6.8 ms per mesh
+    run. `cumulonimbus` is the heaviest of the upstream types.
 
 ## Code conventions
 
